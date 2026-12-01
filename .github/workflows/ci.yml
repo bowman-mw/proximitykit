@@ -295,9 +295,11 @@ jobs:
     # "Test run with 1031 tests in 146 suites passed"; the inventory 146 rows declaring 1031 tests. The
     # xcodebuild lanes were not run for this note. ARITHMETIC CHECK: 1015 + 4 + 3 + 6 + 3 = 1031 and
     # 143 + 3 = 146.
+    # RAISED 1031 -> 1037 and 146 -> 147 at 0.2.1's session follow-ups on a Mac, 2026-12-01, for its
+    # one NEW suite (MeshSessionFollowupsTests 6). ARITHMETIC CHECK: 1031 + 6 = 1037 and 146 + 1 = 147.
     env:
-      MIN_TESTS: 1031
-      MIN_SUITES: 146
+      MIN_TESTS: 1037
+      MIN_SUITES: 147
     steps:
       - uses: actions/checkout@v4
 

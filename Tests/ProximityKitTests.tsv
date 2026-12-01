@@ -112,6 +112,7 @@ MeshRoutedStoreLoadTests	MeshRoutedStoreTests.swift	14
 MeshRoutedSweepTests	MeshRoutedCapacityTests.swift	6
 MeshRoutedVocabularyTests	MeshRoutedStoreTests.swift	6
 MeshSessionCeilingTests	MeshSessionStateMachineTests.swift	7
+MeshSessionFollowupsTests	MeshSessionFollowupsTests.swift	6
 MeshSessionIDClaimTests	MeshSessionIDClaimTests.swift	7
 MeshSessionRestoreMappingTests	MeshSessionStateMachineTests.swift	6
 MeshSessionStateMachineTests	MeshSessionStateMachineTests.swift	14

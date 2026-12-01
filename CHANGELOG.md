@@ -16,7 +16,42 @@ not held.
 
 ## Unreleased
 
-Nothing yet.
+Proposed as **0.2.1**: additions only, so z moves (the README's rule). No public API, wire format,
+on-disk format or frozen token is changed or removed, and nothing new is written to the wire or to
+disk, so it adds no fixture folder. **0.2.0 and 0.2.1 phones meet on the mesh**: the channel
+introduction stays at `protocolVersion` 2, the dial proof and every frame are byte-for-byte 0.2.0's,
+and each addition below is a decision one phone makes about itself (what it shows, when it declines,
+whom it refuses). The four close the package follow-ups the Fernlet repository's friends & mesh
+state-map round (its PR #252) worked around in the host.
+
+### Added
+
+- **`MeshNetworkManager.sessionSearchGaveUp` is public** (read-only, observable). True from the moment
+  door 3 ends a search (the host's timeout through `endSessionAfterDiscoveryTimeout()`, or the
+  manager's own give-up clock) until the next search starts; a stand-down or a leave does not clear it.
+  A host no longer infers "the search gave up" from radios that are down.
+- **`MeshNetworkManager.endedSessionState`** (observable) and **`MeshSessionEndedState`**
+  (`departed`, `terminated`, `expired`): how the current session ended, or nil. It stays after
+  `leaveMesh()` until the next `startJoin()`, as the machine's state does. An ended mesh is left with
+  `leaveSession()`: `leaveSessionAfterNotifyingPeers()` over one transferred custody and emitted a fresh
+  departure for a session the machine refused to move.
+- **Join requests expire in the package.** `admissionRequestLifetime` (300 s),
+  `admissionRequestQueuedAt(_:)` and `admissionRequestExpiresAt(_:)`. Every request in
+  `pendingAdmissionRequests` is stamped the first time it appears there, whoever wrote the list, and the
+  manager declines one nobody answered within the lifetime (audit `mesh.admissionRequest.expired`). An
+  answered, declined or re-asked request starts afresh; leaving the mesh forgets every time.
+- **`MeshNetworkManager.removeLocally(_:)`**, the local half of a block: cuts this device's live link to
+  the person, bars their next introduction here for the rest of the session, leaves them out of the
+  participants, the keep-as-friend roster, the descriptor merges and this device's key wraps, drops a
+  join request of theirs and asks for a rotation (audit `mesh.member.removedLocally`). It signs and sends
+  nothing, so other members keep them until a removal reaches quorum. `block(_:)` is unchanged and
+  does not call it: the host's block hook runs inside `block(_:)`, and a final pair's removal proposal
+  ends the session with a signed termination that needs the link `removeLocally(_:)` would cut, so the
+  host decides the order.
+- **`MeshNetworkManager.barredSigningPublicKeys`**: long-term keys the host blocked. A roster member
+  whose key is in the set is refused at the channel introduction as `barredMember`, with the join doors
+  open or shut; a key nobody seated stays a stranger for the doors to judge. Read on every introduction,
+  never persisted, and it does not cut a live link (that is `removeLocally(_:)`).
 
 ## 0.2.0 — 2026-11-15
 

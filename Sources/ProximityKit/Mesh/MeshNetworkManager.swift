@@ -62,7 +62,18 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     // Published state
     public var slots: [PeerSlot] = []
     public var currentMesh: MeshDescriptor?
-    public var pendingAdmissionRequests: [MeshAdmissionRequestPayload] = []
+    /// The join requests waiting for this device's answer, oldest first: at most eight, one per
+    /// requester, each sanitized at the wire boundary.
+    ///
+    /// **Each one expires (0.2.1).** The moment a request is queued is kept beside it
+    /// (``admissionRequestQueuedAt(_:)``), and a request nobody answers within
+    /// ``admissionRequestLifetime`` is declined by the manager itself, with the radios up or down,
+    /// so a stale question never pops up much later. Every writer is covered, the host's included:
+    /// the observer below stamps a request the first time it appears in the list, forgets one that
+    /// left it (answered, declined or the mesh left), and re-arms the one expiry clock.
+    public var pendingAdmissionRequests: [MeshAdmissionRequestPayload] = [] {
+        didSet { syncAdmissionRequestTimes(now: Date()) }
+    }
     public var pendingRemovalProposals: [MeshRemovalProposalPayload] = []
     /// Every peer whose handshake COMMITTED during the current session, for the post-session
     /// keep-as-friend prompt (Phase 2, Docs/Proximity-Mesh-Redesign-2026-07-10.md). Unlike
@@ -111,6 +122,18 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// built over these and the gossiped mesh's members; a peer on neither list never completes a
     /// tunnel and is sent no key. Empty by default, which leaves only the mesh's own members.
     @ObservationIgnored public var dialProofPeerKeyAgreementKeys: [Data] = []
+    /// Long-term signing keys the host has blocked, which this device refuses at the channel
+    /// introduction even when they are members of the mesh it holds (0.2.1).
+    ///
+    /// The join doors (``admissibleStrangerSigningKeys``) and the dial proof
+    /// (``dialProofPeerKeyAgreementKeys``) are about strangers; a mesh member passes both, because
+    /// the gossiped members are dial-proof candidates and the signed roster seats them. A member the
+    /// person blocked therefore kept its way back in after any blip. Any key here that is on the
+    /// roster is added to the roster's barred list, so its next introduction is refused as
+    /// `barredMember` with the doors open or shut. Read on every
+    /// introduction through ``roster`` (only the members' keys, so at most the roster cap counts);
+    /// never persisted. A live link is not cut by setting this: ``removeLocally(_:)`` does that.
+    @ObservationIgnored public var barredSigningPublicKeys: Set<Data> = []
 
     public var meshError: String?
 
@@ -249,6 +272,20 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// without it.
     @ObservationIgnored public weak var sessionObserver: (any MeshSessionObserver)?
     @ObservationIgnored private(set) var removedMemberFingerprints: Set<String> = []
+    /// The signing keys ``removeLocally(_:)`` barred in this session (0.2.1): added to the roster's
+    /// barred list so the removed person's next introduction is refused here. Session-scoped like
+    /// ``removedMemberFingerprints`` and cleared with it (`startJoin()`, ``leaveMesh()``); a host
+    /// that wants the bar to outlive the session keeps the key in ``barredSigningPublicKeys``.
+    /// Bounded by ``maxLocallyRemovedMembers``.
+    @ObservationIgnored private(set) var locallyRemovedSigningKeys: Set<Data> = []
+    /// When each pending join request was first seen, by requester signing key (0.2.1). Written only
+    /// by ``syncAdmissionRequestTimes(now:)``, so it holds exactly the keys of
+    /// ``pendingAdmissionRequests`` (at most eight). Memory-only.
+    @ObservationIgnored private var admissionRequestTimes: [Data: Date] = [:]
+    /// The one sleeping wake for the soonest join request's expiry (0.2.1). The deadline is the
+    /// decision (``expireAdmissionRequests(now:)`` reads the stored times), this only wakes to read
+    /// it. Cancel-and-replace, captured weakly, cancelled in `deinit` (ML1).
+    @ObservationIgnored private var admissionExpiryTask: Task<Void, Never>?
     /// The one peer the user asked to remove through the pairwise shortcut of
     /// ``proposeRemoval(of:)``: refused by the session roster from the tap until the session is torn
     /// down (2026-09-22). The shortcut prunes the roster and then leaves ASYNCHRONOUSLY, so without
@@ -376,6 +413,12 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     public static let maxSessionRosterEntries = 32
     /// R3 cap on the observed pending-admission queue (wire input, rendered by the UI).
     private static let maxPendingAdmissionRequests = 8
+    /// How long a join request waits for this device's answer before the manager declines it
+    /// (0.2.1): five minutes, the same span as ``discoveryGiveUpInterval``.
+    public static let admissionRequestLifetime: TimeInterval = 5 * 60
+    /// R3 cap on the session-scoped set of signing keys ``removeLocally(_:)`` barred: one per
+    /// roster seat with headroom, and every entry is a key this device already held.
+    private static let maxLocallyRemovedMembers = 16
     /// R3 cap on `outstandingAdmissionRequestBySlot`: at most one entry per slot, so it can never
     /// exceed the slot cap. Enforced explicitly rather than merely implied, because the writer
     /// sits on a wire-driven path.
@@ -493,6 +536,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         beaconTimer?.cancel()
         rotationSyncTask?.cancel()
         sessionIDRotationTask?.cancel()
+        admissionExpiryTask?.cancel()
     }
 
     // MARK: - Routed addressability (plan step A0.5.1, S6)
@@ -573,7 +617,14 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// session observer's ending writes its host's review (for Fernlet, FernletSocial's photo
     /// object's `pendingFriendReview`) — both observed. Cleared by `startSearching()`,
     /// so re-arming the radios over the same mesh un-ends it.
-    private var sessionSearchGaveUp = false
+    ///
+    /// **Public read since 0.2.1**, so a host need not infer "the search gave up" from radios that
+    /// are down: true from the moment door 3 ends a search (the host's own timeout through
+    /// ``endSessionAfterDiscoveryTimeout()``, or this manager's give-up clock) until the next search
+    /// starts (``startJoin()`` or ``resumeSearchingForPartitionedMesh()``). It is not cleared by
+    /// ``stopJoin()`` or by leaving the mesh, so it answers "did the last search give up" with or
+    /// without a mesh held. Observable.
+    public private(set) var sessionSearchGaveUp = false
 
     /// How long a session with **no committed peer** keeps searching before door 3 declares it over
     /// (P6 item 2 fix review, finding P2-1). One number, read by this manager's own clock and by
@@ -1594,6 +1645,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         resetSessionRosterForNewSession()
         pendingRemovalProposals.removeAll()
         removedMemberFingerprints.removeAll()
+        locallyRemovedSigningKeys.removeAll()
         askedToRemoveFingerprint = nil
         approvedRemovalProposalIDs.removeAll()
         removalQuorum.removeAll()
@@ -1854,6 +1906,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         pendingAdmissionRequests.removeAll()
         pendingRemovalProposals.removeAll()
         removedMemberFingerprints.removeAll()
+        locallyRemovedSigningKeys.removeAll()
         askedToRemoveFingerprint = nil
         approvedRemovalProposalIDs.removeAll()
         removalQuorum.removeAll()
@@ -2155,6 +2208,116 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
 
     public func declineAdmission(_ request: MeshAdmissionRequestPayload) {
         pendingAdmissionRequests.removeAll { $0.requesterSigningPublicKey == request.requesterSigningPublicKey }
+    }
+
+    // MARK: - Join request expiry (0.2.1)
+
+    /// When `request` was first seen in ``pendingAdmissionRequests``, or nil when it is not pending.
+    ///
+    /// - Parameter request: A pending request; matched on its requester signing key.
+    /// - Returns: The instant it was queued.
+    public func admissionRequestQueuedAt(_ request: MeshAdmissionRequestPayload) -> Date? {
+        admissionRequestTimes[request.requesterSigningPublicKey]
+    }
+
+    /// When `request` will be declined unanswered, or nil when it is not pending.
+    ///
+    /// - Parameter request: A pending request; matched on its requester signing key.
+    /// - Returns: Its queue time plus ``admissionRequestLifetime``.
+    public func admissionRequestExpiresAt(_ request: MeshAdmissionRequestPayload) -> Date? {
+        admissionRequestQueuedAt(request)?.addingTimeInterval(Self.admissionRequestLifetime)
+    }
+
+    /// Keeps ``admissionRequestTimes`` equal to the queue: a new key starts its clock at `now`, a key
+    /// that left the queue is forgotten (so asking again starts afresh), then the wake is re-armed.
+    ///
+    /// - Parameter now: The instant a newly seen request is stamped with.
+    private func syncAdmissionRequestTimes(now: Date) {
+        let present = Set(pendingAdmissionRequests.map(\.requesterSigningPublicKey))
+        admissionRequestTimes = admissionRequestTimes.filter { present.contains($0.key) }
+        // R2: bounded by the queue, which `maxPendingAdmissionRequests` caps on the wire path.
+        for request in pendingAdmissionRequests where admissionRequestTimes[request.requesterSigningPublicKey] == nil {
+            admissionRequestTimes[request.requesterSigningPublicKey] = now
+        }
+        armAdmissionExpiry()
+    }
+
+    /// Declines every pending join request that has waited ``admissionRequestLifetime`` by `now`.
+    ///
+    /// Internal and clock-injected so a cell drives the rule with no sleep; the wake calls it with
+    /// the wall clock. A wake that arrives early declines nothing, a late one still declines.
+    ///
+    /// - Parameter now: The instant judged.
+    func expireAdmissionRequests(now: Date) {
+        let expired = Set(admissionRequestTimes.filter {
+            now.timeIntervalSince($0.value) >= Self.admissionRequestLifetime
+        }.map(\.key))
+        guard !expired.isEmpty else {
+            armAdmissionExpiry()
+            return
+        }
+        ProximityAudit.log("mesh.admissionRequest.expired", context: ["count": String(expired.count)])
+        pendingAdmissionRequests.removeAll { expired.contains($0.requesterSigningPublicKey) }
+    }
+
+    /// Arms the single wake for the soonest pending request's expiry, or stands it down with none.
+    private func armAdmissionExpiry() {
+        admissionExpiryTask?.cancel()
+        admissionExpiryTask = nil
+        guard let soonest = admissionRequestTimes.values.min() else { return }
+        let delay = max(0, soonest.addingTimeInterval(Self.admissionRequestLifetime).timeIntervalSinceNow)
+        // host-pin: timer — stored handle, synchronous main-actor body (`expireAdmissionRequests`) (HP2)
+        admissionExpiryTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(delay))
+            } catch {
+                // Cancelled: the queue changed and a newer wake owns the deadline (R7).
+                return
+            }
+            self?.expireAdmissionRequests(now: Date())
+        }
+    }
+
+    // MARK: - Local removal (0.2.1)
+
+    /// Removes `participant` from this device's side of the session at once — the local half of a
+    /// block, which needs no other member's agreement (0.2.1).
+    ///
+    /// This device: cuts its live link to them, refuses their next introduction (their signing key
+    /// joins the roster's barred list for the rest of the session), leaves them out of the
+    /// participants, the keep-as-friend roster and the descriptor merges, drops a join request of
+    /// theirs, and asks for a key rotation, which (when this device coordinates) wraps the new
+    /// epoch's key for everyone but them. Exactly the session-scoped exclusion a two-vote removal
+    /// already records here, plus the cut and the transport bar.
+    ///
+    /// **Local, not a roster change.** No record is signed or sent, so the other members keep their
+    /// links and the signed roster still lists the person until a removal reaches quorum
+    /// (``proposeRemoval(of:)``). A host that wants both asks for the removal FIRST: for a final pair
+    /// the proposal is the ending, and its signed termination needs the link this cuts. Nor does
+    /// ``block(_:)`` call this — the host's block hook runs inside it and decides the order.
+    ///
+    /// Refuses this device itself. A participant with no live slot is still barred and excluded.
+    ///
+    /// - Parameter participant: The member to remove locally, from ``sessionParticipants``.
+    public func removeLocally(_ participant: MeshSessionParticipant) {
+        let fingerprint = participant.fingerprint
+        guard !participant.isLocal, fingerprint != identity.localFingerprint else { return }
+        let signingPublicKey = currentMesh?.members.first { $0.fingerprint == fingerprint }?.signingPublicKey
+            ?? slots.first { $0.fingerprint == fingerprint }?.verifiedSigningPublicKey
+        if removedMemberFingerprints.count < Self.maxRecordedRemovals {
+            removedMemberFingerprints.insert(fingerprint)
+        }
+        if let signingPublicKey, locallyRemovedSigningKeys.count < Self.maxLocallyRemovedMembers {
+            locallyRemovedSigningKeys.insert(signingPublicKey)
+        }
+        sessionRoster.removeAll { $0.fingerprint == fingerprint }
+        pendingAdmissionRequests.removeAll { $0.requesterFingerprint == fingerprint }
+        // R2: bounded by the slot cap; a copy, because `removeSlot` mutates `slots`.
+        for slot in slots where slot.fingerprint == fingerprint {
+            removeSlot(slot)
+        }
+        ProximityAudit.log("mesh.member.removedLocally", context: heldMeshAuditContext())
+        requestRotation(cause: .membership)
     }
 
     // MARK: - Payload handler registry (Phase 1)
@@ -8785,8 +8948,32 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// returning member is re-seated depends on the state (``reseatsReturningMembers(in:)``), and a
     /// resume out of `localIdleStop` must not leave a member that re-dialed before it at the gate.
     @ObservationIgnored private(set) var sessionState: MeshSessionState = .idle {
-        didSet { reseatReturningMembers() }
+        didSet {
+            reseatReturningMembers()
+            let ended = MeshSessionEndedState(sessionState)
+            if ended != endedSessionState { endedSessionState = ended }
+        }
     }
+
+    /// How the current session ENDED, or nil while it has not (0.2.1) — the public, observable
+    /// mirror of the session machine's three terminal states.
+    ///
+    /// Non-nil from the instant the machine reaches `departed`, `terminated` or `expired`, whichever
+    /// device signed the record, and it stays the answer after ``leaveMesh()`` until the next
+    /// ``startJoin()``, exactly as the machine does ("this device departed" is the answer until a
+    /// new session is started). So a host asking "is the mesh I still hold an ended one" reads
+    /// `currentMesh != nil && endedSessionState != nil`.
+    ///
+    /// **What a host does with it.** An ended session has nothing left to tell anyone: its record
+    /// is already signed, verified or past its ceiling, and ``leaveSessionAfterNotifyingPeers()``
+    /// over one would transfer custody and emit a fresh departure for a session the machine refuses
+    /// to move. ``leaveSession()`` is the leave for an ended mesh; the signed leave is for a session
+    /// that is still running or whose search gave up (``sessionSearchGaveUp``), where peers may
+    /// still be waiting to hear.
+    ///
+    /// Distinct from ``isSessionLive``, which is also false while the search has given up over a
+    /// mesh no record has ended.
+    public private(set) var endedSessionState: MeshSessionEndedState?
 
     /// The ONE predicate every decrypt of routed content consults (P5 item 10, D-10.12).
     ///
@@ -14581,7 +14768,8 @@ extension MeshNetworkManager: MeshIntroductionAuthority {
             return legacyIntroductionRoster()
         }
         return derived.introductionRoster(
-            additionalBarred: MeshIntroductionChaos.additionalBarredKeys,
+            additionalBarred: hostBarredKeys(among: derived.members.map(\.signingPublicKey))
+                + MeshIntroductionChaos.additionalBarredKeys,
             admitsStrangersProvisionally: mayAdmitStrangerProvisionally,
             admissibleStrangers: admissibleStrangerSigningKeys
         )
@@ -14624,6 +14812,18 @@ extension MeshNetworkManager: MeshIntroductionAuthority {
     }
 
 
+    /// The keys this device bars on top of what the records bar (0.2.1): every key
+    /// ``removeLocally(_:)`` barred this session, and every roster member the host blocked
+    /// (``barredSigningPublicKeys``). Only ever adds refusals (barred wins over member).
+    ///
+    /// - Parameter members: The roster's member keys; the host's set is read only against these.
+    /// - Returns: At most the local removals' cap plus the roster cap of keys.
+    private func hostBarredKeys(among members: [Data]) -> [Data] {
+        Array(locallyRemovedSigningKeys) + members.filter {
+            barredSigningPublicKeys.contains($0) && !locallyRemovedSigningKeys.contains($0)
+        }
+    }
+
     /// The pre-records answer: the gossiped descriptor's members, with nobody nameably barred.
     /// Logged once per manager, because a roster derived from gossip rather than from signed
     /// records is a fact a reader of the log needs (plan §20.1).
@@ -14637,7 +14837,8 @@ extension MeshNetworkManager: MeshIntroductionAuthority {
         }
         return MeshIntroductionRoster(
             members: currentMesh?.members.map(\.signingPublicKey) ?? [],
-            barred: MeshIntroductionChaos.additionalBarredKeys,
+            barred: hostBarredKeys(among: currentMesh?.members.map(\.signingPublicKey) ?? [])
+                + MeshIntroductionChaos.additionalBarredKeys,
             admitsStrangersProvisionally: mayAdmitStrangerProvisionally,
             admissibleStrangers: admissibleStrangerSigningKeys
         )
