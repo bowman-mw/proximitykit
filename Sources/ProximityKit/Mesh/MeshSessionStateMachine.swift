@@ -78,6 +78,39 @@ nonisolated enum MeshSessionState: String, Codable, Equatable, Sendable, CaseIte
     var isLive: Bool { self != .idle && !hasEnded }
 }
 
+// MARK: - MeshSessionEndedState
+
+/// How a mesh session ended — the public face of the session machine's three terminal states
+/// (0.2.1), read through ``MeshNetworkManager/endedSessionState``.
+///
+/// A terminal state is permanent for that mesh: it is never rejoined (the rejoin bar), and only a
+/// new session clears the answer.
+///
+/// Concurrency: a `Sendable` value.
+nonisolated public enum MeshSessionEndedState: String, Equatable, Sendable, CaseIterable {
+    /// This device left, or was removed, and the mesh may carry on without it.
+    case departed
+    /// The session was ended for everyone: a final pair's development, or a verified termination
+    /// record from another member.
+    case terminated
+    /// The session reached its hard ceiling.
+    case expired
+
+    /// The terminal state `state` is, or nil for any state that has not ended.
+    ///
+    /// - Parameter state: The machine's state.
+    init?(_ state: MeshSessionState) {
+        switch state {
+        case .departed: self = .departed
+        case .terminated: self = .terminated
+        case .expired: self = .expired
+        case .idle, .joining, .activeForeground, .continuingInBackground, .partitioned,
+             .localIdleStop, .handingOff:
+            return nil
+        }
+    }
+}
+
 // MARK: - MeshSessionEvent
 
 /// Everything that can move a session (plan §8.2's edge labels, plus the two the prose adds:
