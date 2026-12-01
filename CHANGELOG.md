@@ -16,13 +16,17 @@ not held.
 
 ## Unreleased
 
-Proposed as **0.2.1**: additions only, so z moves (the README's rule). No public API, wire format,
-on-disk format or frozen token is changed or removed, and nothing new is written to the wire or to
-disk, so it adds no fixture folder. **0.2.0 and 0.2.1 phones meet on the mesh**: the channel
-introduction stays at `protocolVersion` 2, the dial proof and every frame are byte-for-byte 0.2.0's,
-and each addition below is a decision one phone makes about itself (what it shows, when it declines,
-whom it refuses). The four close the package follow-ups the Fernlet repository's friends & mesh
-state-map round (its PR #252) worked around in the host.
+Nothing yet.
+
+## 0.2.1 — 2026-12-01
+
+Tag `0.2.1`, commit `799e8213` (the merge of proximitykit#12). Additions only, so z moves (the README's
+rule). No public API, wire format, on-disk format or frozen token is changed or removed, and nothing new
+is written to the wire or to disk, so it adds no fixture folder. **0.2.0 and 0.2.1 phones meet on the
+mesh**: the channel introduction stays at `protocolVersion` 2, the dial proof and every frame are
+byte-for-byte 0.2.0's, and each addition below is a decision one phone makes about itself (what it
+shows, when it declines, whom it refuses). The four close the package follow-ups the Fernlet
+repository's friends & mesh state-map round (its PR #252) worked around in the host.
 
 ### Added
 
