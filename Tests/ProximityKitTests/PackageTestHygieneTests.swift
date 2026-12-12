@@ -2093,7 +2093,7 @@ import Testing
     /// session public, join requests expiring in the package, local removal and the host's barred keys).
     /// A suite added, moved out or deleted changes it in the same commit,
     /// argued and measured; a deletion lowers it only with the retirement argued.
-    static let measuredInventoryRows = 147
+    static let measuredInventoryRows = 148
 
     /// The MEASURED sum of the rows' declared tests (rule I7). MEASURED at ProximityKit plan step A1.1.13
     /// (2026-10-14): 173 at A1.1.10 + this suite's 6. RAISED at A1.1.14 (2026-10-14): 179 → 185, for
@@ -2138,9 +2138,10 @@ import Testing
     /// (2026-10-31): 1003 → 1014, for its three new suites' 6 + 3 + 2 cells; 1014 → 1015 for the waiting cell.
     /// RAISED at G5's mesh privacy (0.2.0, 2026-11-15): 1015 → 1031 for `PairNameDisclosureTests`' 4, `PairDialAndEnvelopeFixesTests`' 3, `MeshDialProofTests`' 6 and
     /// `CrossVersionFixtureTests`' three 0.2.0 cells. RAISED at 0.2.1's session follow-ups (2026-12-01):
-    /// 1031 → 1037 for `MeshSessionFollowupsTests`' 6.
+    /// 1031 → 1037 for `MeshSessionFollowupsTests`' 6. RAISED with the tap rendezvous's re-link fix (2026-12-11): 1037 → 1045
+    /// for `TapRendezvousRelinkTests`' 7 and `PairDialAndEnvelopeFixesTests`' fourth.
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1037
+    static let measuredDeclaredTests = 1045
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three

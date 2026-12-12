@@ -526,7 +526,8 @@ final class NetworkPairSession: ProximityPairRadioSession, NetworkChannelHost {
     /// announcement on change alone would keep it out of the owner's picker, and its dial unresolvable,
     /// until a refresh or a stop. So ``resumeDiscovery()`` files every record here. A peer the owner
     /// still lists is announced under the handle id it already has, which the owner files over the same
-    /// row. ``noteLost(_:)`` and ``stop()`` drop entries; bounded by ``browsedRecords``, whose keys it
+    /// row. ``noteLost(_:)`` files a peer that left the browser while its tunnel was up, for the same reason,
+    /// and drops any other; ``stop()`` drops them all. Bounded by ``browsedRecords``, whose keys it
     /// is a subset of when filed.
     private var owedSightings: Set<MeshLinkKey> = []
 
@@ -963,6 +964,9 @@ final class NetworkPairSession: ProximityPairRadioSession, NetworkChannelHost {
         recordBrowsed(key: key, instanceName: instanceName, advertisement: advertisement, at: Date())
     }
 
+    /// Drops an endpoint from the browse results exactly as ``observe(_:)`` does.
+    func noteLostForTesting(_ key: MeshLinkKey) { noteLost(key) }
+
     /// Books a tunnel exactly as ``dial(_:helloSID:)`` and ``serveInbound(stream:pendingKey:)``
     /// record one, minus the framework connection and stream a unit test cannot build.
     func bookTunnelForTesting(_ key: MeshLinkKey, role: MeshChannelRole) {
@@ -1395,12 +1399,18 @@ private extension NetworkPairSession {
     }
 
     /// Drops an endpoint that left the browse results. Its cache entry survives only while a
-    /// tunnel to it does, so a live pairing is never stranded without an endpoint to answer on.
+    /// tunnel to it does, so a live pairing is never stranded without an endpoint to answer on. The owner
+    /// forgets the peer either way, so an entry that survives owes it the next sighting: coming back under
+    /// the same advertisement would otherwise read as no change, and the peer would stay unknown.
     func noteLost(_ key: MeshLinkKey) {
         let peer = handle(for: key)
         browsedEndpoints.removeValue(forKey: key)
-        owedSightings.remove(key)
-        if tunnels[key] == nil { browsedRecords.removeValue(forKey: key) }
+        if tunnels[key] == nil {
+            browsedRecords.removeValue(forKey: key)
+            owedSightings.remove(key)
+        } else if browsedRecords[key] != nil {
+            owedSightings.insert(key)
+        }
         onPeerLost?(peer)
     }
 

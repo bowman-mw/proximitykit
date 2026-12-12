@@ -42,8 +42,10 @@ public nonisolated enum ProximityTapRendezvousEnd: Equatable, Sendable {
 /// rendezvous transcript. ``onMatched`` then hands the host the peer it may admit.
 ///
 /// **One link at a time** (the pair radio's single tunnel). The side with the lower `sid` dials;
-/// a link that never comes within 3 m gives up after ``idleLinkTimeout`` and cools for
-/// ``coolingSeconds`` so the next nearby phone gets its turn.
+/// a link that never comes within 3 m gives up after ``idleLinkTimeout`` and lets the next nearby phone
+/// go first for ``coolingSeconds``; with nobody else around the same phone is tried again after
+/// ``retrySeconds``. A link that drops never forgets its peer: the radio reports an advertisement once,
+/// so a forgotten peer would stay a stranger until one side rotated. Only the browser losing it does.
 ///
 /// `@MainActor` (the module default). The host starts and stops it from its run policy only.
 @Observable
@@ -72,8 +74,14 @@ public final class ProximityTapRendezvous {
 
     /// A link with no reading within 3 m for this long gives up.
     static let idleLinkTimeout: TimeInterval = 30
-    /// A peer given up on, or declined, is not dialed or accepted again for this long.
+    /// A peer declined, matched or refused is not dialed or accepted again for this long; one whose link
+    /// only dropped or idled out lets every other peer go first for as long.
     static let coolingSeconds: TimeInterval = 45
+    /// The least wait before dialing a peer whose link dropped, idled out or never formed.
+    static let retrySeconds: TimeInterval = 5
+    /// A dial that has not connected for this long is given up, so a phone that left without a goodbye
+    /// cannot hold the one tunnel.
+    static let dialTimeout: TimeInterval = 10
     /// An unanswered question counts as Not now, and a yes the other never answered ends, after this long.
     static let questionTimeout: TimeInterval = 120
     /// Cap on browsed advertisements and cooling entries (Power of 10 rule 3).
@@ -90,6 +98,10 @@ public final class ProximityTapRendezvous {
     @ObservationIgnored private(set) var secrets = TapRendezvousSecrets.fresh()
     @ObservationIgnored private var discovered: [UUID: PeerHandle] = [:]
     @ObservationIgnored private var cooling: [String: Date] = [:]
+    /// When each peer whose link only dropped, idled out or never formed did so, by session id.
+    @ObservationIgnored private var dropped: [String: Date] = [:]
+    /// The dial that is out, until its tunnel comes up or it fails.
+    @ObservationIgnored private var dialing: (peer: PeerHandle, sessionID: String, since: Date)?
     @ObservationIgnored private var active: ActiveLink?
     @ObservationIgnored private var rotationTask: Task<Void, Never>?
     @ObservationIgnored private var watchdogTask: Task<Void, Never>?
@@ -146,6 +158,7 @@ public final class ProximityTapRendezvous {
         watchdogTask?.cancel()
         watchdogTask = nil
         cooling.removeAll()
+        dropped.removeAll()
     }
 
     /// The person's answer to ``question``.
@@ -166,7 +179,7 @@ public final class ProximityTapRendezvous {
     /// yes, and then the match has already happened. A no-op with no conversation up.
     public func withdraw() {
         guard let active, active.link.isInConversation else { return }
-        end(active, reason: .declinedHere)
+        end(active, reason: .declinedHere, cools: true)
     }
 
     /// Drops this rotation's posture, secrets and peers and comes back up as a stranger.
@@ -200,6 +213,7 @@ public final class ProximityTapRendezvous {
     private func tearDown() {
         if let active { end(active, reason: nil) }
         radio.stop()
+        dialing = nil
         discovered.removeAll()
         closeness = nil
         question = nil
@@ -238,10 +252,16 @@ public final class ProximityTapRendezvous {
     func sweep() {
         let date = now()
         cooling = cooling.filter { $0.value > date }
+        dropped = dropped.filter { $0.value.addingTimeInterval(Self.coolingSeconds) > date }
+        if let dialing, date.timeIntervalSince(dialing.since) >= Self.dialTimeout {
+            self.dialing = nil
+            radio.endTunnel(dialing.peer)
+            noteDropped(dialing.sessionID)
+        }
         if let active {
             if let tappedAt = active.tappedAt, date.timeIntervalSince(tappedAt) >= Self.questionTimeout {
                 // An unanswered question is Not now; a yes the other never answered ends the link.
-                if question != nil { answer(false) } else { end(active, reason: .lost) }
+                if question != nil { answer(false) } else { end(active, reason: .lost, cools: true) }
             } else if !active.link.hasTapped, date.timeIntervalSince(active.lastCloseAt) >= Self.idleLinkTimeout {
                 end(active, reason: nil)
             }
@@ -255,7 +275,7 @@ public final class ProximityTapRendezvous {
         radio.onPeerDiscovered = { [weak self] peer in self?.handleDiscovered(peer) }
         radio.onPeerLost = { [weak self] peer in self?.handleLost(peer) }
         radio.onPeerChannelReady = { [weak self] channel in self?.handleChannelReady(channel) }
-        radio.onPeerDisconnected = { [weak self] peer, _ in self?.handleLost(peer) }
+        radio.onPeerDisconnected = { [weak self] peer, _ in self?.handleDisconnected(peer) }
         radio.resolveDialer = { [weak self] sessionID in self?.peer(advertising: sessionID) }
         radio.shouldAcceptDialer = { [weak self] peer in self?.mayAccept(peer) ?? false }
         radio.onTransportError = { [weak self] message in
@@ -276,6 +296,18 @@ public final class ProximityTapRendezvous {
         dialNextIfIdle()
     }
 
+    /// A tunnel, or a dial, went down. The peer is still on the air, so it stays in ``discovered``: the
+    /// radio will not report an unchanged advertisement again.
+    private func handleDisconnected(_ peer: PeerHandle) {
+        if let dialing, dialing.peer.isSameEndpoint(as: peer) {
+            self.dialing = nil
+            noteDropped(dialing.sessionID)
+        }
+        guard let active, active.peer.isSameEndpoint(as: peer) else { return }
+        end(active, reason: active.link.hasTapped ? .lost : nil)
+    }
+
+    /// The browser lost the peer: it left the air.
     private func handleLost(_ peer: PeerHandle) {
         discovered.removeValue(forKey: peer.id)
         guard let active, active.peer.isSameEndpoint(as: peer) else { return }
@@ -291,25 +323,35 @@ public final class ProximityTapRendezvous {
         (cooling[sid] ?? .distantPast) > now()
     }
 
+    /// Remembers that `sid`'s link or dial came to nothing, for ``dialNextIfIdle()``'s order and wait.
+    private func noteDropped(_ sid: String) {
+        guard dropped[sid] != nil || dropped.count < Self.maxTracked else { return }
+        dropped[sid] = now()
+    }
+
     private func mayAccept(_ peer: PeerHandle) -> Bool {
         guard isRunning, active == nil, let sid = sessionID(of: peer), !isCooling(sid) else { return false }
         return !radio.hasConnectingPeers(besides: peer)
     }
 
-    /// The lower `sid` dials, so two phones that see each other open one tunnel, not two.
+    /// The lower `sid` dials, so two phones that see each other open one tunnel, not two. Peers not tried
+    /// lately go first; then the one whose link dropped longest ago, once ``retrySeconds`` have passed.
     private func dialNextIfIdle() {
         guard isRunning, active == nil, !radio.hasConnectingPeers(besides: nil) else { return }
         let own = radio.advertisedSessionID
         guard !own.isEmpty else { return }
+        let date = now()
         let next = discovered.values
-            .compactMap { peer in sessionID(of: peer).map { (peer, $0) } }
-            .filter { own < $0.1 && !isCooling($0.1) }
-            .min { $0.1 < $1.1 }
+            .compactMap { peer in sessionID(of: peer).map { (peer, $0, dropped[$0] ?? .distantPast) } }
+            .filter { own < $0.1 && !isCooling($0.1) && date.timeIntervalSince($0.2) >= Self.retrySeconds }
+            .min { ($0.2, $0.1) < ($1.2, $1.1) }
         guard let next else { return }
+        dialing = (peer: next.0, sessionID: next.1, since: date)
         radio.dial(next.0, helloSID: own)
     }
 
     private func handleChannelReady(_ channel: NetworkPeerChannel) {
+        dialing = nil
         guard isRunning, active == nil, let sid = sessionID(of: channel.peer) ?? discoveredSID(for: channel.peer) else {
             radio.endTunnel(channel.peer)
             return
@@ -404,11 +446,11 @@ public final class ProximityTapRendezvous {
         case .ask(let name, let look):
             question = ProximityTapRendezvousQuestion(displayName: name, look: look)
         case .matched(let match):
-            end(entry, reason: nil)
+            end(entry, reason: nil, cools: true)
             guard let host, !host.isBlockedFingerprint(match.fingerprint) else { return }
             onMatched?(match)
         case .end(let reason):
-            end(entry, reason: Self.publicEnd(reason))
+            end(entry, reason: Self.publicEnd(reason), cools: true)
         }
     }
 
@@ -420,15 +462,21 @@ public final class ProximityTapRendezvous {
         }
     }
 
-    /// Ends `entry`: stops its ranging, ends its tunnel, cools its peer and clears what it drew.
-    private func end(_ entry: ActiveLink, reason: ProximityTapRendezvousEnd?) {
+    /// Ends `entry`: stops its ranging, ends its tunnel and clears what it drew. `cools` leaves the peer
+    /// alone for ``coolingSeconds`` (a Not now, a match, a broken protocol); otherwise the link only
+    /// dropped or idled out, and the peer may be tried again soon.
+    private func end(_ entry: ActiveLink, reason: ProximityTapRendezvousEnd?, cools: Bool = false) {
         guard active === entry else { return }
         active = nil
         entry.cancellables.removeAll()
         let ranging = entry.ranging
         Task { @MainActor in await ranging.stop() }
         radio.endTunnel(entry.peer)
-        if cooling.count < Self.maxTracked { cooling[entry.sessionID] = now().addingTimeInterval(Self.coolingSeconds) }
+        if !cools {
+            noteDropped(entry.sessionID)
+        } else if cooling.count < Self.maxTracked {
+            cooling[entry.sessionID] = now().addingTimeInterval(Self.coolingSeconds)
+        }
         closeness = nil
         question = nil
         isWaitingForPeer = false
