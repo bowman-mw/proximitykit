@@ -131,7 +131,7 @@ PackageTestHostTests	PackageTestHostTests.swift	4
 PackageTestHygieneTests	PackageTestHygieneTests.swift	6
 PackageTestSupportTests	PackageTestSupportTests.swift	4
 PackageTestTreeWallTests	PackageTestTreeWallTests.swift	6
-PairDialAndEnvelopeFixesTests	PairDialAndEnvelopeFixesTests.swift	3
+PairDialAndEnvelopeFixesTests	PairDialAndEnvelopeFixesTests.swift	4
 PairNameDisclosureTests	PairNameDisclosureTests.swift	4
 PeerHandleIdentityTests	PeerTransportNeutralityTests.swift	5
 PresenceEpochPostureTests	PresenceEpochPostureTests.swift	9
@@ -154,6 +154,7 @@ ReplayCacheTests	ReplayCacheTests.swift	1
 RoutedShareRefusalCopyTests	RoutedShareRefusalCopyTests.swift	1
 SessionMessageTests	SessionMessageTests.swift	1
 TapRendezvousLinkTests	TapRendezvousTests.swift	6
+TapRendezvousRelinkTests	TapRendezvousTests.swift	7
 TapRendezvousRotationTests	TapRendezvousTests.swift	3
 TapRendezvousWaitingTests	TapRendezvousTests.swift	1
 TransportNeutralityBoundaryTests	TransportNeutralityBoundaryTests.swift	3

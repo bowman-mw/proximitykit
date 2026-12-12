@@ -16,7 +16,17 @@ not held.
 
 ## Unreleased
 
-Nothing yet.
+### Fixed
+
+- **Two phones that lost a tap-rendezvous link can meet again.** `ProximityTapRendezvous` forgot a peer
+  when its tunnel went down, and the radio reports an unchanged advertisement once, so after any dropped
+  link (the 30-second idle give-up, or a dial that arrived before the other phone had browsed this one)
+  the pair stayed strangers until one side rotated, up to 15 minutes. A dropped peer is now kept until
+  the browser loses it, and tried again after 5 seconds, behind any other phone nearby. A dial that never
+  connects is given up after 10 seconds. A peer declined, matched or refused still rests for 45 seconds.
+  No public API or wire change; the fix needs the phone that forgets to have it, so update both.
+- **A peer the pair radio's browser loses while its tunnel is up is announced when it returns.** The radio
+  kept its record for the tunnel, so the unchanged advertisement was never reported again.
 
 ## 0.2.1 — 2026-12-01
 

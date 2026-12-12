@@ -297,9 +297,12 @@ jobs:
     # 143 + 3 = 146.
     # RAISED 1031 -> 1037 and 146 -> 147 at 0.2.1's session follow-ups on a Mac, 2026-12-01, for its
     # one NEW suite (MeshSessionFollowupsTests 6). ARITHMETIC CHECK: 1031 + 6 = 1037 and 146 + 1 = 147.
+    # RAISED 1037 -> 1045 and 147 -> 148 on a Mac, 2026-12-11, for the tap rendezvous's one NEW suite
+    # (TapRendezvousRelinkTests 7) and the pair radio's blink cell (PairDialAndEnvelopeFixesTests 3 -> 4).
+    # ARITHMETIC CHECK: 1037 + 7 + 1 = 1045 and 147 + 1 = 148.
     env:
-      MIN_TESTS: 1037
-      MIN_SUITES: 147
+      MIN_TESTS: 1045
+      MIN_SUITES: 148
     steps:
       - uses: actions/checkout@v4
 

@@ -259,12 +259,22 @@ private final class RecordingPairRadio: ProximityPairRadioSession {
         stops += 1
         advertisedSessionID = ""
     }
-    func dial(_ peer: PeerHandle, helloSID: String) {}
-    func endTunnel(_ peer: PeerHandle) {}
-    func hasConnectingPeers(besides peer: PeerHandle?) -> Bool { false }
+    /// The session id of every peer dialed, in order, and of every tunnel the engine ended.
+    private(set) var dialed: [String] = []
+    private(set) var ended: [String] = []
+    /// Whether a dial is out that has neither connected nor failed.
+    var isConnecting = false
+    func dial(_ peer: PeerHandle, helloSID: String) { dialed.append(peer.discoveryInfo?["sid"] ?? "") }
+    func endTunnel(_ peer: PeerHandle) {
+        ended.append(peer.discoveryInfo?["sid"] ?? "")
+        isConnecting = false
+    }
+    func hasConnectingPeers(besides peer: PeerHandle?) -> Bool { isConnecting }
     func pauseDiscovery() {}
     func resumeDiscovery() {}
-    func channel(for peer: PeerHandle) -> NetworkPeerChannel { NetworkPeerChannel(peer: peer, host: Sink()) }
+    func channel(for peer: PeerHandle) -> NetworkPeerChannel { NetworkPeerChannel(peer: peer, host: sink) }
+    /// Kept here: a channel holds its host weakly, and with no host every send fails.
+    private let sink = Sink()
 
     /// A channel host that drops every send.
     private final class Sink: NetworkChannelHost {
@@ -319,6 +329,128 @@ struct TapRendezvousRotationTests {
         engine.stop()
         #expect(!engine.isRunning && engine.closeness == nil && engine.question == nil)
         #expect(engine.advertisedSessionIDForTesting.isEmpty)
+    }
+}
+
+// MARK: - Meeting again after a link drops
+
+/// A link that drops, or that never forms, must not cost the two phones the rest of the rotation: the
+/// browser reports an advertisement once, so a peer this engine forgot would never be reported again.
+@MainActor
+struct TapRendezvousRelinkTests {
+
+    /// An engine on a fake radio under a clock the cell moves.
+    @MainActor
+    private final class Bench {
+        let host = PackageTestHost()
+        let radio = RecordingPairRadio()
+        var date = Date(timeIntervalSince1970: 1_000)
+        private(set) var engine: ProximityTapRendezvous!
+
+        init() {
+            engine = ProximityTapRendezvous(
+                host: host, profile: tapProfile, makeRadio: { [radio] in radio },
+                makeRanging: { MockRangingProvider() }, now: { [unowned self] in date })
+            engine.start()
+        }
+
+        /// A peer whose session id sorts after ours ("z…", ours to dial) or before it ("!…", theirs to dial).
+        func sight(_ sid: String) -> PeerHandle {
+            let peer = PeerHandle(
+                id: UUID(), displayHint: "", discoveryInfo: ["v": "1", "mode": "tap", "sid": sid],
+                advertisedFingerprint: nil)
+            radio.onPeerDiscovered?(peer)
+            return peer
+        }
+
+        func connect(_ peer: PeerHandle) { radio.onPeerChannelReady?(radio.channel(for: peer)) }
+
+        /// Moves the clock and runs the watchdog every five seconds of it, as the engine does.
+        func pass(_ seconds: Int) {
+            for _ in 0..<(seconds / 5) {
+                date = date.addingTimeInterval(5)
+                engine.sweep()
+            }
+        }
+    }
+
+    @Test func aPeerWhoseLinkDroppedIsDialedAgain() {
+        let bench = Bench()
+        let peer = bench.sight("z1")
+        #expect(bench.radio.dialed == ["z1"])
+        bench.connect(peer)
+        bench.radio.onPeerDisconnected?(peer, "refused: the other phone had not browsed us yet")
+        #expect(bench.radio.dialed == ["z1"], "no tight redial loop")
+        bench.pass(10)
+        #expect(bench.radio.dialed.first == "z1" && bench.radio.dialed.count >= 2)
+        bench.engine.stop()
+    }
+
+    @Test func aPeerWhoseLinkDroppedIsStillResolvedAndAccepted() {
+        let bench = Bench()
+        let peer = bench.sight("!1")
+        bench.connect(peer)
+        bench.radio.onPeerDisconnected?(peer, "the other phone gave up an idle link")
+        #expect(bench.radio.resolveDialer?("!1") == peer)
+        #expect(bench.radio.shouldAcceptDialer?(peer) == true)
+        bench.engine.stop()
+    }
+
+    @Test func aPeerThatLeftTheAirIsForgotten() {
+        let bench = Bench()
+        let peer = bench.sight("!1")
+        bench.radio.onPeerLost?(peer)
+        #expect(bench.radio.resolveDialer?("!1") == nil)
+        bench.engine.stop()
+    }
+
+    @Test func anIdleLinkGivesUpAndTheOnlyPhoneAroundIsTriedAgainSoon() {
+        let bench = Bench()
+        bench.connect(bench.sight("z1"))
+        bench.pass(30)
+        #expect(bench.radio.ended == ["z1"])
+        bench.pass(10)
+        #expect(bench.radio.dialed.count >= 2)
+        bench.engine.stop()
+    }
+
+    @Test func anIdleLinkGivesTheNextPhoneItsTurnFirst() {
+        let bench = Bench()
+        bench.connect(bench.sight("z1"))
+        _ = bench.sight("z2")
+        bench.pass(40)
+        #expect(Array(bench.radio.dialed.prefix(2)) == ["z1", "z2"])
+        bench.engine.stop()
+    }
+
+    @Test func aDialThatNeverConnectsIsGivenUp() {
+        let bench = Bench()
+        _ = bench.sight("z1")
+        bench.radio.isConnecting = true
+        _ = bench.sight("z2")
+        #expect(bench.radio.dialed == ["z1"])
+        bench.pass(15)
+        #expect(bench.radio.ended == ["z1"])
+        #expect(bench.radio.dialed == ["z1", "z2"] || bench.radio.dialed.prefix(2) == ["z1", "z2"])
+        bench.engine.stop()
+    }
+
+    /// The hard rest stays for a phone that broke the protocol (and, by the same door, one told Not now).
+    @Test func aPeerThatBrokeTheProtocolIsLeftAloneForTheFullCooling() async throws {
+        let bench = Bench()
+        let peer = bench.sight("z1")
+        let channel = bench.radio.channel(for: peer)
+        bench.radio.onPeerChannelReady?(channel)
+        channel.receive(Data("not a frame".utf8), at: bench.date)
+        // The frame crosses one main-actor hop. R2: bounded.
+        for _ in 0..<200 where bench.radio.ended.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(bench.radio.ended == ["z1"])
+        #expect(bench.radio.shouldAcceptDialer?(peer) == false)
+        bench.pass(40)
+        #expect(bench.radio.dialed == ["z1"])
+        bench.pass(10)
+        #expect(bench.radio.dialed.count >= 2)
+        bench.engine.stop()
     }
 }
 

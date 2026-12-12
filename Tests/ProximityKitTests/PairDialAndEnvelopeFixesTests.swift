@@ -52,6 +52,33 @@ import Testing
         try host.tearDown()
     }
 
+    /// **A peer the browser loses for a moment while its tunnel is up is announced when it returns.** The
+    /// radio keeps its record for the tunnel, so the same advertisement read as no change and the owner,
+    /// which forgot the peer at the loss, never heard of it again.
+    @Test func aPeerLostWhileItsTunnelIsUpIsAnnouncedWhenItReturns() throws {
+        let host = PackageTestHost()
+        let profile = ProximityPairProfile(
+            auditArea: "pktest.pair", radio: host.proximityNamespace.family.radios.pair, advertisementMode: "pair")
+        let radio = NetworkPairSession(namespace: host.proximityNamespace, profile: profile)
+        try radio.runWithoutRadiosForTesting()
+        var sightings = 0, losses = 0
+        radio.onPeerDiscovered = { _ in sightings += 1 }
+        radio.onPeerLost = { _ in losses += 1 }
+        let key = MeshLinkKey("blink.\(radio.serviceType).local.")
+        let sight = { radio.noteBrowsedForTesting(key, instanceName: "blink", advertisement: ["v": "1", "sid": "s1"]) }
+
+        sight()
+        radio.bookTunnelForTesting(key, role: .initiator)
+        radio.noteLostForTesting(key)
+        radio.endTunnel(radio.handleForTesting(key))
+        sight()
+        #expect(losses == 1 && sightings == 2, "the peer came back unannounced: \(sightings) sightings")
+        sight()
+        #expect(sightings == 2, "an unchanged advertisement is announced once")
+        radio.stop()
+        try host.tearDown()
+    }
+
     /// **Every mesh envelope is signed with an expiry, the coordinator's five minutes.**
     @Test func everyMeshEnvelopeIsSignedWithAnExpiry() throws {
         let code = MeshRoutedSourceScan.codeOnly(
