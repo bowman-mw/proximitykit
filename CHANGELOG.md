@@ -16,6 +16,14 @@ not held.
 
 ## Unreleased
 
+Nothing yet.
+
+## 0.2.2 — 2026-12-12
+
+Tag `0.2.2`, commit `c960648c` (the merge of proximitykit#14). Fixes only, so z moves (the README's
+rule). No public API, wire format, on-disk format or frozen token is added, changed or removed, so it
+adds no fixture folder, and 0.2.1 and 0.2.2 phones meet.
+
 ### Fixed
 
 - **Two phones that lost a tap-rendezvous link can meet again.** `ProximityTapRendezvous` forgot a peer
