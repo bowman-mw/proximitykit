@@ -160,6 +160,10 @@ public final class IdentityService {
     /// of this instance reaches the same participant.
     public let provisioningParticipant: (any IdentityProvisioningParticipant)?
 
+    /// Whether this identity was made for one connection (``throwaway(under:)``): its keys live in
+    /// memory alone, and no method of it reads, writes or sweeps a keychain row.
+    nonisolated let isThrowaway: Bool
+
     private var signingKey: Curve25519.Signing.PrivateKey?
     private var keyAgreementKey: Curve25519.KeyAgreement.PrivateKey?
 
@@ -186,6 +190,34 @@ public final class IdentityService {
         self.namespace = namespace
         self.keychainService = keychainService ?? namespace.installation.keychain.identity.service
         self.provisioningParticipant = provisioningParticipant
+        self.isThrowaway = false
+    }
+
+    /// The keys of one connection, minted here and held in memory alone (``throwaway(under:)``).
+    private init(throwawayUnder namespace: ProximityNamespace) {
+        self.namespace = namespace
+        self.keychainService = ""
+        self.provisioningParticipant = nil
+        self.isThrowaway = true
+        self.signingKey = Curve25519.Signing.PrivateKey()
+        self.keyAgreementKey = Curve25519.KeyAgreement.PrivateKey()
+    }
+
+    /// An identity made for one connection: fresh signing and key-agreement keys that belong to nobody,
+    /// so a stranger who is introduced to it learns nothing that recognizes this device again.
+    ///
+    /// Its keys exist only in the returned instance and end with it. It names no keychain service, has no
+    /// provisioning participant and takes no part in the device identity's custody: ``ensureProvisioned()``
+    /// answers from memory and never mints over a row, and ``wipe()`` clears only the instance. The pair
+    /// session shows one to a device its person did not pick and its host did not recognize.
+    ///
+    /// - Parameter namespace: The host's namespace, whose labels it signs and seals under.
+    /// - Returns: A new identity, ready to use.
+    /// - Throws: ``ProximityNamespaceError`` when the namespace is unsound, as provisioning does.
+    static func throwaway(under namespace: ProximityNamespace) throws -> IdentityService {
+        try ProximityNamespaceGate.refuseUnsound(
+            namespace.soundness, event: "identity.namespace.unsound", at: .provision)
+        return IdentityService(throwawayUnder: namespace)
     }
 
     // MARK: - Public surface
@@ -609,6 +641,8 @@ public final class IdentityService {
         try ProximityNamespaceGate.refuseUnsound(
             namespace.soundness, event: "identity.namespace.unsound", at: .provision)
         if signingKey != nil && keyAgreementKey != nil { return }
+        // A throwaway identity whose keys were wiped is over: it has no rows to adopt or mint over.
+        guard !isThrowaway else { throw IdentityError.notProvisioned }
 
         let deviceOnly = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly as CFString
 
@@ -810,6 +844,11 @@ public final class IdentityService {
     ///
     /// - Throws: ``IdentityError/keychainDeleteFailed(_:)`` when the keychain rows survive.
     public func wipe() throws {
+        guard !isThrowaway else {
+            signingKey = nil
+            keyAgreementKey = nil
+            return
+        }
         let status = ProximityKeychainItem.deleteAllReportingStatus(service: keychainService)
         signingKey = nil
         keyAgreementKey = nil

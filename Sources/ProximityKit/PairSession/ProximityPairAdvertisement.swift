@@ -8,8 +8,8 @@ import Foundation
 ///
 /// The counterpart of ``MeshLinkAdvertisement`` and ``PresenceAdvertisement`` for the third radio,
 /// and a separate type for the same reason they are separate from each other: the three publish
-/// disjoint vocabularies. This one carries `v`, `sid`, `mode`, the optional friend tags (`t`, `t1`) and
-/// the optional `name`, and there is deliberately no room in it for anything else.
+/// disjoint vocabularies. This one carries `v`, `sid`, `mode`, the optional friend tags (`t`, `t1`),
+/// the optional `name` and the `si` flag (0.3.0), and there is deliberately no room in it for anything else.
 ///
 /// ## Who sees the name (SEC-L29, 0.2.0)
 ///
@@ -68,6 +68,16 @@ nonisolated enum ProximityPairAdvertisement {
     /// profile's `advertisementMode` (Fernlet's recipe profile: `recipe`).
     static let modeKey = "mode"
 
+    /// The key saying this build reads a sealed introduction on the pair radio (0.3.0): present, with
+    /// ``sealedIntroductionValue``, or absent. A release before 0.3.0 neither publishes nor reads it, and
+    /// is introduced to as a device the host does not recognize. A plain claim, never evidence: the holder
+    /// of a copied record that carries it is sent frames only the friend opens, and one that drops it is a
+    /// device nobody recognizes, which learns a lasting key only if the person here picks it.
+    static let sealedIntroductionKey = "si"
+
+    /// The one value ``sealedIntroductionKey`` is published and believed under.
+    static let sealedIntroductionValue = "1"
+
     /// Bytes one whole `key=value` TXT entry may occupy — DNS-SD's single length byte.
     static let maxEntryByteCount = 255
 
@@ -109,16 +119,26 @@ nonisolated enum ProximityPairAdvertisement {
     }
 
     /// The owner's half of the record: `v`, `mode`, the friend-tag chunks for `friendTags` (sorted,
-    /// capped at ``maxFriendTags``), and `name` only when it is non-empty. The one builder, so the
-    /// session and every cell spell the record the same way.
-    static func ownerFields(mode: String, name: String, friendTags: Set<String>) -> [String: String] {
+    /// capped at ``maxFriendTags``), `name` only when it is non-empty, and the `si` flag only when the
+    /// session can read a sealed introduction. The one builder, so the session and every cell spell the
+    /// record the same way.
+    static func ownerFields(
+        mode: String, name: String, friendTags: Set<String>, readsSealedIntroductions: Bool = false
+    ) -> [String: String] {
         var fields = [versionKey: version, modeKey: mode]
         let tags = Array(friendTags.sorted().prefix(maxFriendTags))
         for (key, value) in PresenceAdvertisement.publishedFields(tags: tags) where key != versionKey {
             fields[key] = value
         }
         if !name.isEmpty { fields[nameKey] = name }
+        if readsSealedIntroductions { fields[sealedIntroductionKey] = sealedIntroductionValue }
         return fields
+    }
+
+    /// Whether a browsed record says its device reads a sealed introduction: an advertisement of this
+    /// version under `mode` carrying ``sealedIntroductionKey``.
+    static func readsSealedIntroductions(_ fields: [String: String]?, mode: String) -> Bool {
+        isAdvertisement(fields, mode: mode) && fields?[sealedIntroductionKey] == sealedIntroductionValue
     }
 
     /// The friend tags a browsed record carries, or none when it is not an advertisement of this

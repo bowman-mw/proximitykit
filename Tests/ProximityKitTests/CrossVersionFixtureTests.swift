@@ -145,12 +145,13 @@ import Testing
         "0.2.0/channel-introduction.bin": "6513c9f3888599b6a97a5ee70ba84a6b5ee5865225def5ba16c6b6f3d4de7f21",
         "0.2.0/dial-proof-accept.bin": "6984f2cb29a092e6f2f858fa18cb582ce81f5bcbc7108f67e0ba5b879e7f9d9f",
         "0.2.0/dial-proof-frame.bin": "900c68afb69075266c9d03f734045e559d5f4b201c2a8480ab20b7256278afd3",
-        "0.2.0/txt-records.json": "a07ce95c92b97b02fc6639c7e58ce79e332d3659b196ef49264a2054481e9a7f"
+        "0.2.0/txt-records.json": "a07ce95c92b97b02fc6639c7e58ce79e332d3659b196ef49264a2054481e9a7f",
+        "0.3.0/txt-records.json": "ffddcf6fca96435506658e1d5f6b81ac40075d662f805c0fba2891c1d09ddfa1"
     ]
 
-    /// The fewest fixture files the folder walk may read: the 58 of 0.1.0 and the 6 of 0.2.0. A walk that reads fewer is a
+    /// The fewest fixture files the folder walk may read: the 58 of 0.1.0, the 6 of 0.2.0 and the 1 of 0.3.0. A walk that reads fewer is a
     /// bundle that lost its resources, not a smaller format list.
-    let fixtureFloor = 64
+    let fixtureFloor = 65
 
     // MARK: - 0.1.0's world
 
@@ -475,6 +476,22 @@ import Testing
         #expect(ProximityPairAdvertisement.publishedFields(
             from: ProximityPairAdvertisement.ownerFields(mode: "pair", name: "", friendTags: ["tag0002", "tag0001"]),
             sessionID: "alice-sid") == pair)
+    }
+
+    /// **0.3.0's pair record reads as it was published.** It adds the sealed-introduction flag, and today's
+    /// publisher writes the same record from the same input; the record of 0.2.0 carries no flag.
+    @Test func thePairRecordOf030ReadsAsItWasPublished() throws {
+        let records = try decode([String: [String: String]].self, "0.3.0/txt-records.json")
+        let pair = try #require(records["pair"])
+        #expect(ProximityPairAdvertisement.sessionID(from: pair, mode: "pair") == "alice-sid")
+        #expect(ProximityPairAdvertisement.readsSealedIntroductions(
+            ProximityPairAdvertisement.advertisement(from: pair), mode: "pair"))
+        #expect(ProximityPairAdvertisement.publishedFields(
+            from: ProximityPairAdvertisement.ownerFields(
+                mode: "pair", name: "", friendTags: ["tag0002", "tag0001"], readsSealedIntroductions: true),
+            sessionID: "alice-sid") == pair)
+        let older = try decode([String: [String: String]].self, "0.2.0/txt-records.json")
+        #expect(!ProximityPairAdvertisement.readsSealedIntroductions(older["pair"], mode: "pair"))
     }
 
     // MARK: - The mesh payloads

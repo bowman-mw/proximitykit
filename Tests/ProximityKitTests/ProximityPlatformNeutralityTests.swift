@@ -46,9 +46,11 @@
 //      declares a default for a fact only the host may state (its namespace, install binding, trust
 //      policy, identity, routed rows, fallback name, ranging provider and storage root), read as
 //      declarations at the extension's top level, never as names;
-//   4. every channel-ready door in ProximityKit that builds a connection's coordinator (the mesh's and
-//      the pair session's) builds it over its host's `makeProximityRangingProvider()`, once, naming no
-//      provider of its own, and `NIRangingSession` is named in ProximityKit code only in its own file.
+//   4. every channel-ready door in ProximityKit that builds a connection's coordinator asks for its
+//      ranging one stated way: the mesh's over its host's `makeProximityRangingProvider()`, once, naming
+//      no provider of its own, and the pair session's over `NoopRangingProvider()`, once, asking its host
+//      for none (0.3.0: a pairing commits by itself and reads no distance, so it hands no device a
+//      ranging token); and `NIRangingSession` is named in ProximityKit code only in its own file.
 //      A door of its host's is its host's walls' to hold: in the Fernlet repository, presence's heart
 //      door in FernletSocial, which Fernlet's `ProximityPlatformBoundaryTests` holds to the same rule.
 //
@@ -652,12 +654,19 @@ import Testing
     static let channelReadyDoors = [
         Door(path: "Sources/ProximityKit/Mesh/MeshNetworkManager.swift",
              signature: "private func handleChannelReady("),
-        Door(path: "Sources/ProximityKit/PairSession/ProximityPairSession.swift",
-             signature: "private func handleChannelReady(")
+        pairDoor
     ]
 
-    /// The argument each door builds its coordinator's provider with: its host's answer, asked once per
-    /// connection.
+    /// The pair session's door, which ranges nobody.
+    static let pairDoor =
+        Door(path: "Sources/ProximityKit/PairSession/ProximityPairSession.swift",
+             signature: "private func handleChannelReady(")
+
+    /// The argument the pair session's door builds its coordinator's provider with.
+    static let pairRangingArgument = "ranging: NoopRangingProvider()"
+
+    /// The argument every other door builds its coordinator's provider with: its host's answer, asked
+    /// once per connection.
     static let hostRangingArgument = "ranging: store.makeProximityRangingProvider()"
 
     /// The providers no door may name: a door that builds one has made its host's decision for it.
@@ -665,9 +674,10 @@ import Testing
         .identifier("NIRangingSession"), .identifier("NoopRangingProvider"), .identifier("MockRangingProvider")
     ]
 
-    /// **W5.** Every channel-ready door in ProximityKit asks its host for each connection's ranging
-    /// provider: each door's brace-matched body (``bracedBody(after:in:)``; comments dropped, literals
-    /// emptied) passes ``hostRangingArgument`` exactly once and names none of ``doorProviderNeedles``,
+    /// **W5.** Every channel-ready door in ProximityKit but the pair session's asks its host for each
+    /// connection's ranging provider, and the pair session's ranges nobody: each door's brace-matched body (``bracedBody(after:in:)``; comments dropped, literals
+    /// emptied) passes ``hostRangingArgument`` exactly once and names none of ``doorProviderNeedles``, the pair door
+    /// passes ``pairRangingArgument`` exactly once and names no provider besides,
     /// and `NIRangingSession` is named in ProximityKit code only in its own file. Whether a connection
     /// ranges is its host's decision (a host on macOS cannot build NearbyInteraction's types at all, and
     /// one may want no ranging), so a door, or any other ProximityKit file, that builds the
@@ -678,11 +688,15 @@ import Testing
             let code = Self.lexedCode(try PackageRoot.source(door.path))
             let body = try #require(Self.bracedBody(after: door.signature, in: code),
                                     "\(door.path) no longer declares `\(door.signature)`")
-            let asks = body.components(separatedBy: Self.hostRangingArgument).count - 1
-            #expect(asks == 1, "\(door.path)'s door passes `\(Self.hostRangingArgument)` \(asks) times")
+            let isPairDoor = door.path == Self.pairDoor.path
+            let argument = isPairDoor ? Self.pairRangingArgument : Self.hostRangingArgument
+            let asks = body.components(separatedBy: argument).count - 1
+            #expect(asks == 1, "\(door.path)'s door passes `\(argument)` \(asks) times")
+            #expect(!isPairDoor || !body.contains("makeProximityRangingProvider"), "the pair door asks its host for ranging")
             // R2: bounded by the three needles.
             for needle in Self.doorProviderNeedles {
-                #expect(try Self.mentions(of: needle, in: body) == 0, "\(door.path)'s door names \(needle.token)")
+                let expected = isPairDoor && needle.token == "NoopRangingProvider" ? 1 : 0
+                #expect(try Self.mentions(of: needle, in: body) == expected, "\(door.path)'s door names \(needle.token)")
             }
         }
         let sources = try ProximityNamespaceBoundaryTests.proximitySources()

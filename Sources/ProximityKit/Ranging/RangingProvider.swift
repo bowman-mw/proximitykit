@@ -51,8 +51,8 @@ public nonisolated enum RangingError: Error, Equatable, Sendable {
 /// Abstraction over peer-to-peer distance measurement for the proximity handshake.
 ///
 /// Each connection's provider comes from its host's ``ProximityHost/makeProximityRangingProvider()``,
-/// which the mesh's, the recipe radio's and a host's presence channel-ready doors call once per
-/// connection; the coordinator built over it owns it and stops it. This module's conformers are
+/// which the mesh's and a host's presence channel-ready doors call once per connection (a pair session's
+/// ranges nobody since 0.3.0); the coordinator built over it owns it and stops it. This module's conformers are
 /// `NIRangingSession` (NearbyInteraction / UWB, iOS only) and ``NoopRangingProvider`` (no ranging, on
 /// any platform); tests inject fakes. ``ProximityCoordinator`` exchanges discovery tokens through
 /// `myDiscoveryToken()` inside the signed identity intro, starts ranging with the peer's token, and

@@ -200,7 +200,13 @@ public final class ProximityCoordinator {
     @ObservationIgnored private let foregroundAnchor: any ProximityForegroundAnchoring
     /// The local name this side discloses once it has committed, and advertises as `name`: always
     /// the caller's (the host's resolved name). The engine has no name of its own to fall back on.
-    @ObservationIgnored private let displayName: String
+    @ObservationIgnored private var displayName: String
+    /// The one signing key this connection hears, when every frame of it is sealed
+    /// (``sealEveryFrame(toPeerSigningWith:)``); nil on every other connection.
+    @ObservationIgnored private var sealedPeerSigningKey: Data?
+    /// Whether a frame signed by another key than the introduced peer's ends the session
+    /// (``hearOnlyTheIntroducedPeer()``).
+    @ObservationIgnored private var hearsOnlyTheIntroducedPeer = false
     // Capability tokens advertised in this radio's identity intro/ack (Phase 1). Empty = this
     // radio offers none of the mesh feature payloads (e.g. the recipe radio).
     @ObservationIgnored private let localCapabilities: [String]
@@ -294,6 +300,39 @@ public final class ProximityCoordinator {
         timeoutTask?.cancel()
         heartbeatTask?.cancel()
         teardownTask?.cancel()
+    }
+
+    /// Seals every frame of this sealed-introduction connection, not the introduction alone, and hears
+    /// nobody but the peer who signs with `signingKey`. Called before ``begin(role:mode:)``.
+    ///
+    /// The introduction rule by itself leaves two gaps the pair session cannot have. An introduction is
+    /// not bound to the connection it arrives on, so a device standing between two friends can pass each
+    /// one's sealed introduction to the other, and would then read the signing key and the name on the
+    /// plain heartbeats that follow; and a key-agreement key is public to whoever once met its owner, so
+    /// claiming one proves nothing. With every frame sealed to the friend, the device in between reads
+    /// none, and with the signing key held to the friend's, only the friend commits. The presence radio's
+    /// heart connections keep the introduction rule alone: their wire is unchanged.
+    ///
+    /// - Parameter signingKey: The friend's signing public key, from the host's own records.
+    func sealEveryFrame(toPeerSigningWith signingKey: Data) {
+        assert(usesSealedIntroduction, "only a sealed-introduction connection seals its frames")
+        sealedPeerSigningKey = signingKey
+    }
+
+    /// Holds every frame after the introduction to the key that signed it. Called before
+    /// ``begin(role:mode:)`` by the pair session, whose one tunnel carries one device's own frames.
+    ///
+    /// An introduction in the clear names no recipient and can be shown again within its five minutes, so a
+    /// device may answer with somebody else's. Without this rule it could then sign a payload with its own
+    /// key and have it delivered as theirs. The mesh does not use it.
+    func hearOnlyTheIntroducedPeer() {
+        hearsOnlyTheIntroducedPeer = true
+    }
+
+    /// The name this side discloses from now on, for a connection that was opened without one: the pair
+    /// session's answer to a device nobody here picked, once the person here sends to it.
+    func disclose(displayName: String) {
+        self.displayName = displayName
     }
 
     func attachPayloadHandler(_ payloadHandler: any ProximityPayloadHandling) {
@@ -434,7 +473,7 @@ public final class ProximityCoordinator {
         // putting the captured, still-withheld identity back into `state` would undo it for good —
         // `connectedPeerIdentity` is already named, so the adoption never runs again.
         defer { if case .transferring = state { transition(to: .connected(peer: connectedPeerIdentity ?? identity)) } }
-        let data = try JSONEncoder().encode(envelope)
+        let data = try encodeEnvelopeForTransport(envelope)
         try await transport.send(data, to: peer, mode: .reliable)
         recordEnvelope(envelope, direction: .sent, byteCount: data.count, signatureVerified: true)
         bytesSent += data.count
@@ -795,6 +834,35 @@ public final class ProximityCoordinator {
         return try JSONEncoder().encode(SealedIntroductionEnvelope(sealedIntroduction: ciphertext))
     }
 
+    /// Encodes any other envelope for the wire: plain, except on a connection that seals every frame
+    /// (``sealEveryFrame(toPeerSigningWith:)``), where it goes in the introduction's own wrapper.
+    private func encodeEnvelopeForTransport(_ envelope: ProximityIdentityEnvelope) throws -> Data {
+        guard sealedPeerSigningKey != nil else { return try JSONEncoder().encode(envelope) }
+        return try encodeIdentityEnvelopeForTransport(envelope)
+    }
+
+    /// Whether an inbound envelope breaks the every-frame rule (``sealEveryFrame(toPeerSigningWith:)``):
+    /// it arrived plain, or another key than the friend's signed it. Fails the session when it does.
+    private func breaksSealedConnection(_ envelope: ProximityIdentityEnvelope, cameFromSealedWrapper: Bool) -> Bool {
+        guard let expected = sealedPeerSigningKey else { return false }
+        guard cameFromSealedWrapper, envelope.senderSigningPublicKey == expected else {
+            inspector?.recordCoordinatorEvent("rejected a frame that is not the expected friend's, sealed")
+            fail("unexpected frame on a sealed connection")
+            return true
+        }
+        return false
+    }
+
+    /// Whether a frame comes from another signer than the peer already introduced on a connection that hears
+    /// only that peer (``hearOnlyTheIntroducedPeer()``). Fails the session when it does.
+    private func isFromAnotherThanTheIntroducedPeer(_ envelope: ProximityIdentityEnvelope) -> Bool {
+        guard hearsOnlyTheIntroducedPeer, let introduced = connectedPeerIdentity ?? pendingPeerIdentity,
+              envelope.senderSigningPublicKey != introduced.signingPublicKey else { return false }
+        inspector?.recordCoordinatorEvent("rejected a frame signed by another key than the introduced peer's")
+        fail("frame from another signer than the introduced peer")
+        return true
+    }
+
     /// Outcome of trying to unwrap an inbound blob as a ``SealedIntroductionEnvelope``.
     ///
     /// Consumed only by `handleInbound` on a sealed-introduction coordinator: `.failed` is the
@@ -908,7 +976,9 @@ public final class ProximityCoordinator {
                 fail("unsealed identity envelope on a sealed-introduction connection")
                 return
             }
+            if breaksSealedConnection(envelope, cameFromSealedWrapper: unwrapped.cameFromSealedWrapper) { return }
             if isRejectedByTrustPolicy(envelope) { return }
+            if isFromAnotherThanTheIntroducedPeer(envelope) { return }
 
             let plaintext = try envelope.verify(
                 identityService: identity,
@@ -1269,7 +1339,7 @@ public final class ProximityCoordinator {
                 createdAt: now,
                 expiresAt: now.addingTimeInterval(30)
             )
-            let data = try JSONEncoder().encode(envelope)
+            let data = try encodeEnvelopeForTransport(envelope)
             try await transport.send(data, to: peer, mode: .bestEffort)
             recordEnvelope(envelope, direction: .sent, byteCount: data.count, signatureVerified: true)
             bytesSent += data.count
@@ -1697,7 +1767,7 @@ public final class ProximityCoordinator {
                 createdAt: sentAt,
                 expiresAt: sentAt.addingTimeInterval(interval * 2)
             )
-            let data = try JSONEncoder().encode(envelope)
+            let data = try encodeEnvelopeForTransport(envelope)
             try await transport.send(data, to: peer, mode: .bestEffort)
             pendingHeartbeatSentAtByID[heartbeatID] = sentAt
             let pruneThreshold = sentAt.addingTimeInterval(-(interval * 5))
