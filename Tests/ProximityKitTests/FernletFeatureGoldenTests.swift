@@ -157,7 +157,7 @@ struct FernletFeatureGoldenTests {
         (recipeDoorPath, "private func handleChannelReady(", "timeoutSeconds: 25", 1),
         (recipeDoorPath, "private func handleChannelReady(", "begin(role: .browser, mode: .friend)", 1),
         (recipeDoorPath, "private func handleChannelReady(", "capabilities:", 0),
-        (recipeDoorPath, "private func handleChannelReady(", "sealedIntroductionPeerKeyAgreementKey:", 0),
+        (recipeDoorPath, "private func handleChannelReady(", "sealedIntroductionPeerKeyAgreementKey: introduction.friend?.keyAgreementPublicKey", 1),
         (recipeDoorPath, "private func handleChannelReady(", "let trustPolicy = store.makeProximityTrustPolicy()", 1),
         (recipeDoorPath, nil, "parkedConnectionTimeoutSeconds: TimeInterval = 30", 1),
         (recipeDoorPath, nil, "parkedSweepIntervalSeconds: TimeInterval = 5", 1),

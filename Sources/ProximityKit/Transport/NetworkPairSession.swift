@@ -72,6 +72,15 @@ protocol ProximityPairRadioSession: AnyObject {
     /// The channel this radio would hand the owner for `peer`, built exactly as the live path
     /// builds one — the seam a unit test uses to stand a connection up with no radio.
     func channel(for peer: PeerHandle) -> NetworkPeerChannel
+    /// Whether this device opened the tunnel it holds to `peer`, rather than answering one. An inbound
+    /// connection is `peer` only by the session id its unsigned hello names, which is public, so it is no
+    /// evidence that it is the device a person picked.
+    func dialed(_ peer: PeerHandle) -> Bool
+}
+
+extension ProximityPairRadioSession {
+    /// Fails closed: a radio that does not say is taken to have answered.
+    func dialed(_ peer: PeerHandle) -> Bool { false }
 }
 
 // MARK: - ProximityPairPosture
@@ -1090,6 +1099,12 @@ final class NetworkPairSession: ProximityPairRadioSession, NetworkChannelHost {
     /// builds one. ``ProximityPairRadioSession`` requirement.
     func channel(for peer: PeerHandle) -> NetworkPeerChannel {
         NetworkPeerChannel(peer: peer, host: self)
+    }
+
+    /// ``ProximityPairRadioSession`` requirement: the role this device's tunnel to `peer` was opened in.
+    func dialed(_ peer: PeerHandle) -> Bool {
+        guard let key = identities.key(for: peer) else { return false }
+        return tunnels[key]?.role == .initiator
     }
 }
 

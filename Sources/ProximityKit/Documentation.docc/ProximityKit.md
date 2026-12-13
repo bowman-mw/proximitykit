@@ -3660,8 +3660,8 @@ believes, and the area its own audit events go under. Fernlet's recipe profile i
 repository's example app, `Examples/ProximityPing`, builds one from this module's public API alone,
 on a namespace of its own, and trades a sealed ping and pong over it. The session owns its radio, this
 device's identity cache and a replay cache; holds at most one verified pairing, under the two-device
-cap's four layers; builds each pairing's ``ProximityCoordinator`` over its host's ranging provider and
-a trust policy it retains, begun in friend mode and committed at the proximity gate with no user step;
+cap's four layers; builds each pairing's ``ProximityCoordinator`` over a trust policy it retains and no
+ranging provider (since 0.3.0 a pairing hands out no ranging token), begun in friend mode and committed at the proximity gate with no user step;
 and sends through the coordinator's public token send, sealed to the verified peer. It checks its
 profile against its namespace at construction and refuses one that is not of it, under
 `<auditArea>.profile.namespaceMismatch`, as it refuses an identity of another namespace.
@@ -3698,8 +3698,28 @@ friend's phone recognizes the device by, and ``ProximityPairSession/resolveFrien
 device names a browsed row from those tags. Fernlet derives the tags from its presence pair secrets
 under its own recipe label and re-derives them every presence epoch.
 
+**Who this device says it is (0.3.0).** Decided for each connection, from what the person here did and whom
+the host recognizes, never from who dialed:
+
+| The other device | What it is introduced to |
+| --- | --- |
+| A friend ``ProximityPairSession/resolveFriend`` recognizes, whose record carries the `si` flag | This device's own identity, every frame sealed to the friend's key-agreement key and heard only under the friend's signing key |
+| One the person here picked to send to and this device dialed, not recognized or of an earlier release | This device's own identity in the clear, as every earlier release sends it: the share comes from them, and a receiver who blocked them still refuses it |
+| Anyone else, one that claims the picked device's session id included | A throwaway identity minted in memory for that connection, and no name until the person here sends to it |
+
+Every frame after an introduction is heard only under the key that signed it.
+
+Through 0.2.2 every device that connected was introduced to the device's own identity. A copied record gets
+its holder frames only the friend can open. A share still arrives from an earlier release, which sees a
+device it does not know. What remains: a record without the flag may be an earlier release's or a copy with
+the flag dropped, so a person who picks a row the host *names* by its tags but whose record lacks the flag
+sends to whoever answers, as before; a share can still go to a device that claimed the picked one's
+session id, under throwaway keys; a share sent *back* to a device that connected first goes under throwaway
+keys, so a receiver who blocked its sender does not recognize them; and a nearby device still sees that the radio is advertising.
+
 - ``ProximityPairSession``
 - ``ProximityPairProfile``
+- ``ProximityPairFriend``
 - ``ProximityPairPeer``
 - ``ProximityPairSendOutcome``
 - ``ProximityPairSendFailure``

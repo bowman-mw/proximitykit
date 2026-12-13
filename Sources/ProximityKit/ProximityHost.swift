@@ -182,8 +182,8 @@ public protocol ProximityHost: AnyObject {
     func makeProximityTrustPolicy() -> any ProximityTrustPolicy
 
     /// A fresh ranging provider for one connection: the ``RangingProvider`` that ``MeshNetworkManager``
-    /// (per slot), ``ProximityPairSession`` (per pairing) and a host's presence (FernletSocial's
-    /// `PresenceManager`, per heart connection) each build that connection's ``ProximityCoordinator``
+    /// (per slot) and a host's presence (FernletSocial's `PresenceManager`, per heart connection; a
+    /// ``ProximityPairSession`` ranges nobody since 0.3.0) each build that connection's ``ProximityCoordinator``
     /// over, calling this once per connection at their channel-ready doors. The coordinator owns the
     /// provider and stops it when the connection ends; the test seams that build a coordinator take a
     /// provider of their own.

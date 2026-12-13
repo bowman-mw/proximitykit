@@ -1,0 +1,38 @@
+// generate-0.3.0.swift.txt: the generator of Tests/ProximityKitTests/Fixtures/0.3.0/. No target
+// compiles it; it ran once as a test file in a throwaway tree whose Sources/ was 0.3.0's (the release
+// branch before the tag was cut, since the folder ships in the tag).
+//
+// 0.3.0 writes one format, or version of one, that no earlier folder holds: the pair radio's TXT record
+// with the sealed-introduction flag, `si`. The sealed frames between friends are the introduction wrapper
+// 0.1.0's folder holds. The record is deterministic, so it is held in both directions; it needs no cast.
+//
+// How it ran, from this repository's root, with <scratch> a folder outside it:
+//   mkdir -p <scratch>/tree && git archive HEAD Package.swift Sources Tests/ProximityKitTests/TestSupport \
+//     Tests/ProximityKitTests/ProximityNamespaceMeshMessagesSpelling.swift | tar -x -C <scratch>/tree
+//   cp Scripts/cross-version-fixtures/generate-0.3.0.swift.txt <scratch>/tree/Tests/ProximityKitTests/FixtureGenerator.swift
+//   cd <scratch>/tree && mkdir -p Tests/ProximityKitTests/Fixtures && FIXTURE_OUT=<scratch>/out/0.3.0 \
+//     swift test --filter 'FixtureGenerator'
+// Then the file was copied into the folder, and its SHA-256 pinned in CrossVersionFixtureTests' `digests`.
+
+import Foundation
+@testable import ProximityKit
+import Testing
+
+@MainActor
+@Suite struct FixtureGenerator {
+
+    static let outRoot = ProcessInfo.processInfo.environment["FIXTURE_OUT"] ?? ""
+
+    @Test func generate() throws {
+        try #require(!Self.outRoot.isEmpty, "set FIXTURE_OUT")
+        let pair = ProximityPairAdvertisement.publishedFields(
+            from: ProximityPairAdvertisement.ownerFields(
+                mode: "pair", name: "", friendTags: ["tag0002", "tag0001"], readsSealedIntroductions: true),
+            sessionID: "alice-sid")
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let root = URL(fileURLWithPath: Self.outRoot)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try (try encoder.encode(["pair": pair]) + Data("\n".utf8)).write(to: root.appendingPathComponent("txt-records.json"))
+    }
+}

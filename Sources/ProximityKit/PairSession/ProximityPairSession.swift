@@ -79,8 +79,43 @@ private struct PairConnection: Identifiable {
     /// becomes a no-op). Mirrors MeshNetworkManager's `slotTrustPolicies` and the heart manager's
     /// HeartShareConnection.
     let trustPolicy: any ProximityTrustPolicy
+    /// Whether the peer was introduced to a throwaway identity and no name (``PairIntroduction/stranger``).
+    var isAnonymous = false
     var fingerprint: String?
     var verifiedKeyAgreementPublicKey: Data?
+}
+
+/// A kept friend as a host's own records hold them: the two keys a pair session introduces itself to
+/// and accepts an introduction from (``ProximityPairSession/resolveFriend``).
+public nonisolated struct ProximityPairFriend: Equatable, Sendable {
+    /// The friend's signing public key: the only key whose frames the connection hears.
+    public let signingPublicKey: Data
+    /// The friend's key-agreement public key, which every frame to them is sealed to.
+    public let keyAgreementPublicKey: Data
+
+    /// A friend, from the host's record of them.
+    public init(signingPublicKey: Data, keyAgreementPublicKey: Data) {
+        self.signingPublicKey = signingPublicKey
+        self.keyAgreementPublicKey = keyAgreementPublicKey
+    }
+}
+
+/// Who this device says it is on one connection, decided before a frame is sent
+/// (``ProximityPairSession/introduction(to:)``).
+private enum PairIntroduction {
+    /// A kept friend: this device's own identity, every frame sealed to them.
+    case friend(ProximityPairFriend)
+    /// A device the person here picked to send to, reached by dialing it: this device's own identity, in
+    /// the clear.
+    case picked
+    /// Anyone else: keys made for this connection, and no name.
+    case stranger
+
+    /// The friend every frame is sealed to, or nil when none is.
+    var friend: ProximityPairFriend? {
+        guard case .friend(let friend) = self else { return nil }
+        return friend
+    }
 }
 
 /// The send the user is making, as its outcome will name it: the row they tapped, the send's
@@ -104,7 +139,7 @@ private struct LiveSend {
 ///
 /// It owns its radio (a ``ProximityPairRadioSession``, the QUIC ``NetworkPairSession`` in
 /// production, on the profile's row), this device's ``IdentityService`` cache and a ``ReplayCache``.
-/// Each pairing is a ``ProximityCoordinator`` over the host's ranging provider and a trust policy the
+/// Each pairing is a ``ProximityCoordinator`` over no ranging and a trust policy the
 /// session retains for the pairing's life, ``ProximityHost/makeProximityTrustPolicy()`` (the
 /// coordinator's trust ref is `weak` — dropping the retention silently disables the revoked/blocked
 /// drops), begun in friend mode as the browser on both ends and committed at the proximity gate
@@ -321,6 +356,19 @@ public final class ProximityPairSession {
     /// names outranks any name the record advertised: a kept friend's name comes from this device's own
     /// records, not from the air.
     @ObservationIgnored public var resolveFriendName: ((Set<String>) -> String?)?
+    /// Recognizes a browsed device as a kept friend from the friend tags its record carries, with the
+    /// keys the host holds for them, else nil. Set it once, before ``start()``, capturing the owner weakly.
+    ///
+    /// A recognized friend whose record says it reads sealed introductions gets this device's own identity
+    /// with every frame sealed to those keys, so a device that only copied the friend's tags reads
+    /// nothing and is never taken for them. Anyone else who connects is introduced to a throwaway
+    /// identity with no name; a device the person here picked and this one dialed gets the real one, because
+    /// sending is their choice. Left nil, nobody is recognized and the record says nothing of sealed introductions.
+    ///
+    /// **Answer only for a friend whose own tag this device advertises** (``setNameDisclosure(toEveryone:friendTags:)``),
+    /// for the current epoch or the one on either side. Both devices then reach the same answer about
+    /// each other: each advertises the pair's tag, so each recognizes the other.
+    @ObservationIgnored public var resolveFriend: ((Set<String>) -> ProximityPairFriend?)?
     /// Receives the verified payloads the session's pairings deliver: every pairing's coordinator is
     /// built with it. Held weakly; set it once, before ``start()``.
     @ObservationIgnored public weak var payloadHandler: (any ProximityPayloadHandling)?
@@ -812,7 +860,8 @@ public final class ProximityPairSession {
             ? ProximityPairAdvertisedName.publishable(displayName, in: namespace)
             : ""
         return ProximityPairAdvertisement.ownerFields(
-            mode: profile.advertisementMode, name: name, friendTags: advertisedFriendTags)
+            mode: profile.advertisementMode, name: name, friendTags: advertisedFriendTags,
+            readsSealedIntroductions: resolveFriend != nil)
     }
 
     /// Sets who this radio shows the device's name to, and the friend tags it advertises (SEC-L29).
@@ -953,8 +1002,7 @@ public final class ProximityPairSession {
     /// What ``handleChannelReady`` does with a freshly connected channel.
     ///
     /// Extracted from the guard chain so the decision is reachable from a unit test: what follows
-    /// it in production is a live `ProximityCoordinator` over the ranging provider its host builds
-    /// (`NIRangingSession` on Fernlet's iOS host), which a unit test must not build, and the decision
+    /// it in production is a live `ProximityCoordinator` over a real tunnel, and the decision
     /// is the half that was wrong. Mirrors `MeshNetworkManager.ChannelAdmission`.
     enum ChannelAdmission: Equatable {
         /// Open the pairing: build the coordinator and record the connection.
@@ -995,19 +1043,31 @@ public final class ProximityPairSession {
         case .admit:
             break
         }
+        let introduction = introduction(to: channel.peer)
+        guard let shownIdentity = identityShown(in: introduction) else {
+            session.endTunnel(channel.peer)
+            return
+        }
         emit(.channelOpened(name: displayName(for: channel.peer)))
         let trustPolicy = store.makeProximityTrustPolicy()
         let coordinator = ProximityCoordinator(
-            identity: identity,
+            identity: shownIdentity,
             transport: channel,
-            ranging: store.makeProximityRangingProvider(),
+            // A pair session commits by itself and reads no distance, so it hands nobody a ranging token
+            // and measures nobody, whatever provider the host's other connections use.
+            ranging: NoopRangingProvider(),
             inspector: inspector,
             payloadHandler: payloadHandler,
             trustPolicy: trustPolicy,
             replayCache: replayCache,
-            displayName: displayName,
+            displayName: shownIdentity.isThrowaway ? "" : displayName,
+            sealedIntroductionPeerKeyAgreementKey: introduction.friend?.keyAgreementPublicKey,
             timeoutSeconds: 25
         )
+        coordinator.hearOnlyTheIntroducedPeer()
+        if let friend = introduction.friend {
+            coordinator.sealEveryFrame(toPeerSigningWith: friend.signingPublicKey)
+        }
         // Stranger-admission Option 1b (2026-09-22): the introduction carries no display name, so
         // `ensureRecipient` first files this peer under its fingerprint. That call is guarded by a
         // fingerprint change and runs once, so without this SUBSCRIBER the picker would show a
@@ -1024,6 +1084,7 @@ public final class ProximityPairSession {
             channel: channel,
             coordinator: coordinator,
             trustPolicy: trustPolicy,
+            isAnonymous: shownIdentity.isThrowaway,
             fingerprint: nil,
             verifiedKeyAgreementPublicKey: nil
         )
@@ -1033,6 +1094,45 @@ public final class ProximityPairSession {
             await coordinator.begin(role: .browser, mode: .friend)
             channel.notifyConnected()
             self?.checkCoordinatorStates()
+        }
+    }
+
+    /// Who this device says it is to `peer`, whose connection just opened.
+    ///
+    /// A picked device gets this device's own identity only over a tunnel this device dialed, under a record
+    /// of this session's kind. An inbound connection is the picked device by its unsigned hello alone, so
+    /// anybody nearby could claim to be it: when two devices dial each other and the other's tunnel is the
+    /// one that stands, the share still goes, under throwaway keys and this person's name. Read from the
+    /// peer's current record, so a tag or a flag it re-announced since the tunnel opened counts.
+    private func introduction(to peer: PeerHandle) -> PairIntroduction {
+        let record = discoveredPeers[peer.id]?.discoveryInfo
+            ?? discoveredPeers.values.first { $0.isSameEndpoint(as: peer) }?.discoveryInfo
+            ?? peer.discoveryInfo
+        let mode = profile.advertisementMode
+        if ProximityPairAdvertisement.readsSealedIntroductions(record, mode: mode),
+           let friend = resolveFriend?(ProximityPairAdvertisement.friendTags(from: record, mode: mode)),
+           !friend.signingPublicKey.isEmpty, !friend.keyAgreementPublicKey.isEmpty {
+            return .friend(friend)
+        }
+        if ProximityPairAdvertisement.isAdvertisement(record, mode: mode), session.dialed(peer),
+           let recipient = pendingOutgoing?.recipient,
+           recipient.id == peer.id || discoveredPeers[recipient.id]?.isSameEndpoint(as: peer) == true {
+            return .picked
+        }
+        return .stranger
+    }
+
+    /// The identity `introduction` shows: this device's own, or keys made for this one connection. Nil,
+    /// audited, when those cannot be made, and the caller ends the tunnel: there is no fallback to the
+    /// device's own identity.
+    private func identityShown(in introduction: PairIntroduction) -> IdentityService? {
+        guard case .stranger = introduction else { return identity }
+        do {
+            return try IdentityService.throwaway(under: namespace)
+        } catch {
+            ProximityAudit.log("\(profile.auditArea).identity.throwawayFailed",
+                               context: ["error": String(describing: error)])
+            return nil
         }
     }
 
@@ -1419,6 +1519,9 @@ public final class ProximityPairSession {
         guard let pending = pendingOutgoing,
               isSameDevice(connection, as: pending.recipient) else { return }
         connectTimeoutTask?.cancel()  // connected + verified — the connect phase is over
+        // The person here now sends to a device that connected first and was introduced to nobody: the
+        // share names them, as every send does. The connection keeps its throwaway keys.
+        if connection.isAnonymous { connection.coordinator.disclose(displayName: displayName) }
         // The record this send belongs to, captured BEFORE the first `await`. A second send to the
         // same already-paired peer mints a new record while this one is in flight; every outcome
         // below is attributed to the record that began it, or refused.

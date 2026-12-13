@@ -179,12 +179,13 @@ import Testing
         #expect(Self.bareAccessibilityTokens(in: "let a = kSecAttrAccessibleWhenUnlockedThisDeviceOnly").isEmpty)
     }
 
-    /// **No identity of its own.** No line of ProximityKit's code constructs an `IdentityService`
-    /// (``identityConstructionLines(in:)``), and none delegates to one of its initializers
-    /// (``identityDelegationLines(in:)``), the identity's own file included, which holds its one
-    /// designated initializer and no delegation: over every Swift file of the module at the walk's floor,
+    /// **No device identity of its own.** One line of ProximityKit's code constructs an `IdentityService`
+    /// (``identityConstructionLines(in:)``): the identity's own file, where `throwaway(under:)` makes the
+    /// keys of one connection (0.3.0), in memory, with no keychain service and no participant, so nothing a
+    /// host keeps custody of passes it by (`PairIntroductionTests` holds that it touches no row). None
+    /// delegates to one of its initializers (``identityDelegationLines(in:)``): over every Swift file of the module at the walk's floor,
     /// read as lexed code (`SwiftSourceLexer`), so a comment or a string that spells a construction is not
-    /// one; an exact set, the empty one. Its host door, `ProximityHost.makeProximityIdentity()`, has no
+    /// one; an exact list, that one line. Its host door, `ProximityHost.makeProximityIdentity()`, has no
     /// default, so every identity a manager holds is built in its host's code, under the host's own
     /// custody (a host that escrows a key beside the identity's rows builds every identity with that
     /// participant), which the host's own wall holds. A convenience initializer or factory of the
@@ -201,15 +202,13 @@ import Testing
         // R2: bounded by the module's file count.
         for file in files {
             let code = SwiftSourceLexer.lex(file.text).code
-            guard !(Self.identityConstructionLines(in: code) + Self.identityDelegationLines(in: code)).isEmpty else {
-                continue
-            }
-            homes.append(file.path)
+            let lines = Self.identityConstructionLines(in: code) + Self.identityDelegationLines(in: code)
+            homes += lines.map { _ in file.path }
         }
-        #expect(homes.isEmpty, """
-            ProximityKit constructs an IdentityService in \(homes): it builds none. Its host door, \
+        #expect(homes == ["Identity/IdentityService.swift"], """
+            ProximityKit constructs an IdentityService in \(homes), not on its one line, the throwaway's. Its host door, \
             `ProximityHost.makeProximityIdentity()`, has no default, so a host answers it with an identity \
-            built under the host's own custody; add no initializer or factory of the identity, in its own \
+            built under the host's own custody; add no other initializer or factory of the identity, in its own \
             file or any other, and spell any other type's `init(namespace:)` with its type name.
             """)
     }

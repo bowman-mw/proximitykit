@@ -1,0 +1,9 @@
+{
+  "pair" : {
+    "mode" : "pair",
+    "si" : "1",
+    "sid" : "alice-sid",
+    "t" : "tag0001,tag0002",
+    "v" : "1"
+  }
+}

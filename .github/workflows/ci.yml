@@ -300,9 +300,12 @@ jobs:
     # RAISED 1037 -> 1045 and 147 -> 148 on a Mac, 2026-12-11, for the tap rendezvous's one NEW suite
     # (TapRendezvousRelinkTests 7) and the pair radio's blink cell (PairDialAndEnvelopeFixesTests 3 -> 4).
     # ARITHMETIC CHECK: 1037 + 7 + 1 = 1045 and 147 + 1 = 148.
+    # RAISED 1045 -> 1055 and 148 -> 149 at 0.3.0's pair introductions on a Mac, 2026-12-13, for its one
+    # NEW suite (PairIntroductionTests 9) and the 0.3.0 record's cell in CrossVersionFixtureTests.
+    # ARITHMETIC CHECK: 1045 + 9 + 1 = 1055 and 148 + 1 = 149.
     env:
-      MIN_TESTS: 1045
-      MIN_SUITES: 148
+      MIN_TESTS: 1055
+      MIN_SUITES: 149
     steps:
       - uses: actions/checkout@v4
 
