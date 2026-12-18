@@ -152,7 +152,7 @@ public final class ProximityTapRendezvous {
     public func stop() {
         guard isRunning else { return }
         isRunning = false
-        tearDown()
+        tearDown(why: "stopped")
         rotationTask?.cancel()
         rotationTask = nil
         watchdogTask?.cancel()
@@ -179,7 +179,7 @@ public final class ProximityTapRendezvous {
     /// yes, and then the match has already happened. A no-op with no conversation up.
     public func withdraw() {
         guard let active, active.link.isInConversation else { return }
-        end(active, reason: .declinedHere, cools: true)
+        end(active, reason: .declinedHere, why: "withdrawn", cools: true)
     }
 
     /// Drops this rotation's posture, secrets and peers and comes back up as a stranger.
@@ -189,7 +189,7 @@ public final class ProximityTapRendezvous {
             armRotation(after: 5)
             return
         }
-        tearDown()
+        tearDown(why: "rotated")
         bringUp()
     }
 
@@ -210,8 +210,8 @@ public final class ProximityTapRendezvous {
         armWatchdog()
     }
 
-    private func tearDown() {
-        if let active { end(active, reason: nil) }
+    private func tearDown(why: String) {
+        if let active { end(active, reason: nil, why: why) }
         radio.stop()
         dialing = nil
         discovered.removeAll()
@@ -257,13 +257,19 @@ public final class ProximityTapRendezvous {
             self.dialing = nil
             radio.endTunnel(dialing.peer)
             noteDropped(dialing.sessionID)
+            audit("dial.timedOut")
         }
         if let active {
             if let tappedAt = active.tappedAt, date.timeIntervalSince(tappedAt) >= Self.questionTimeout {
                 // An unanswered question is Not now; a yes the other never answered ends the link.
-                if question != nil { answer(false) } else { end(active, reason: .lost, cools: true) }
+                if question != nil {
+                    active.questionTimedOut = true
+                    answer(false)
+                } else {
+                    end(active, reason: .lost, why: "peerAnswerTimedOut", cools: true)
+                }
             } else if !active.link.hasTapped, date.timeIntervalSince(active.lastCloseAt) >= Self.idleLinkTimeout {
-                end(active, reason: nil)
+                end(active, reason: nil, why: "idle")
             }
         }
         dialNextIfIdle()
@@ -302,16 +308,17 @@ public final class ProximityTapRendezvous {
         if let dialing, dialing.peer.isSameEndpoint(as: peer) {
             self.dialing = nil
             noteDropped(dialing.sessionID)
+            audit("dial.failed")
         }
         guard let active, active.peer.isSameEndpoint(as: peer) else { return }
-        end(active, reason: active.link.hasTapped ? .lost : nil)
+        end(active, reason: active.link.hasTapped ? .lost : nil, why: "disconnected")
     }
 
     /// The browser lost the peer: it left the air.
     private func handleLost(_ peer: PeerHandle) {
         discovered.removeValue(forKey: peer.id)
         guard let active, active.peer.isSameEndpoint(as: peer) else { return }
-        end(active, reason: active.link.hasTapped ? .lost : nil)
+        end(active, reason: active.link.hasTapped ? .lost : nil, why: "leftTheAir")
     }
 
     private func peer(advertising sessionID: String) -> PeerHandle? {
@@ -330,8 +337,27 @@ public final class ProximityTapRendezvous {
     }
 
     private func mayAccept(_ peer: PeerHandle) -> Bool {
-        guard isRunning, active == nil, let sid = sessionID(of: peer), !isCooling(sid) else { return false }
-        return !radio.hasConnectingPeers(besides: peer)
+        let refusal: String?
+        if !isRunning {
+            refusal = "notRunning"
+        } else if active != nil {
+            refusal = "linkUp"
+        } else if let sid = sessionID(of: peer) {
+            refusal = isCooling(sid) ? "cooling" : radio.hasConnectingPeers(besides: peer) ? "connecting" : nil
+        } else {
+            refusal = "unknownPeer"
+        }
+        guard let refusal else { return true }
+        // The radio writes `pair.quic.helloRefused` with `ownerRefused`; this line says which rule it was.
+        audit("dialer.refused", ["reason": refusal])
+        return false
+    }
+
+    /// One `<auditArea>.<event>` line. No line this engine writes through here carries a peer's name,
+    /// key, session id or ranging token: a context holds this engine's own reasons, counts of seconds,
+    /// yes-or-no answers and the system's error text.
+    private func audit(_ event: String, _ context: [String: String] = [:]) {
+        ProximityAudit.log("\(profile.pair.auditArea).\(event)", context: context)
     }
 
     /// The lower `sid` dials, so two phones that see each other open one tunnel, not two. Peers not tried
@@ -347,12 +373,15 @@ public final class ProximityTapRendezvous {
             .min { ($0.2, $0.1) < ($1.2, $1.1) }
         guard let next else { return }
         dialing = (peer: next.0, sessionID: next.1, since: date)
+        audit("dial.started")
         radio.dial(next.0, helloSID: own)
     }
 
     private func handleChannelReady(_ channel: NetworkPeerChannel) {
+        let dialed = dialing != nil
         dialing = nil
         guard isRunning, active == nil, let sid = sessionID(of: channel.peer) ?? discoveredSID(for: channel.peer) else {
+            audit("link.notTaken", ["reason": !isRunning ? "notRunning" : active != nil ? "linkUp" : "unknownPeer"])
             radio.endTunnel(channel.peer)
             return
         }
@@ -361,12 +390,26 @@ public final class ProximityTapRendezvous {
             link: TapRendezvousLink(secrets: secrets, profile: profile), openedAt: now()
         )
         active = entry
+        // The dialing side's link opens when its hello is written, before the other phone has ruled on
+        // it: a `dialed` link that ends `disconnected` within a second or two was refused there.
+        audit("link.opened", ["role": dialed ? "dialed" : "accepted"])
         subscribe(entry)
         channel.notifyConnected()
         apply(entry.link.begin(), to: entry)
         let ranging = entry.ranging
+        let area = profile.pair.auditArea
         Task { @MainActor [weak self, weak entry] in
-            guard let token = try? await ranging.myDiscoveryToken(), let self, let entry, self.active === entry else { return }
+            let token: Data
+            do {
+                token = try await ranging.myDiscoveryToken()
+            } catch {
+                // No token to offer: the other phone never starts ranging against this one, so neither
+                // measures. Silent before 0.3.1.
+                ProximityAudit.log("\(area).ranging.tokenFailed", context: ["error": "\(error)"])
+                return
+            }
+            ProximityAudit.log("\(area).ranging.tokenReady", context: [:])
+            guard let self, let entry, self.active === entry else { return }
             self.apply(entry.link.setLocalRangingToken(token), to: entry)
         }
     }
@@ -387,16 +430,71 @@ public final class ProximityTapRendezvous {
         entry.ranging.distance
             .sink { [weak self, weak entry] distance in
                 Task { @MainActor [weak self, weak entry] in
-                    guard let self, let entry, self.active === entry, case .meters(let meters, _) = distance else { return }
+                    guard let self, let entry, self.active === entry else { return }
+                    guard case .meters(let meters, _) = distance else {
+                        self.noteReadingWithoutDistance(on: entry)
+                        return
+                    }
                     self.handleDistance(meters, on: entry)
+                }
+            }
+            .store(in: &entry.cancellables)
+        entry.ranging.state
+            .sink { [weak self, weak entry] state in
+                Task { @MainActor [weak self, weak entry] in
+                    guard let self, let entry, self.active === entry else { return }
+                    self.handleRangingState(state, on: entry)
                 }
             }
             .store(in: &entry.cancellables)
     }
 
+    /// The provider's lifecycle, as audit lines only: nothing here changes what the link does.
+    private func handleRangingState(_ state: RangingState, on entry: ActiveLink) {
+        switch state {
+        case .invalidated(let reason):
+            // The framework's own reason text. Nothing restarts an invalidated session on this link.
+            audit("ranging.invalidated", ["error": reason])
+        case .fallback(rssiOnly: false):
+            guard !entry.isSuspended else { return }
+            entry.isSuspended = true
+            audit("ranging.suspended")
+        case .fallback(rssiOnly: true):
+            guard !entry.auditedUnsupported else { return }
+            entry.auditedUnsupported = true
+            audit("ranging.unsupported")
+        case .running:
+            guard entry.isSuspended else { return }
+            entry.isSuspended = false
+            audit("ranging.resumed")
+        case .idle:
+            break
+        }
+    }
+
+    /// Ranging reported the other phone with no distance: the first time on a link, before any distance.
+    private func noteReadingWithoutDistance(on entry: ActiveLink) {
+        guard !entry.hasDistance, !entry.auditedNoDistance else { return }
+        entry.auditedNoDistance = true
+        audit("ranging.noDistanceYet", ["seconds": Self.seconds(from: entry.openedAt, to: now())])
+    }
+
+    /// Whole seconds between two instants, for an audit line.
+    private static func seconds(from start: Date, to end: Date) -> String {
+        String(Int(max(0, end.timeIntervalSince(start)).rounded()))
+    }
+
     private func handleDistance(_ meters: Double, on entry: ActiveLink) {
         let date = now()
-        if meters <= TapRendezvousFormat.closeDistanceMeters { entry.lastCloseAt = date }
+        let isClose = meters <= TapRendezvousFormat.closeDistanceMeters
+        if !entry.hasDistance {
+            entry.hasDistance = true
+            audit("ranging.firstDistance", ["close": String(isClose), "seconds": Self.seconds(from: entry.openedAt, to: date)])
+        }
+        if isClose {
+            entry.lastCloseAt = date
+            entry.wasClose = true
+        }
         let look = companionLook()
         let name = revealedName?() ?? host?.proximityDisplayName ?? ""
         apply(entry.link.distance(meters, at: date) { (name, look) }, to: entry)
@@ -405,6 +503,10 @@ public final class ProximityTapRendezvous {
     // MARK: Outputs
 
     private func apply(_ outputs: [TapRendezvousLinkOutput], to entry: ActiveLink) {
+        if entry.link.tokenSent, !entry.auditedTokenSent {
+            entry.auditedTokenSent = true
+            audit("ranging.tokenSent")
+        }
         // R2: bounded by one link step's outputs (at most five).
         for output in outputs {
             guard active === entry else { return }
@@ -422,15 +524,19 @@ public final class ProximityTapRendezvous {
                     try await channel.send(bytes, to: peer, mode: .reliable)
                 } catch {
                     guard let self, let entry, self.active === entry else { return }
-                    self.end(entry, reason: entry.link.hasTapped ? .lost : nil)
+                    self.end(entry, reason: entry.link.hasTapped ? .lost : nil, why: "sendFailed")
                 }
             }
         case .startRanging(let token):
             let ranging = entry.ranging
             let area = profile.pair.auditArea
+            audit("ranging.peerTokenReceived")
             Task { @MainActor in
                 do {
                     try await ranging.start(with: token)
+                    // `hardware` false is a provider that measures nothing and started nothing.
+                    ProximityAudit.log(
+                        "\(area).ranging.started", context: ["hardware": String(ranging.isHardwareSupported)])
                 } catch {
                     // A phone without UWB, or a token NI refused: no rings, and no tap, on this link.
                     ProximityAudit.log("\(area).ranging.didNotStart", context: ["error": "\(error)"])
@@ -446,11 +552,23 @@ public final class ProximityTapRendezvous {
         case .ask(let name, let look):
             question = ProximityTapRendezvousQuestion(displayName: name, look: look)
         case .matched(let match):
-            end(entry, reason: nil, cools: true)
+            end(entry, reason: nil, why: "matched", cools: true)
             guard let host, !host.isBlockedFingerprint(match.fingerprint) else { return }
             onMatched?(match)
         case .end(let reason):
-            end(entry, reason: Self.publicEnd(reason), cools: true)
+            var detail: String?
+            if case .refused(let rule) = reason { detail = rule }
+            end(entry, reason: Self.publicEnd(reason), why: Self.auditWhy(reason, on: entry), detail: detail, cools: true)
+        }
+    }
+
+    /// Why a link the state machine ended did, as ``end(_:reason:why:detail:cools:)``'s `why`. A broken
+    /// protocol is `refused`, and the line's `detail` is the rule that broke, in the link's own words.
+    private static func auditWhy(_ reason: TapRendezvousLinkEnd, on entry: ActiveLink) -> String {
+        switch reason {
+        case .declinedHere: return entry.questionTimedOut ? "questionTimedOut" : "declinedHere"
+        case .declinedThere: return "declinedThere"
+        case .refused: return "refused"
         }
     }
 
@@ -464,10 +582,25 @@ public final class ProximityTapRendezvous {
 
     /// Ends `entry`: stops its ranging, ends its tunnel and clears what it drew. `cools` leaves the peer
     /// alone for ``coolingSeconds`` (a Not now, a match, a broken protocol); otherwise the link only
-    /// dropped or idled out, and the peer may be tried again soon.
-    private func end(_ entry: ActiveLink, reason: ProximityTapRendezvousEnd?, cools: Bool = false) {
+    /// dropped or idled out, and the peer may be tried again soon. `why` is the `reason` of the
+    /// `<auditArea>.link.ended` line: `idle` (no reading within 3 m for ``idleLinkTimeout``),
+    /// `disconnected`, `leftTheAir`, `sendFailed`, `declinedHere`, `declinedThere`, `questionTimedOut`,
+    /// `peerAnswerTimedOut`, `withdrawn`, `refused` (with `detail`, the rule that broke), `matched`, `rotated` or
+    /// `stopped`.
+    private func end(
+        _ entry: ActiveLink, reason: ProximityTapRendezvousEnd?, why: String, detail: String? = nil, cools: Bool = false
+    ) {
         guard active === entry else { return }
         active = nil
+        var context = [
+            "reason": why,
+            "measured": String(entry.hasDistance),
+            "close": String(entry.wasClose),
+            "tapped": String(entry.link.hasTapped),
+            "seconds": Self.seconds(from: entry.openedAt, to: now())
+        ]
+        if let detail { context["detail"] = detail }
+        audit("link.ended", context)
         entry.cancellables.removeAll()
         let ranging = entry.ranging
         Task { @MainActor in await ranging.stop() }
@@ -518,6 +651,19 @@ private final class ActiveLink {
     var cancellables: Set<AnyCancellable> = []
     var lastCloseAt: Date
     var tappedAt: Date?
+    /// When the link opened, for the seconds its audit lines carry.
+    let openedAt: Date
+    /// Whether ranging has read any distance on this link, and one within 3 m.
+    var hasDistance = false
+    var wasClose = false
+    /// Whether the provider last reported itself suspended.
+    var isSuspended = false
+    /// The question went unanswered for the whole timeout, so its Not now was the engine's.
+    var questionTimedOut = false
+    /// Lines written at most once on a link.
+    var auditedTokenSent = false
+    var auditedNoDistance = false
+    var auditedUnsupported = false
 
     init(
         peer: PeerHandle, channel: NetworkPeerChannel, ranging: any RangingProvider, sessionID: String,
@@ -529,5 +675,6 @@ private final class ActiveLink {
         self.sessionID = sessionID
         self.link = link
         self.lastCloseAt = openedAt
+        self.openedAt = openedAt
     }
 }

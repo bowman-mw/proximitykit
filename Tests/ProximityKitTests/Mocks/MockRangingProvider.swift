@@ -53,4 +53,14 @@ final class MockRangingProvider: RangingProvider {
     func simulateInvalidated(reason: String) {
         stateSubject.send(.invalidated(reason: reason))
     }
+
+    /// The session was suspended (the app left the foreground, or the system took the radio).
+    func simulateSuspended() {
+        stateSubject.send(.fallback(rssiOnly: false))
+    }
+
+    /// The suspension ended and the session runs again.
+    func simulateResumed() {
+        stateSubject.send(.running)
+    }
 }

@@ -14,7 +14,35 @@ ceremony, through today's QR writer and ceremony on both sides (each JSON payloa
 value the tag wrote, a fresh nonce or signature aside); a format a tag's table marks "no fixture" is
 not held.
 
-## Unreleased
+## 0.3.1 — proposed 2026-12-17 (not tagged)
+
+Additions and one fix, so z moves. **No wire, on-disk or public API change; 0.3.0 and 0.3.1 phones meet on
+every radio.** It writes no new format, so it adds no fixture folder. Nothing it adds changes what a radio
+or a link does: every addition is an audit line.
+
+### Added
+
+- **The tap rendezvous says each step between a link and a distance.** Two phones could open a link and
+  never show the rings, and the only line was `<auditArea>.ranging.didNotStart`. New lines under the
+  profile's audit area: `dial.started`, `dial.failed`, `dial.timedOut`, `dialer.refused` (why this phone
+  would not take a dial), `link.opened`, `link.notTaken`, `ranging.tokenReady`, `ranging.tokenFailed`,
+  `ranging.tokenSent`, `ranging.peerTokenReceived`, `ranging.started`, `ranging.unsupported`,
+  `ranging.noDistanceYet`, `ranging.firstDistance`, `ranging.suspended`, `ranging.resumed`,
+  `ranging.invalidated` and `link.ended` (why, whether anything was measured, and after how many seconds).
+  The article's Tap rendezvous section lists each with its context. A ranging token that could not be
+  minted was dropped without a word (`try?`); it is `ranging.tokenFailed` now.
+- **The pair radio says each step of coming up**, with the radio's kind (`radio`, the profile's audit
+  area): `pair.quic.listenerReady`, `.registered`, `.listenerWaiting`, `.browserStarted`, `.browserReady`,
+  `.browserWaiting`, `.dialStarted`. A listener or browser in `.waiting` (Wi-Fi off) reached only the debug
+  log. Presence writes the same six bring-up steps under `presence.quic.`.
+
+### Changed
+
+- `pair.quic.advertised`, `.resumed`, `.sighted`, `.connected`, `.helloRefused` and `.browserFailed` carry
+  one more context key, `radio`. No event name changes. A host test that compares one of those contexts
+  whole adds the key.
+- No audit line added here carries a peer's name, key, fingerprint, session id, ranging token or Bonjour
+  instance name; `TapRendezvousStepAuditTests` and `PairRadioStepAuditTests` hold that.
 
 ### Fixed
 

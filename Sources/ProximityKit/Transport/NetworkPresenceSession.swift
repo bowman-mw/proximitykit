@@ -711,6 +711,7 @@ private extension NetworkPresenceSession {
     /// peers this device cannot yet be found by.
     func startBrowser() {
         guard isRunning, browser == nil else { return }
+        ProximityAudit.log("presence.quic.browserStarted", context: [:])
         let browser = NetworkBrowser(
             for: .bonjour(serviceType, includeTxtRecord: true),
             using: ProximityQUICParameters.connection(alpn: alpn).parameters
@@ -738,9 +739,12 @@ private extension NetworkPresenceSession {
         switch state {
         case .ready:
             listenerIsReady = true
+            ProximityAudit.log("presence.quic.listenerReady", context: [:])
             startBrowserWhenReady()
         case .waiting(let error):
             logger.debug("presence listener waiting: \(error.localizedDescription, privacy: .public)")
+            // The system's own error text, never a peer's: where a device with Wi-Fi off stops.
+            ProximityAudit.log("presence.quic.listenerWaiting", context: ["error": error.localizedDescription])
         case .failed(let error):
             report("The presence listener failed: \(error.localizedDescription)")
         case .setup, .cancelled:
@@ -755,6 +759,7 @@ private extension NetworkPresenceSession {
         switch change {
         case .add:
             listenerIsAdvertised = true
+            ProximityAudit.log("presence.quic.registered", context: [:])
             startBrowserWhenReady()
         case .remove:
             listenerIsAdvertised = false
@@ -775,7 +780,10 @@ private extension NetworkPresenceSession {
             report("The presence browser failed: \(error.localizedDescription)")
         case .waiting(let error):
             logger.debug("presence browser waiting: \(error.localizedDescription, privacy: .public)")
-        case .ready, .setup, .cancelled:
+            ProximityAudit.log("presence.quic.browserWaiting", context: ["error": error.localizedDescription])
+        case .ready:
+            ProximityAudit.log("presence.quic.browserReady", context: [:])
+        case .setup, .cancelled:
             break
         @unknown default:
             break

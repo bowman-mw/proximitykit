@@ -134,6 +134,7 @@ PackageTestTreeWallTests	PackageTestTreeWallTests.swift	6
 PairDialAndEnvelopeFixesTests	PairDialAndEnvelopeFixesTests.swift	4
 PairIntroductionTests	PairIntroductionTests.swift	9
 PairNameDisclosureTests	PairNameDisclosureTests.swift	4
+PairRadioStepAuditTests	PairRadioStepAuditTests.swift	3
 PeerHandleIdentityTests	PeerTransportNeutralityTests.swift	5
 PresenceEpochPostureTests	PresenceEpochPostureTests.swift	9
 PresenceOverQUICTests	PresenceOverQUICTests.swift	2
@@ -157,5 +158,6 @@ SessionMessageTests	SessionMessageTests.swift	1
 TapRendezvousLinkTests	TapRendezvousTests.swift	6
 TapRendezvousRelinkTests	TapRendezvousTests.swift	7
 TapRendezvousRotationTests	TapRendezvousTests.swift	3
+TapRendezvousStepAuditTests	TapRendezvousTests.swift	4
 TapRendezvousWaitingTests	TapRendezvousTests.swift	1
 TransportNeutralityBoundaryTests	TransportNeutralityBoundaryTests.swift	3

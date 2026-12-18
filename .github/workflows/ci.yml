@@ -306,9 +306,13 @@ jobs:
     # RAISED 1055 -> 1057 at the cancelled-tunnel fix on a Mac, 2026-12-18, for two cells of
     # NetworkMeshSessionTests (13 -> 15); no new suite. The whole suite was not run for this note; that
     # suite and the hygiene suite were. ARITHMETIC CHECK: 1055 + 2 = 1057.
+    # RAISED 1057 -> 1064 and 149 -> 151 at 0.3.1's step audit lines on a Mac, 2026-12-17, for its two
+    # NEW suites (TapRendezvousStepAuditTests 4, PairRadioStepAuditTests 3). The whole suite was not run
+    # for this note; the two suites and the hygiene suite were. ARITHMETIC CHECK: 1057 + 4 + 3 = 1064
+    # and 149 + 2 = 151.
     env:
-      MIN_TESTS: 1057
-      MIN_SUITES: 149
+      MIN_TESTS: 1064
+      MIN_SUITES: 151
     steps:
       - uses: actions/checkout@v4
 
