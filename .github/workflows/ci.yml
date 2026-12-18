@@ -307,9 +307,11 @@ jobs:
     # NEW suites (TapRendezvousStepAuditTests 4, PairRadioStepAuditTests 3). The whole suite was not run
     # for this note; the two suites and the hygiene suite were. ARITHMETIC CHECK: 1055 + 4 + 3 = 1062
     # and 149 + 2 = 151.
+    # RAISED 1062 -> 1066 and 151 -> 152, still 0.3.1, 2026-12-17, for one NEW suite (MeshDistanceCostTests 4).
+    # ARITHMETIC CHECK: 1062 + 4 = 1066 and 151 + 1 = 152.
     env:
-      MIN_TESTS: 1062
-      MIN_SUITES: 151
+      MIN_TESTS: 1066
+      MIN_SUITES: 152
     steps:
       - uses: actions/checkout@v4
 

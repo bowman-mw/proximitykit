@@ -17,6 +17,8 @@ final class MockRangingProvider: RangingProvider {
     // Recorded calls
     var startCalled = false
     var stopCalled = false
+    var pauseCalls = 0
+    var resumeCalls = 0
     var lastPeerTokenData: Data?
 
     init(isHardwareSupported: Bool = true) {
@@ -34,6 +36,10 @@ final class MockRangingProvider: RangingProvider {
         stopCalled = true
         stateSubject.send(.idle)
     }
+
+    func pause() { pauseCalls += 1 }
+
+    func resume() { resumeCalls += 1 }
 
     func myDiscoveryToken() async throws -> Data {
         guard isHardwareSupported else { throw RangingError.hardwareUnsupported }

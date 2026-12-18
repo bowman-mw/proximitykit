@@ -69,4 +69,17 @@ public protocol RangingProvider: AnyObject {
     func start(with peerToken: Data) async throws
     func stop() async
     func myDiscoveryToken() async throws -> Data
+
+    /// Stops measuring without ending the session: the tokens stay good and ``resume()`` measures again.
+    /// A provider that cannot pause keeps measuring (the default does nothing).
+    func pause()
+    /// Measures again after ``pause()``, against the same peer. Does nothing otherwise.
+    func resume()
+}
+
+public extension RangingProvider {
+    /// Keeps measuring: a provider written before ``RangingProvider/pause()`` existed goes on as it did.
+    func pause() {}
+    /// Nothing to resume for a provider that never paused.
+    func resume() {}
 }

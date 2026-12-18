@@ -20,11 +20,25 @@ Nothing yet.
 
 ## 0.3.1 — proposed 2026-12-17 (not tagged)
 
-Additions only, so z moves. **No wire, on-disk or public API change; 0.3.0 and 0.3.1 phones meet on every
-radio.** It writes no new format, so it adds no fixture folder. Nothing it adds changes what a radio or a
-link does: every change is an audit line.
+Additions and a fix, so z moves. **No wire or on-disk change; 0.3.0 and 0.3.1 phones meet on every radio.**
+The public API gains `RangingProvider.pause()` and `resume()`, both with a default that does nothing, so a
+host's own provider compiles and behaves as before. It writes no new format, so it adds no fixture folder.
+
+### Fixed
+
+- **A distance reading no longer redraws the host's app.** Every Ultra Wideband reading, several a second for
+  each peer and for the whole session, wrote the observed `MeshNetworkManager.slots`, so every view reading
+  anything derived from it (`hasCommittedPeer`, `sessionParticipants`) was redrawn for a value that had not
+  changed. Readings now live in a box each slot holds, and a slot's `kind` is written only when it changes.
+- **Ranging rests once two phones are linked.** It ran until the session ended, though after the commit a
+  distance is read only to rank the active seats and to choose whom a full mesh drops. A link pauses its
+  ranging once BOTH ends have committed and the mesh has at most three others, and runs it again when the mesh
+  grows past that. `lastKnownDistance` is nil while it rests. A phone on 0.3.0 keeps measuring by itself and
+  gets no distance back, which it has no use for either.
 
 ### Added
+
+None of these changes what a radio or a link does: every one is an audit line.
 
 - **The tap rendezvous says each step between a link and a distance.** Two phones could open a link and
   never show the rings, and the only line was `<auditArea>.ranging.didNotStart`. New lines under the

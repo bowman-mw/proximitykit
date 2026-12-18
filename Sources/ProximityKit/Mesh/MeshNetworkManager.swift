@@ -11805,20 +11805,16 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         return farthestLightweightSlotWithStableDistance() != nil
     }
 
-    private func updateDistanceSamples() {
+    /// Takes each slot's latest reading. Not private so a test can drive it without a running search.
+    func updateDistanceSamples() {
         let now = Date()
         var changed = false
-        for index in slots.indices {
-            guard case .meters(let meters, _) = slots[index].coordinator.lastKnownDistance else { continue }
-            slots[index].distanceSamples.append(MeshDistanceSample(recordedAt: now, meters: meters))
-            slots[index].distanceSamples.removeAll {
-                now.timeIntervalSince($0.recordedAt) > Self.distanceStabilityWindow
-            }
-            if slots[index].distanceSamples.count >= Self.requiredStableDistanceSamples {
-                let total = slots[index].distanceSamples.reduce(0) { $0 + $1.meters }
-                slots[index].stableDistanceMeters = total / Double(slots[index].distanceSamples.count)
-                changed = true
-            }
+        // R2: bounded by the slot cap. Writes each slot's own box, never `slots` (``MeshSlotDistanceTrack``).
+        for slot in slots {
+            guard case .meters(let meters, _) = slot.coordinator.lastKnownDistance else { continue }
+            if slot.distanceTrack.record(
+                meters: meters, at: now, window: Self.distanceStabilityWindow, required: Self.requiredStableDistanceSamples
+            ) { changed = true }
         }
         if changed {
             resolveOverflowIfPossible()
@@ -11829,9 +11825,9 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     private func resolveOverflowIfPossible() {
         guard slots.count > Self.maxTotalSlots,
               let candidate = slots.first(where: { $0.isOverflowCandidate }) else { return }
-        guard let candidateDistance = candidate.stableDistanceMeters else { return }
+        guard let candidateDistance = candidate.distanceTrack.stableMeters else { return }
         guard let farthest = farthestLightweightSlotWithStableDistance(excluding: candidate.id),
-              let farthestDistance = farthest.stableDistanceMeters else {
+              let farthestDistance = farthest.distanceTrack.stableMeters else {
             disconnectSlot(candidate)
             return
         }
@@ -11849,7 +11845,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     private func rerankSlots() {
         guard !slots.isEmpty else { return }
         let ranked = slots.sorted { lhs, rhs in
-            switch (lhs.stableDistanceMeters, rhs.stableDistanceMeters) {
+            switch (lhs.distanceTrack.stableMeters, rhs.distanceTrack.stableMeters) {
             case let (l?, r?): return l < r
             case (_?, nil): return true
             case (nil, _?): return false
@@ -11858,14 +11854,16 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         }
         let activeIDs = Set(ranked.prefix(Self.maxActiveSlots).map(\.id))
         for index in slots.indices {
-            slots[index].kind = activeIDs.contains(slots[index].id) ? .active : .lightweight
+            let kind: SlotKind = activeIDs.contains(slots[index].id) ? .active : .lightweight
+            // Written only when it changes: any write to `slots` redraws every view that reads the list.
+            if slots[index].kind != kind { slots[index].kind = kind }
         }
     }
 
     private func farthestLightweightSlotWithStableDistance(excluding excludedID: UUID? = nil) -> PeerSlot? {
         slots
-            .filter { $0.id != excludedID && $0.kind == .lightweight && $0.stableDistanceMeters != nil }
-            .max { ($0.stableDistanceMeters ?? 0) < ($1.stableDistanceMeters ?? 0) }
+            .filter { $0.id != excludedID && $0.kind == .lightweight && $0.distanceTrack.stableMeters != nil }
+            .max { ($0.distanceTrack.stableMeters ?? 0) < ($1.distanceTrack.stableMeters ?? 0) }
     }
 
     // MARK: - Mesh descriptor
@@ -13640,16 +13638,34 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             on: self,
             tracking: { owner in
                 _ = owner.slots.count
+                _ = owner.currentMesh?.members.count
                 for slot in owner.slots {
                     _ = slot.coordinator.state
                     _ = slot.coordinator.lastKnownDistance
+                    _ = slot.coordinator.peerHasCommitted
                 }
             },
             onChange: { owner in
                 owner.checkCoordinatorStates()
                 owner.updateDistanceSamples()
+                owner.updateRangingNeed()
             }
         )
+    }
+
+    /// Rests the ranging of linked peers while distance decides nothing, and runs it again when it does.
+    ///
+    /// Distance is read for three things: committing a first meeting, ranking which ``maxActiveSlots`` peers are
+    /// active, and choosing whom a full mesh drops. With no more peers than active seats the last two have one
+    /// answer, so a linked pair's ranging only spends battery and heat. The count is the larger of this device's
+    /// slots and the mesh's other members, because ranging needs BOTH ends running and the roster is what every
+    /// member shares. The coordinator keeps the first-meeting half: it rests only once both ends have committed
+    /// (``ProximityCoordinator/setRangingResting(_:)``).
+    func updateRangingNeed() {
+        let otherMembers = max(0, (currentMesh?.members.count ?? 1) - 1)
+        let distanceDecidesNothing = max(slots.count, otherMembers) <= Self.maxActiveSlots
+        // R2: bounded by the slot cap.
+        for slot in slots { slot.coordinator.setRangingResting(distanceDecidesNothing) }
     }
 
     private func checkCoordinatorStates() {
@@ -13987,7 +14003,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         )
         slot.verifiedKeyAgreementPublicKey = verifiedKeyAgreementPublicKey
         slot.peerCapabilities = peerCapabilities
-        slot.stableDistanceMeters = stableDistanceMeters
+        slot.distanceTrack.stableMeters = stableDistanceMeters
         slots.append(slot)
     }
 

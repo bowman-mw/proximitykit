@@ -174,6 +174,13 @@ public final class ProximityCoordinator {
     public private(set) var state: State = .idle
     public private(set) var lastKnownDistance: RangingDistance?
 
+    /// Whether the peer has shown it committed to this session: only a committed side sends a heartbeat ping
+    /// (``heartbeatInterval``), and each sends one at once. Observed, so the mesh re-decides ranging on it.
+    private(set) var peerHasCommitted = false
+
+    /// Whether this link's ranging is resting (``setRangingResting(_:)``).
+    @ObservationIgnored private(set) var rangingIsResting = false
+
     /// When our OWN ranging last saw the peer inside ``friendCommitThresholdMeters``.
     ///
     /// This is the local-evidence half of the peer-heartbeat auto-commit: a peer's message is not
@@ -396,6 +403,8 @@ public final class ProximityCoordinator {
         tapDetector.reset()
         commitDetector.reset()
         rangingStarted = false
+        rangingIsResting = false
+        peerHasCommitted = false
         rangingMode = ranging.isHardwareSupported ? .uwb : .rssi
         transition(to: .starting)
         armTimeoutIfNeeded()
@@ -743,6 +752,8 @@ public final class ProximityCoordinator {
             inspector?.recordCoordinatorEvent("ranging started: uwb")
         case .invalidated(let reason):
             rangingStarted = false
+            rangingIsResting = false
+            peerHasCommitted = false
             rangingMode = .rssi
             updateInspectorRangingMode(.rssi)
             inspector?.recordError(domain: "Ranging", message: reason, recoverable: true)
@@ -755,7 +766,34 @@ public final class ProximityCoordinator {
         }
     }
 
+    /// Rests this link's ranging, or runs it again. A no-op when nothing changes.
+    ///
+    /// Resting is refused until BOTH ends have committed: a peer still at its 15 cm gate reads its distance from
+    /// this device's ranging, and would be stuck there if it stopped. Ranging is paused, not ended, so the
+    /// tokens both sides exchanged stay good and it can run again on the same link.
+    func setRangingResting(_ resting: Bool) {
+        guard rangingStarted, rangingMode == .uwb, resting != rangingIsResting else { return }
+        if resting {
+            guard peerHasCommitted else { return }
+            switch state {
+            case .connected, .transferring: break
+            default: return
+            }
+        }
+        rangingIsResting = resting
+        if resting {
+            ranging.pause()
+            // A distance nobody is measuring any more is not one to show or to rank by.
+            lastKnownDistance = nil
+        } else {
+            ranging.resume()
+        }
+        inspector?.recordCoordinatorEvent(resting ? "ranging resting" : "ranging running again")
+    }
+
     private func handleDistance(_ distance: RangingDistance) async {
+        // A reading already on its way when ranging was rested.
+        guard !rangingIsResting else { return }
         lastKnownDistance = distance
         if case .meters(let meters, let direction) = distance {
             inspector?.recordRangingSample(ProximityInspectorDistanceSample(
@@ -1282,6 +1320,7 @@ public final class ProximityCoordinator {
 
         switch heartbeat.kind {
         case .ping:
+            if !peerHasCommitted { peerHasCommitted = true }
             await sendHeartbeatAcknowledgement(for: heartbeat.heartbeatID, to: peer)
         case .ack:
             guard let responseTo = heartbeat.responseTo,

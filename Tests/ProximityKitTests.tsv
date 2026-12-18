@@ -32,6 +32,7 @@ MeshDerivedRosterTests	MeshMembershipRecordsTests.swift	9
 MeshDialPolicyManagerTests	MeshDialPolicyTests.swift	6
 MeshDialPreferenceTests	NetworkMeshTransportTests.swift	3
 MeshDialProofTests	MeshDialProofTests.swift	6
+MeshDistanceCostTests	MeshDistanceCostTests.swift	4
 MeshEpochAcceptanceTests	MeshEpochModelTests.swift	4
 MeshEpochGraceTests	MeshRotationTriggerTests.swift	1
 MeshEpochKeyringTests	MeshEpochModelTests.swift	5

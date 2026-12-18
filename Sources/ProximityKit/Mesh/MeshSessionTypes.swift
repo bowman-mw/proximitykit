@@ -100,8 +100,9 @@ public struct PeerSlot: Identifiable {
     /// can't use the payload, without re-plumbing the PeerIdentity to the sender.
     var peerCapabilities: [String]? = nil
     var joinedEpoch: Int = 0
-    var distanceSamples: [MeshDistanceSample] = []
-    var stableDistanceMeters: Double?
+    /// What this slot's ranging read lately, in a box: a reading must never write the observed slot list
+    /// (``MeshSlotDistanceTrack``).
+    let distanceTrack = MeshSlotDistanceTrack()
     var isOverflowCandidate = false
     /// Where `MeshNetworkManager.reseatReturningMembers()` has got to with this slot's gated peer
     /// (2026-09-22). Per slot, so it dies with the slot and a peer that re-dials is judged afresh.
@@ -168,6 +169,32 @@ public struct MeshGroupKey {
 struct MeshDistanceSample: Equatable {
     let recordedAt: Date
     let meters: Double
+}
+
+/// One slot's recent distance readings and their settled average, which the mesh's ranking and its
+/// overflow eviction read.
+///
+/// **A class, and not observable, on purpose.** These were stored in ``PeerSlot``, so every reading (several a
+/// second for each peer) wrote `MeshNetworkManager.slots`, and every view reading anything derived from the
+/// list (`hasCommittedPeer`, `sessionParticipants`) was redrawn for a value that had not changed. The slot
+/// holds the box, so it lives exactly as long as the slot and a re-dialed peer starts with none.
+@MainActor
+final class MeshSlotDistanceTrack {
+    /// The readings inside the stability window, oldest first.
+    private(set) var samples: [MeshDistanceSample] = []
+    /// Their average once there are enough of them; nil until then.
+    var stableMeters: Double?
+
+    /// Takes one reading, drops those older than `window` and settles the average once `required` are held.
+    ///
+    /// - Returns: Whether the slot has a settled average from this reading.
+    func record(meters: Double, at now: Date, window: TimeInterval, required: Int) -> Bool {
+        samples.append(MeshDistanceSample(recordedAt: now, meters: meters))
+        samples.removeAll { now.timeIntervalSince($0.recordedAt) > window }
+        guard samples.count >= required else { return false }
+        stableMeters = samples.reduce(0) { $0 + $1.meters } / Double(samples.count)
+        return true
+    }
 }
 
 /// A handshake-committed participant of the current proximity session, retained for the
