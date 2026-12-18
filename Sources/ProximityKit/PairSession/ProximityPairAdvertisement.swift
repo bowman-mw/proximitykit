@@ -9,7 +9,8 @@ import Foundation
 /// The counterpart of ``MeshLinkAdvertisement`` and ``PresenceAdvertisement`` for the third radio,
 /// and a separate type for the same reason they are separate from each other: the three publish
 /// disjoint vocabularies. This one carries `v`, `sid`, `mode`, the optional friend tags (`t`, `t1`),
-/// the optional `name` and the `si` flag (0.3.0), and there is deliberately no room in it for anything else.
+/// the optional `name`, the `si` flag (0.3.0) and the optional `f` list (0.3.1), and there is deliberately
+/// no room in it for anything else.
 ///
 /// ## Who sees the name (SEC-L29, 0.2.0)
 ///
@@ -78,6 +79,53 @@ nonisolated enum ProximityPairAdvertisement {
     /// The one value ``sealedIntroductionKey`` is published and believed under.
     static let sealedIntroductionValue = "1"
 
+    /// The key listing what the profile says it takes besides its first payload (0.3.1): the profile's
+    /// ``ProximityPairProfile/advertisedFeatures``, sorted and joined by ``featureSeparator``. Absent when
+    /// there are none, so the record is the one 0.3.0 wrote; a release before 0.3.1 carries the key through
+    /// and reads nothing from it.
+    static let featuresKey = "f"
+
+    /// What joins the tokens under ``featuresKey``.
+    static let featureSeparator: Character = ","
+
+    /// The most tokens ``featuresKey`` carries, and the most bytes one may have: four of sixteen and their
+    /// separators are 67 bytes at worst, so ``arePublishable(features:)`` also holds the joined value to
+    /// ``MeshLinkAdvertisement/maxFieldValueLength``.
+    static let maxFeatures = 4
+
+    /// The most bytes one feature token may have.
+    static let maxFeatureLength = 16
+
+    /// Whether `token` is one feature token: 1 to ``maxFeatureLength`` lowercase ASCII letters or digits.
+    static func isFeatureToken(_ token: String) -> Bool {
+        let bytes = token.utf8
+        guard !bytes.isEmpty, bytes.count <= maxFeatureLength else { return false }
+        return bytes.allSatisfy { ($0 >= 0x61 && $0 <= 0x7A) || ($0 >= 0x30 && $0 <= 0x39) }
+    }
+
+    /// Whether a profile may list `features`: at most ``maxFeatures``, each a feature token, and together
+    /// within one advertisement value.
+    static func arePublishable(features: Set<String>) -> Bool {
+        features.count <= maxFeatures && features.allSatisfy(isFeatureToken)
+            && featuresValue(features).utf8.count <= MeshLinkAdvertisement.maxFieldValueLength
+    }
+
+    /// `features` as the value under ``featuresKey``: sorted, joined.
+    static func featuresValue(_ features: Set<String>) -> String {
+        features.sorted().joined(separator: String(featureSeparator))
+    }
+
+    /// What a browsed record says its device takes, or nothing when it is not an advertisement of this
+    /// version under `mode`. A value with anything in it that is not a feature token is believed in no
+    /// part, and at most ``maxFeatures`` tokens are read however many a peer crams in.
+    static func features(from fields: [String: String]?, mode: String) -> Set<String> {
+        guard isAdvertisement(fields, mode: mode), let value = fields?[featuresKey] else { return [] }
+        let tokens = value.split(separator: featureSeparator, maxSplits: maxFeatures, omittingEmptySubsequences: false)
+        guard tokens.count <= maxFeatures else { return [] }
+        let features = Set(tokens.map(String.init))
+        return features.allSatisfy(isFeatureToken) ? features : []
+    }
+
     /// Bytes one whole `key=value` TXT entry may occupy — DNS-SD's single length byte.
     static let maxEntryByteCount = 255
 
@@ -119,11 +167,12 @@ nonisolated enum ProximityPairAdvertisement {
     }
 
     /// The owner's half of the record: `v`, `mode`, the friend-tag chunks for `friendTags` (sorted,
-    /// capped at ``maxFriendTags``), `name` only when it is non-empty, and the `si` flag only when the
-    /// session can read a sealed introduction. The one builder, so the session and every cell spell the
+    /// capped at ``maxFriendTags``), `name` only when it is non-empty, the `si` flag only when the
+    /// session can read a sealed introduction, and `f` only when the profile lists features. The one builder, so the session and every cell spell the
     /// record the same way.
     static func ownerFields(
-        mode: String, name: String, friendTags: Set<String>, readsSealedIntroductions: Bool = false
+        mode: String, name: String, friendTags: Set<String>, readsSealedIntroductions: Bool = false,
+        features: Set<String> = []
     ) -> [String: String] {
         var fields = [versionKey: version, modeKey: mode]
         let tags = Array(friendTags.sorted().prefix(maxFriendTags))
@@ -132,6 +181,7 @@ nonisolated enum ProximityPairAdvertisement {
         }
         if !name.isEmpty { fields[nameKey] = name }
         if readsSealedIntroductions { fields[sealedIntroductionKey] = sealedIntroductionValue }
+        if !features.isEmpty, arePublishable(features: features) { fields[featuresKey] = featuresValue(features) }
         return fields
     }
 

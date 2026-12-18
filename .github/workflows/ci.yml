@@ -309,9 +309,11 @@ jobs:
     # and 149 + 2 = 151.
     # RAISED 1062 -> 1066 and 151 -> 152, still 0.3.1, 2026-12-17, for one NEW suite (MeshDistanceCostTests 4).
     # ARITHMETIC CHECK: 1062 + 4 = 1066 and 151 + 1 = 152.
+    # RAISED 1066 -> 1071 and 152 -> 153, still 0.3.1, 2026-12-18, for one NEW suite (PairAdvertisedFeaturesTests 5).
+    # ARITHMETIC CHECK: 1066 + 5 = 1071 and 152 + 1 = 153.
     env:
-      MIN_TESTS: 1066
-      MIN_SUITES: 152
+      MIN_TESTS: 1071
+      MIN_SUITES: 153
     steps:
       - uses: actions/checkout@v4
 

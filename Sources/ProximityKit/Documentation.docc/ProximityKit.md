@@ -3717,6 +3717,15 @@ ranging samples and transport events, the heartbeat's round trip among them) go 
 ``ProximityPairSession/inspector`` its host binds at construction
 (``ProximityPairSession/init(host:profile:inspector:)``, 0.1.1), read-only after it and held weakly.
 
+**More than one kind of payload on one radio (0.3.1).** A profile's
+``ProximityPairProfile/advertisedFeatures`` says what its connection takes besides its first payload: the
+host's own tokens, published sorted under the record's `f` key and read back onto each browsed row as
+``ProximityPairPeer/features``. A host offers its second payload only to a row that lists it, so a device
+on an older build of the host, which would drop it unread, is never picked for it. A row also carries its
+record's friend tags (``ProximityPairPeer/friendTags``), so a host that lists a person another way (Fernlet:
+a friend linked in a hangout) can leave the radio's row for them out. Both are claims off the air, as the
+row's name is; what a pairing verifies is the identity, afterwards.
+
 **Sent is not received.** Every send ends in exactly one ``ProximityPairSession/lastSendOutcome``: a
 ``ProximityPairSendOutcome`` that is either `sent` or `notSent` with a frozen
 ``ProximityPairSendFailure`` (seven causes, including a pairing that came up and died before the send,

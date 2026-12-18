@@ -12776,6 +12776,24 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         _ = await sendEnvelopeReportingResult(token, encodable: encodable, via: slot, sealed: sealed)
     }
 
+    /// ``sendFeatureEnvelope(_:encodable:via:sealed:)`` for a feature that tells a person how its send ended
+    /// (0.3.1): the same send under the same contract, answering whether the envelope was handed to the
+    /// seat's channel. `true` is "handed over", never "delivered": nothing comes back from the other device.
+    /// `false` covers every failing stage (no verified key for a sealed send, encode, seal, sign, the
+    /// transport's write), each of which wrote its own `mesh.sendEnvelope.failed` line.
+    ///
+    /// - Parameters:
+    ///   - token: The payload token the envelope is signed and titled under.
+    ///   - encodable: The payload.
+    ///   - slot: The seat to send to.
+    ///   - sealed: Whether to seal the payload to the seat's verified key-agreement key.
+    /// - Returns: Whether the envelope was handed to the seat's channel.
+    public func sendFeatureEnvelopeReportingResult(
+        _ token: String, encodable: some Encodable, via slot: PeerSlot, sealed: Bool = false
+    ) async -> Bool {
+        await sendEnvelopeReportingResult(token, encodable: encodable, via: slot, sealed: sealed)
+    }
+
     /// Same send, returning whether the wire write succeeded, for a frame whose token is already
     /// resolved: the body of both wrappers above, and what ``writeMembershipFrame(_:_:to:)`` calls to
     /// learn which recipients a write reached. Never `@discardableResult`.

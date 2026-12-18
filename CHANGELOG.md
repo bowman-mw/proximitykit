@@ -23,6 +23,9 @@ Nothing yet.
 Additions and a fix, so z moves. **No wire or on-disk change; 0.3.0 and 0.3.1 phones meet on every radio.**
 The public API gains `RangingProvider.pause()` and `resume()`, both with a default that does nothing, so a
 host's own provider compiles and behaves as before. It writes no new format, so it adds no fixture folder.
+The pair radio's record can carry one more optional TXT key, `f`, only when a host's profile lists features;
+a profile that lists none writes the record 0.3.0 wrote, and 0.3.0 carries the key through and reads nothing
+from it.
 
 ### Fixed
 
@@ -38,7 +41,20 @@ host's own provider compiles and behaves as before. It writes no new format, so 
 
 ### Added
 
-None of these changes what a radio or a link does: every one is an audit line.
+- **A pair profile can say what it takes besides its first payload.** `ProximityPairProfile` gains
+  `advertisedFeatures` (empty by default; at most four tokens of 1 to 16 lowercase ASCII letters or digits,
+  or the session refuses the profile). The record lists them sorted under the TXT key `f`, and each browsed
+  row reads them back as `ProximityPairPeer.features`. A host can then send a second kind of payload over the
+  one pair radio and offer it only to a device that reads it (Fernlet: recipes and workouts on one radio in
+  place of two). A plain claim, as every TXT field is.
+- **A browsed row carries its record's friend tags**, `ProximityPairPeer.friendTags`: the opaque values the
+  host already matches for the row's name, so it can tell that a row is someone it lists another way.
+  Both new fields default to empty in `ProximityPairPeer`'s initializer and stay on a row once it verifies.
+- **`MeshNetworkManager.sendFeatureEnvelopeReportingResult(_:encodable:via:sealed:)`**: the feature send,
+  answering whether the envelope was handed to the seat's channel, for a feature that tells a person how
+  its send ended. `true` is "handed over", never "delivered".
+
+None of the rest changes what a radio or a link does: every one is an audit line.
 
 - **The tap rendezvous says each step between a link and a distance.** Two phones could open a link and
   never show the rings, and the only line was `<auditArea>.ranging.didNotStart`. New lines under the
