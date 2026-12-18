@@ -454,6 +454,191 @@ struct TapRendezvousRelinkTests {
     }
 }
 
+// MARK: - The steps between a link and a distance, as audit lines (0.3.1)
+
+/// Two phones could open a link and never show the rings, and nothing said which step was missing. Each
+/// step now writes a line under the profile's audit area: the dial, the link, this side's ranging token,
+/// the peer's, ranging starting, the first reading, the provider's suspensions and invalidation, and why
+/// a link ended. No line names the other phone.
+@MainActor
+struct TapRendezvousStepAuditTests {
+
+    /// An engine on a fake radio and one ranging mock, under a clock the cell moves, with every line the
+    /// cell's own calls cause.
+    @MainActor
+    private final class Bench {
+        let host = PackageTestHost()
+        let radio = RecordingPairRadio()
+        let ranging: MockRangingProvider
+        let capture = PackageAuditCapture(markedOnly: true)
+        var date = Date(timeIntervalSince1970: 1_000)
+        private(set) var engine: ProximityTapRendezvous!
+
+        init(hardware: Bool = true) {
+            let ranging = MockRangingProvider(isHardwareSupported: hardware)
+            self.ranging = ranging
+            engine = ProximityTapRendezvous(
+                host: host, profile: tapProfile, makeRadio: { [radio] in radio },
+                makeRanging: { ranging }, now: { [unowned self] in date })
+            engine.start()
+        }
+
+        /// A peer whose session id sorts after ours ("z…", ours to dial) or before it ("!…", theirs to dial).
+        func sight(_ sid: String) -> PeerHandle {
+            let peer = PeerHandle(
+                id: UUID(), displayHint: "", discoveryInfo: ["v": "1", "mode": "tap", "sid": sid],
+                advertisedFingerprint: nil)
+            capture.marking { radio.onPeerDiscovered?(peer) }
+            return peer
+        }
+
+        /// Opens the link and answers the channel the engine reads.
+        func connect(_ peer: PeerHandle) -> NetworkPeerChannel {
+            let channel = radio.channel(for: peer)
+            capture.marking { radio.onPeerChannelReady?(channel) }
+            return channel
+        }
+
+        /// The other phone's hello and its sealed ranging token, as its own link writes them.
+        func peerGreetsAndRanges(on channel: NetworkPeerChannel) throws {
+            var peer = TapRendezvousLink(secrets: .fresh(), profile: tapProfile)
+            var frames: [Data] = []
+            for case .send(let bytes) in peer.begin() { frames.append(bytes) }
+            _ = peer.receive(try TapRendezvousEnvelope.hello(engine.secrets.hello).encoded())
+            for case .send(let bytes) in peer.setLocalRangingToken(Data("peer-token".utf8)) { frames.append(bytes) }
+            capture.marking { for frame in frames { channel.receive(frame, at: date) } }
+        }
+
+        /// Moves the clock and runs the watchdog every five seconds of it, as the engine does.
+        func pass(_ seconds: Int) {
+            capture.marking {
+                for _ in 0..<(seconds / 5) {
+                    date = date.addingTimeInterval(5)
+                    engine.sweep()
+                }
+            }
+        }
+
+        /// The kept events, without the area's prefix, in order.
+        var events: [String] { capture.lines.map { String($0.event.dropFirst("tapTest.".count)) } }
+
+        func context(of event: String) -> [String: String]? {
+            capture.lines(named: "tapTest.\(event)").first?.context
+        }
+
+        /// Waits for `event` to be kept: a frame, a token and a reading each cross a main-actor hop. R2: bounded.
+        func wait(for event: String) async throws {
+            for _ in 0..<400 where capture.lines(named: "tapTest.\(event)").isEmpty {
+                try await Task.sleep(for: .milliseconds(5))
+            }
+        }
+    }
+
+    @Test func aLinkThatMeasuresSaysEveryStepAndNamesNobody() async throws {
+        let bench = Bench()
+        let peer = bench.sight("z-peer-session-id")
+        let channel = bench.connect(peer)
+        try await bench.wait(for: "ranging.tokenReady")
+        try bench.peerGreetsAndRanges(on: channel)
+        try await bench.wait(for: "ranging.started")
+        bench.capture.marking { bench.ranging.simulateUnknownDistance() }
+        try await bench.wait(for: "ranging.noDistanceYet")
+        bench.date = bench.date.addingTimeInterval(4)
+        bench.capture.marking {
+            bench.ranging.simulateDistance(1.2)
+            bench.ranging.simulateDistance(1.1)
+        }
+        try await bench.wait(for: "ranging.firstDistance")
+        bench.pass(35)
+
+        #expect(bench.events == [
+            "dial.started", "link.opened", "ranging.tokenReady", "ranging.tokenSent", "ranging.peerTokenReceived",
+            "ranging.started", "ranging.noDistanceYet", "ranging.firstDistance", "link.ended",
+            "dial.started"   // five seconds after the idle link: the only phone around is tried again
+        ], "the steps, in order: \(bench.events)")
+        #expect(bench.context(of: "link.opened") == ["role": "dialed"])
+        #expect(bench.context(of: "ranging.started") == ["hardware": "true"])
+        #expect(bench.context(of: "ranging.firstDistance") == ["close": "true", "seconds": "4"])
+        #expect(bench.context(of: "link.ended") == [
+            "reason": "idle", "measured": "true", "close": "true", "tapped": "false", "seconds": "34"
+        ], "the end's line: \(String(describing: bench.context(of: "link.ended")))")
+        // Public repositories read these lines: none carries the peer's session id, a token or a key.
+        let secrets = ["z-peer-session-id", "peer-token", Data("peer-token".utf8).base64EncodedString(),
+                       bench.engine.secrets.hello.ephemeralKey.base64EncodedString()]
+        for line in bench.capture.lines {
+            for value in line.context.values + [line.event] {
+                for secret in secrets { #expect(!value.contains(secret), "\(line.event) carries \(secret)") }
+            }
+        }
+        bench.engine.stop()
+    }
+
+    @Test func aPhoneThatCannotMintItsTokenSaysSoAndItsLinkEndsUnmeasured() async throws {
+        let bench = Bench(hardware: false)
+        _ = bench.connect(bench.sight("!1"))
+        try await bench.wait(for: "ranging.tokenFailed")
+        try await bench.wait(for: "ranging.unsupported")
+        bench.pass(30)
+        #expect(bench.context(of: "link.opened") == ["role": "accepted"])
+        #expect(bench.context(of: "ranging.tokenFailed") == ["error": "hardwareUnsupported"])
+        #expect(bench.capture.lines(named: "tapTest.ranging.unsupported").count == 1)
+        #expect(bench.capture.lines(named: "tapTest.ranging.tokenReady").isEmpty
+                    && bench.capture.lines(named: "tapTest.ranging.tokenSent").isEmpty)
+        #expect(bench.context(of: "link.ended") == [
+            "reason": "idle", "measured": "false", "close": "false", "tapped": "false", "seconds": "30"
+        ])
+        bench.engine.stop()
+    }
+
+    @Test func aSuspendedResumedAndInvalidatedSessionEachWriteALine() async throws {
+        let bench = Bench()
+        _ = bench.connect(bench.sight("!1"))
+        try await bench.wait(for: "ranging.tokenReady")
+        bench.capture.marking {
+            bench.ranging.simulateResumed()   // running with no suspension before it: a start, not a resume
+            bench.ranging.simulateSuspended()
+            bench.ranging.simulateSuspended()
+            bench.ranging.simulateResumed()
+            bench.ranging.simulateInvalidated(reason: "The user did not allow it.")
+        }
+        try await bench.wait(for: "ranging.invalidated")
+        let ranging = bench.events.filter { $0.hasPrefix("ranging.") && $0 != "ranging.tokenReady" }
+        #expect(ranging == ["ranging.suspended", "ranging.resumed", "ranging.invalidated"], "\(ranging)")
+        #expect(bench.context(of: "ranging.invalidated") == ["error": "The user did not allow it."])
+        bench.capture.marking { bench.engine.stop() }
+        #expect(bench.context(of: "link.ended")?["reason"] == "stopped")
+    }
+
+    @Test func aRefusedDialerABrokenProtocolAndALostDialEachSayWhy() async throws {
+        let bench = Bench()
+        let first = bench.sight("z1")
+        let channel = bench.connect(first)
+        let other = bench.sight("!2")
+        let whileLinked = bench.capture.marking { bench.radio.shouldAcceptDialer?(other) }
+        #expect(whileLinked == false)
+        #expect(bench.context(of: "dialer.refused") == ["reason": "linkUp"])
+
+        bench.capture.marking { channel.receive(Data("not a frame".utf8), at: bench.date) }
+        try await bench.wait(for: "link.ended")
+        #expect(bench.context(of: "link.ended")?["reason"] == "refused")
+        #expect(bench.context(of: "link.ended")?["detail"] == "unreadable frame")
+        let whileCooling = bench.capture.marking { bench.radio.shouldAcceptDialer?(first) }
+        #expect(whileCooling == false)
+        #expect(bench.capture.lines(named: "tapTest.dialer.refused").map { $0.context["reason"] } == ["linkUp", "cooling"])
+
+        // The other phone's turn passed; a dial to a third that fails, and one that never connects.
+        let third = bench.sight("z3")
+        #expect(bench.capture.lines(named: "tapTest.dial.started").count == 2, "\(bench.events)")
+        bench.capture.marking { bench.radio.onPeerDisconnected?(third, "refused") }
+        #expect(bench.capture.lines(named: "tapTest.dial.failed").count == 1)
+        bench.pass(10)
+        bench.radio.isConnecting = true
+        bench.pass(15)
+        #expect(bench.capture.lines(named: "tapTest.dial.timedOut").count == 1, "\(bench.events)")
+        bench.engine.stop()
+    }
+}
+
 // MARK: - The mesh's narrowed stranger door
 
 /// A host that meets new people by tapping narrows the mesh's open doors to the keys it already has a

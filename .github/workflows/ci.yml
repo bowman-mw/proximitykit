@@ -303,9 +303,13 @@ jobs:
     # RAISED 1045 -> 1055 and 148 -> 149 at 0.3.0's pair introductions on a Mac, 2026-12-13, for its one
     # NEW suite (PairIntroductionTests 9) and the 0.3.0 record's cell in CrossVersionFixtureTests.
     # ARITHMETIC CHECK: 1045 + 9 + 1 = 1055 and 148 + 1 = 149.
+    # RAISED 1055 -> 1062 and 149 -> 151 at 0.3.1's step audit lines on a Mac, 2026-12-17, for its two
+    # NEW suites (TapRendezvousStepAuditTests 4, PairRadioStepAuditTests 3). The whole suite was not run
+    # for this note; the two suites and the hygiene suite were. ARITHMETIC CHECK: 1055 + 4 + 3 = 1062
+    # and 149 + 2 = 151.
     env:
-      MIN_TESTS: 1055
-      MIN_SUITES: 149
+      MIN_TESTS: 1062
+      MIN_SUITES: 151
     steps:
       - uses: actions/checkout@v4
 

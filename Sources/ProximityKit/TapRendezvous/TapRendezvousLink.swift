@@ -91,7 +91,8 @@ struct TapRendezvousLink {
     private var sentSequence = 0
     private var receivedSequence = 0
     private var localToken: Data?
-    private var tokenSent = false
+    /// Whether this side's ranging token was sealed and handed to the engine to send.
+    private(set) var tokenSent = false
     private var rangingStarted = false
     private var isClose = false
     private(set) var hasTapped = false
