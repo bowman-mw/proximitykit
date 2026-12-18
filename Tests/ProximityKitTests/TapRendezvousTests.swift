@@ -482,23 +482,27 @@ struct TapRendezvousRelinkTests {
 @MainActor
 struct TapRendezvousStepAuditTests {
 
-    /// An engine on a fake radio and one ranging mock, under a clock the cell moves, with every line the
-    /// cell's own calls cause.
+    /// An engine on a fake radio, under a clock the cell moves, with every line the cell's own calls cause. Each link
+    /// gets a ranging mock of its own, as a host gives it: one shared by two links replays the first one's last
+    /// state to the second when its `stop()` runs late, as it did on a slow CI simulator (2026-12-18).
     @MainActor
     private final class Bench {
         let host = PackageTestHost()
         let radio = RecordingPairRadio()
-        let ranging: MockRangingProvider
+        /// The newest link's.
+        private(set) var ranging: MockRangingProvider
         let capture = PackageAuditCapture(markedOnly: true)
         var date = Date(timeIntervalSince1970: 1_000)
         private(set) var engine: ProximityTapRendezvous!
 
         init(hardware: Bool = true) {
-            let ranging = MockRangingProvider(isHardwareSupported: hardware)
-            self.ranging = ranging
+            ranging = MockRangingProvider(isHardwareSupported: hardware)
             engine = ProximityTapRendezvous(
                 host: host, profile: tapProfile, makeRadio: { [radio] in radio },
-                makeRanging: { ranging }, now: { [unowned self] in date })
+                makeRanging: { [unowned self] in
+                    ranging = MockRangingProvider(isHardwareSupported: hardware)
+                    return ranging
+                }, now: { [unowned self] in date })
             engine.start()
         }
 
