@@ -303,8 +303,11 @@ jobs:
     # RAISED 1045 -> 1055 and 148 -> 149 at 0.3.0's pair introductions on a Mac, 2026-12-13, for its one
     # NEW suite (PairIntroductionTests 9) and the 0.3.0 record's cell in CrossVersionFixtureTests.
     # ARITHMETIC CHECK: 1045 + 9 + 1 = 1055 and 148 + 1 = 149.
+    # RAISED 1055 -> 1057 at the cancelled-tunnel fix on a Mac, 2026-12-18, for two cells of
+    # NetworkMeshSessionTests (13 -> 15); no new suite. The whole suite was not run for this note; that
+    # suite and the hygiene suite were. ARITHMETIC CHECK: 1055 + 2 = 1057.
     env:
-      MIN_TESTS: 1055
+      MIN_TESTS: 1057
       MIN_SUITES: 149
     steps:
       - uses: actions/checkout@v4
