@@ -16,11 +16,9 @@ not held.
 
 ## Unreleased
 
-Nothing yet.
-
 ## 0.3.1 — proposed 2026-12-17 (not tagged)
 
-Additions and a fix, so z moves. **No wire or on-disk change; 0.3.0 and 0.3.1 phones meet on every radio.**
+Additions and fixes, so z moves. **No wire or on-disk change; 0.3.0 and 0.3.1 phones meet on every radio.**
 The public API gains `RangingProvider.pause()` and `resume()`, both with a default that does nothing, so a
 host's own provider compiles and behaves as before. It writes no new format, so it adds no fixture folder.
 The pair radio's record can carry one more optional TXT key, `f`, only when a host's profile lists features;
@@ -29,6 +27,13 @@ from it.
 
 ### Fixed
 
+- **A mesh tunnel cancelled just before its introduction ended the app.** The channel binding read
+  `NetworkConnection.securityProtocolMetadata`, which Network.framework declares non-optional and which
+  traps when the connection has no QUIC metadata, as a cancelled one has not (Fernlet build 694,
+  2026-12-17, iOS 27.2.1, in front). The metadata is now looked up by its definition, so such a tunnel has
+  no binding and is dropped; on a live tunnel the secret is the same (checked at both ends of a loopback
+  pair on macOS 26.6.2). An inbound tunnel is also checked again after the wait for its datagram flow,
+  where a stop or the introduction deadline can drop it. No wire, on-disk or public API change.
 - **A distance reading no longer redraws the host's app.** Every Ultra Wideband reading, several a second for
   each peer and for the whole session, wrote the observed `MeshNetworkManager.slots`, so every view reading
   anything derived from it (`hasCommittedPeer`, `sessionParticipants`) was redrawn for a value that had not

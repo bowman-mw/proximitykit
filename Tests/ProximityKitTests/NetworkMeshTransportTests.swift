@@ -1344,6 +1344,40 @@ struct NetworkMeshSessionTests {
             """)
     }
 
+    /// **A tunnel cancelled before its introduction has no binding, and the app lives.**
+    ///
+    /// Apple's `NetworkConnection.securityProtocolMetadata` is declared non-optional and traps when the
+    /// connection has no QUIC metadata. A cancelled connection has none, and one was read there on
+    /// 2026-12-17 (Fernlet build 694). An unstarted connection has none either and needs no network, so
+    /// it stands in: with the trapping getter back, this cell ends the test process.
+    @Test func aConnectionWithoutMetadataHasNoChannelBinding() throws {
+        #expect(NetworkMeshSession().channelBindingWithoutMetadataForTesting() == nil)
+
+        let mesh = MeshRoutedSourceScan.codeOnly(
+            try PackageRoot.source("Sources/ProximityKit/Transport/NetworkMeshSession.swift")
+        )
+        #expect(!mesh.contains("connection.securityProtocolMetadata"),
+                "the connection's own getter traps on a cancelled tunnel; look the metadata up by definition")
+    }
+
+    /// **An inbound tunnel dropped while its datagram flow opens is not introduced.** The wait for the
+    /// flow is where a stop or the introduction deadline can drop it, so the pending place is read
+    /// again after the wait. Held in source: tier 1 runs no real listener.
+    @Test func aPendingTunnelIsCheckedAgainAfterItsDatagramFlowOpens() throws {
+        let mesh = MeshRoutedSourceScan.codeOnly(
+            try PackageRoot.source("Sources/ProximityKit/Transport/NetworkMeshSession.swift")
+        )
+        let responder = try #require(MeshRoutedSourceScan.bracedBody(after: "func runResponder(", in: mesh))
+        let opened = try #require(responder.range(of: "try await connection.datagrams"))
+        let afterWait = responder[opened.upperBound...]
+        let check = try #require(
+            afterWait.range(of: "guard self.pendingInbound[pendingKey] != nil else { return }"),
+            "a tunnel dropped during the wait would still be introduced"
+        )
+        let serve = try #require(afterWait.range(of: "await self.serveInbound("))
+        #expect(check.upperBound < serve.lowerBound)
+    }
+
     /// A connection that never finishes its introduction is dropped, not held forever.
     ///
     /// The seat it holds is pre-authentication and there are only eight of them, so an unbounded

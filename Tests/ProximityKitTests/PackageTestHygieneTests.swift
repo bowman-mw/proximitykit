@@ -2157,8 +2157,9 @@ import Testing
     /// RAISED at 0.3.1's step audit lines (2026-12-17): 1055 → 1062 for `TapRendezvousStepAuditTests`' 4 and
     /// `PairRadioStepAuditTests`' 3; 1062 → 1066 for `MeshDistanceCostTests`' 4; 1066 → 1071 for
     /// `PairAdvertisedFeaturesTests`' 5.
+    /// RAISED at the cancelled-tunnel fix (2026-12-18): 1071 → 1073 for two cells of `NetworkMeshSessionTests`.
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1071
+    static let measuredDeclaredTests = 1073
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three
