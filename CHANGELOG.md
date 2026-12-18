@@ -16,6 +16,23 @@ not held.
 
 ## Unreleased
 
+## 0.4.0 — proposed 2026-12-18 (not tagged)
+
+A documented behavior changes, so y moves (the README's rule). **No wire or on-disk change; 0.3.x and 0.4.0
+phones meet on every radio.** It writes no new format, so it adds no fixture folder.
+
+### Changed
+
+- **Two phones connect at 25 cm, held for 1 second** (15 cm for 0.8 s before), for the tap rendezvous and for
+  the friend mesh's commit alike. At 15 cm a reading off by some 10 cm restarted the hold for phones held side
+  by side, and bringing them closer, top to top, opens iOS's own contact sharing instead. Each phone measures for itself,
+  so against a 0.3.x phone the pair still needs that phone's 15 cm. The trainer mode's 5 cm gate is unchanged.
+
+### Added
+
+- `ProximityCommitDetector.commitDistanceMeters` and `.commitDwellSeconds`, public, so a host that says "close
+  enough" reads the figures instead of copying them. They are also the detector's defaults.
+
 ## 0.3.1 — proposed 2026-12-17 (not tagged)
 
 Additions and fixes, so z moves. **No wire or on-disk change; 0.3.0 and 0.3.1 phones meet on every radio.**

@@ -73,7 +73,7 @@ enum TapRendezvousLinkEnd: Equatable {
 /// The order it enforces is the privacy contract (spec §1.5 P1):
 /// 1. hellos in the clear: ephemeral keys and nonces only;
 /// 2. sealed `range`: this rotation's Nearby Interaction token;
-/// 3. sealed `reveal`, sent only once THIS phone measured the 15 cm dwell: name and companion;
+/// 3. sealed `reveal`, sent only once THIS phone measured the 25 cm dwell: name and companion;
 /// 4. sealed `answer`;
 /// 5. sealed `card`, sent only once this person said yes AND the peer's yes arrived: the long-term
 ///    keys, signed over the transcript so they cannot be lifted onto another rendezvous.

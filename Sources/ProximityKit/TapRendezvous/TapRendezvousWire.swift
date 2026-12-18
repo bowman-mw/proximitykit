@@ -80,9 +80,9 @@ nonisolated enum TapRendezvousFormat {
     /// Within this distance the rings show ("Someone with Fernlet is close").
     static let closeDistanceMeters = 3.0
 
-    /// The tap: the same 15 cm, 0.8 s, three-reading dwell the friend mesh's commit uses.
-    static let tapDistanceMeters = 0.15
-    static let tapDwellSeconds = 0.8
+    /// The tap: the same 25 cm, one-second, three-reading dwell the friend mesh's commit uses.
+    static let tapDistanceMeters = ProximityCommitDetector.commitDistanceMeters
+    static let tapDwellSeconds = ProximityCommitDetector.commitDwellSeconds
     static let tapMinimumSamples = 3
 
     /// The longest one ephemeral identity is worn while running: presence's epoch.

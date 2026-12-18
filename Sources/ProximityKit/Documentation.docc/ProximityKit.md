@@ -113,7 +113,7 @@ token, advertised capability tokens, and optionally the host's prekey bundle,
 through a ``RangingProvider`` its host builds for that connection
 (``ProximityHost/makeProximityRangingProvider()``: ``NIRangingSession`` on iOS,
 ``NoopRangingProvider`` without ranging), and gates the commit on
-physical closeness: a 15 cm / 0.8 s UWB dwell measured by ``ProximityCommitDetector``, a manual
+physical closeness: a 25 cm / 1 s UWB dwell measured by ``ProximityCommitDetector``, a manual
 confirm on non-UWB hardware, or the QR verification ceremony (``ProximityVerifyQR``) which
 upgrades a manual commit to ceremony grade. That gate is the consent ceremony for a **first
 meeting**; a member of the live mesh coming back over a re-dialed link is not asked again
@@ -152,7 +152,7 @@ bound to this connection's TLS exporter, which cannot
 (`MeshTransportSession.verifiedSigningPublicKey(for:)`). The coordinator accepts a second
 introduction in any state, `.connected` included, and re-gates to it, and a commit takes whatever
 identity it holds; the re-seat above judged the transport only for the slots it asked to commit. So
-a tap on a slot row, the QR ceremony or a 15 cm dwell could seat a link as an identity the transport
+a tap on a slot row, the QR ceremony or a 25 cm dwell could seat a link as an identity the transport
 had proven false — a stranger's replay, a member's introduction the re-seat had already refused, or a
 seated link re-committed as somebody else — and every frame on it was then credited to that
 identity (removal votes cast "as" another member). Now **every** seat, whoever asked for it, must
@@ -3651,7 +3651,7 @@ bundle the signed identity introduction carries is this module's wire type.
 
 Meeting someone new by tapping phones, with nothing identifying sent before both people say yes:
 ephemeral hellos, then sealed messages in a fixed order (ranging token, the reveal after this phone's
-own 15 cm dwell, the answer, and the long-term keys only after both said yes). It rotates at every start
+own 25 cm dwell, the answer, and the long-term keys only after both said yes). It rotates at every start
 and at least every 900 s. A host that meets people this way narrows the mesh's join doors with
 ``MeshNetworkManager/admissibleStrangerSigningKeys``.
 

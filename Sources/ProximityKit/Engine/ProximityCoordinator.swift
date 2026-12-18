@@ -136,7 +136,7 @@ private nonisolated struct SessionHeartbeatPayload: Codable, Sendable {
 /// pairing, presence heart connection) that injects the transport, ranging provider, trust policy, payload handler,
 /// and shared ``ReplayCache``. The friend-mode state machine: transport connect →
 /// `awaitingIdentityIntroduction` (signed intro/ack with ranging token + capabilities) →
-/// `awaitingProximityCommit` (UWB 15 cm / 0.8 s dwell) or `awaitingManualCommit` (no UWB) →
+/// `awaitingProximityCommit` (UWB 25 cm / 1 s dwell) or `awaitingManualCommit` (no UWB) →
 /// `connected`, with an immediate heartbeat so the peer can auto-commit. Trainer mode
 /// auto-advances the legacy tap gate on connect and gates on remembered trust / explicit user
 /// confirmation instead of the dwell.
@@ -190,10 +190,10 @@ public final class ProximityCoordinator {
 
     /// Friend-mode proximity-commit distance (metres). Single source of truth: `commitDetector` is
     /// constructed with it, and `handleDistance` records local closeness evidence against it.
-    static let friendCommitThresholdMeters = 0.15
+    static let friendCommitThresholdMeters = ProximityCommitDetector.commitDistanceMeters
 
     /// How recently our own ranging must have seen the peer close for an inbound heartbeat to
-    /// ratify a commit. Three seconds: longer than the 0.8 s commit dwell, far shorter than the
+    /// ratify a commit. Three seconds: longer than the one-second commit dwell, far shorter than the
     /// 30 s heartbeat interval, so a stale sample can never authorize a commit.
     static let peerHeartbeatCommitEvidenceWindow: TimeInterval = 3.0
 
@@ -230,7 +230,7 @@ public final class ProximityCoordinator {
     @ObservationIgnored private var timeoutTask: Task<Void, Never>?
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
     @ObservationIgnored private let tapDetector: ProximityCommitDetector        // trainer-mode tap gate (0.05 m / 1.0 s)
-    @ObservationIgnored private let commitDetector: ProximityCommitDetector     // friend-mode proximity gate (0.15 m / 0.8 s)
+    @ObservationIgnored private let commitDetector: ProximityCommitDetector     // friend-mode proximity gate (0.25 m / 1.0 s)
     @ObservationIgnored private var rangingStarted = false
     @ObservationIgnored private var currentRole: Role?
     @ObservationIgnored private var currentMode: Mode?
@@ -296,7 +296,7 @@ public final class ProximityCoordinator {
         self.now = now
         self.tapDetector = ProximityCommitDetector(proximityThreshold: 0.05, dwellSeconds: 1.0, minimumSamples: 3)
         self.commitDetector = ProximityCommitDetector(proximityThreshold: Self.friendCommitThresholdMeters,
-                                                      dwellSeconds: 0.8,
+                                                      dwellSeconds: ProximityCommitDetector.commitDwellSeconds,
                                                       minimumSamples: 3)
         self.rangingMode = ranging.isHardwareSupported ? .uwb : .rssi
         subscribeToTransport()
@@ -719,7 +719,7 @@ public final class ProximityCoordinator {
         if case .awaitingProximityCommit = state { return }
         if case .awaitingManualCommit = state { return }
         // Friend mode: skip the tap gate; send identity intro immediately so ranging
-        // can start before the commit, and the 15 cm dwell drives auto-connect.
+        // can start before the commit, and the 25 cm dwell drives auto-connect.
         if currentMode == .friend {
             transition(to: .awaitingIdentityIntroduction(peer: peer))
             await sendIdentityIntroduction(to: peer)
@@ -768,7 +768,7 @@ public final class ProximityCoordinator {
 
     /// Rests this link's ranging, or runs it again. A no-op when nothing changes.
     ///
-    /// Resting is refused until BOTH ends have committed: a peer still at its 15 cm gate reads its distance from
+    /// Resting is refused until BOTH ends have committed: a peer still at its 25 cm gate reads its distance from
     /// this device's ranging, and would be stuck there if it stopped. Ranging is paused, not ended, so the
     /// tokens both sides exchanged stay good and it can run again on the same link.
     func setRangingResting(_ resting: Bool) {
@@ -810,7 +810,7 @@ public final class ProximityCoordinator {
             lastCloseRangingSampleAt = now()
         }
 
-        // Friend mode: 15 cm / 0.8 s average dwell commits the connection.
+        // Friend mode: 25 cm / 1 s average dwell commits the connection.
         if case .awaitingProximityCommit(let peerIdentity) = state {
             if commitDetector.ingest(distanceMeters: meters, at: now()) {
                 inspector?.recordCoordinatorEvent("proximity commit at \(String(format: "%.2f", meters)) m")
@@ -1866,7 +1866,7 @@ extension ProximityCoordinator {
         case pendingInvite(PeerPendingInvite)
         case awaitingTapConfirmation(peer: PeerHandle)
         case awaitingIdentityIntroduction(peer: PeerHandle)
-        case awaitingProximityCommit(peer: PeerIdentity)   // friend mode, UWB: waiting for 15 cm dwell
+        case awaitingProximityCommit(peer: PeerIdentity)   // friend mode, UWB: waiting for 25 cm dwell
         case awaitingManualCommit(peer: PeerIdentity)      // friend mode, no UWB: waiting for on-screen confirm
         case awaitingUserConfirmation(peer: PeerIdentity)
         case connected(peer: PeerIdentity)

@@ -318,7 +318,7 @@ nonisolated struct MeshIntroductionRoster: Equatable, Sendable {
     /// MultipeerConnectivity radio admitted until the flip while the doors are open, and with the
     /// stranger's signing key proven-held rather than merely claimed. Membership is still decided one layer up,
     /// at `MeshNetworkManager`'s three doors: the seat check at the identity introduction, the
-    /// 15 cm / QR commit, and the admission grant.
+    /// 25 cm / QR commit, and the admission grant.
     ///
     /// **It never outranks `barred`.** ``MeshChannelIntroductionExchange/receive(_:roster:nonces:mayReconcileDivergentEpochs:)``
     /// tests the barred list first and this flag cannot reach that arm, so a departed, removed,

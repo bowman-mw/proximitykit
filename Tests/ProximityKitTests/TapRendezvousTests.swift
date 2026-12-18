@@ -101,7 +101,7 @@ private struct LinkPair {
         pump(b.setLocalRangingToken(Data("token-b".utf8)), fromA: false)
     }
 
-    /// Both phones hold within 15 cm for a second.
+    /// Both phones hold within the tap distance for a second.
     mutating func tap(rae: Person, sam: Person) {
         let start = Date(timeIntervalSince1970: 1_000)
         for step in 0..<4 {
@@ -159,6 +159,24 @@ struct TapRendezvousLinkTests {
         let matchedB = pair.outputsB.compactMap { if case .matched(let m) = $0 { m } else { nil } }
         #expect(matchedA.map(\.fingerprint) == [sam.fingerprint] && matchedA.first?.displayName == sam.name)
         #expect(matchedB.map(\.signingPublicKey) == [rae.signing.publicKey.rawRepresentation])
+    }
+
+    /// Phones side by side, a hand's width apart, tap after a second there and not sooner; past 25 cm they never do.
+    @Test func phonesSideBySideTapAfterASecondAndPhonesFurtherOffNever() {
+        /// Whether five readings at `meters`, spread over `seconds`, tap.
+        func taps(at meters: Double, for seconds: Double) -> Bool {
+            var pair = LinkPair()
+            pair.greetAndRange()
+            let start = Date(timeIntervalSince1970: 1_000)
+            for step in 0...4 {
+                let at = start.addingTimeInterval(seconds * Double(step) / 4)
+                pair.pump(pair.a.distance(meters, at: at) { ("Rae", Data()) }, fromA: true)
+            }
+            return pair.outputsA.contains(.tapped)
+        }
+        #expect(taps(at: 0.22, for: 1.0))
+        #expect(!taps(at: 0.22, for: 0.9))
+        #expect(!taps(at: 0.26, for: 3.0))
     }
 
     @Test func notNowSendsNoCardAndSignsNothing() {
@@ -315,7 +333,8 @@ struct TapRendezvousRotationTests {
     @Test func theRotationIsAtMostPresencesEpochAndASlowQuestionCannotHoldItForever() {
         #expect(TapRendezvousFormat.rotationInterval <= 900)
         #expect(ProximityTapRendezvous.questionTimeout < TapRendezvousFormat.rotationInterval)
-        #expect(TapRendezvousFormat.closeDistanceMeters == 3.0 && TapRendezvousFormat.tapDistanceMeters == 0.15)
+        #expect(TapRendezvousFormat.closeDistanceMeters == 3.0 && TapRendezvousFormat.tapDistanceMeters == 0.25)
+        #expect(TapRendezvousFormat.tapDwellSeconds == 1.0)
     }
 
     @Test func aStoppedRendezvousForgetsEverything() {
