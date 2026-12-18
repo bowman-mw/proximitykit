@@ -430,6 +430,12 @@ import Testing
             file: "MeshDialProofTests.swift", kind: .suite,
             invariant: packageKeychainSuiteInvariant),
         PackageKeychainFile(
+            file: "MeshDistanceCostTests.swift", kind: .suite,
+            invariant: packageKeychainSuiteInvariant),
+        PackageKeychainFile(
+            file: "PairAdvertisedFeaturesTests.swift", kind: .suite,
+            invariant: packageKeychainSuiteInvariant),
+        PackageKeychainFile(
             file: "MeshSessionFollowupsTests.swift", kind: .suite,
             invariant: packageKeychainSuiteInvariant),
         PackageKeychainFile(
@@ -2094,9 +2100,13 @@ import Testing
     /// `MeshDialProofTests` (the dial proof and the rotating mesh `sid`). RAISED at 0.2.1's session
     /// follow-ups (2026-12-01): 146 → 147 for `MeshSessionFollowupsTests` (search gave up and the ended
     /// session public, join requests expiring in the package, local removal and the host's barred keys).
+    /// RAISED at 0.3.1's step audit lines (2026-12-17): 149 → 151 for `TapRendezvousStepAuditTests` (the
+    /// steps between a link and a distance, as audit lines) and `PairRadioStepAuditTests` (the pair radio's
+    /// and presence's steps of coming up); 151 → 152 for `MeshDistanceCostTests` (what a reading costs a hangout);
+    /// 152 → 153 for `PairAdvertisedFeaturesTests` (what a pair profile says it takes, 2026-12-18).
     /// A suite added, moved out or deleted changes it in the same commit,
     /// argued and measured; a deletion lowers it only with the retirement argued.
-    static let measuredInventoryRows = 149
+    static let measuredInventoryRows = 153
 
     /// The MEASURED sum of the rows' declared tests (rule I7). MEASURED at ProximityKit plan step A1.1.13
     /// (2026-10-14): 173 at A1.1.10 + this suite's 6. RAISED at A1.1.14 (2026-10-14): 179 → 185, for
@@ -2144,9 +2154,12 @@ import Testing
     /// 1031 → 1037 for `MeshSessionFollowupsTests`' 6. RAISED with the tap rendezvous's re-link fix (2026-12-11): 1037 → 1045
     /// for `TapRendezvousRelinkTests`' 7 and `PairDialAndEnvelopeFixesTests`' fourth. RAISED at 0.3.0's pair
     /// introductions (2026-12-13): 1045 → 1055 for `PairIntroductionTests`' 9 and `CrossVersionFixtureTests`' 0.3.0 cell.
-    /// RAISED at the cancelled-tunnel fix (2026-12-18): 1055 → 1057 for two cells of `NetworkMeshSessionTests`.
+    /// RAISED at 0.3.1's step audit lines (2026-12-17): 1055 → 1062 for `TapRendezvousStepAuditTests`' 4 and
+    /// `PairRadioStepAuditTests`' 3; 1062 → 1066 for `MeshDistanceCostTests`' 4; 1066 → 1071 for
+    /// `PairAdvertisedFeaturesTests`' 5.
+    /// RAISED at the cancelled-tunnel fix (2026-12-18): 1071 → 1073 for two cells of `NetworkMeshSessionTests`.
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1057
+    static let measuredDeclaredTests = 1073
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three

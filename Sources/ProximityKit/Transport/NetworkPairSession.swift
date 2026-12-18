@@ -505,6 +505,12 @@ final class NetworkPairSession: ProximityPairRadioSession, NetworkChannelHost {
     private var listenerIsReady = false
     private var listenerIsAdvertised = false
 
+    /// The owner profile's ``ProximityPairProfile/auditArea``: the `radio` value of this radio's
+    /// step lines (``auditStep(_:error:)``) and of its advertised, sighted, connected and refused
+    /// lines, so a host that runs several pair radios can tell whose line it reads. A kind of radio,
+    /// the same on every device, never a peer.
+    private let auditArea: String
+
     /// The posture this radio is wearing — the ONLY source of the advertised instance name, the
     /// TLS identity and the session id. Minted here, per ``start()`` and per
     /// ``resumeDiscovery()``, and dropped by ``stop()``.
@@ -611,6 +617,7 @@ final class NetworkPairSession: ProximityPairRadioSession, NetworkChannelHost {
         serviceType = profile.radio.serviceType
         alpn = profile.radio.alpn
         advertisementMode = profile.advertisementMode
+        auditArea = profile.auditArea
         instanceNamePrefix = namespace.family.radios.meshInstanceNamePrefix
         tlsCommonName = namespace.family.radios.tlsCommonName
         namespaceSoundness = namespace.soundness
@@ -774,6 +781,7 @@ final class NetworkPairSession: ProximityPairRadioSession, NetworkChannelHost {
             auditDialRefused(key, reason: "tunnelHeld")
             return
         }
+        auditStep("dialStarted")
         let connection = NetworkConnection(
             to: endpoint,
             using: ProximityQUICParameters.connection(alpn: alpn)
@@ -1068,6 +1076,22 @@ final class NetworkPairSession: ProximityPairRadioSession, NetworkChannelHost {
         republishListener()
     }
 
+    /// Runs what ``listenerStateChanged(_:)`` runs for `.ready`, minus the framework state a unit
+    /// test cannot build.
+    func noteListenerReadyForTesting() { listenerBecameReady() }
+
+    /// Runs what ``listenerStateChanged(_:)`` runs for `.waiting`, with the error's text.
+    func noteListenerWaitingForTesting(_ error: String) { auditStep("listenerWaiting", error: error) }
+
+    /// Runs what ``listenerRegistrationChanged(_:)`` runs for `.add`.
+    func noteRegistrationConfirmedForTesting() { registrationWasConfirmed() }
+
+    /// Runs what ``browserStateChanged(_:)`` runs for `.ready`.
+    func noteBrowserReadyForTesting() { auditStep("browserReady") }
+
+    /// Runs what ``browserStateChanged(_:)`` runs for `.waiting`, with the error's text.
+    func noteBrowserWaitingForTesting(_ error: String) { auditStep("browserWaiting", error: error) }
+
     /// Whether this radio holds a browser right now — the read that lets a cell say a browser
     /// failure stood the browser down without standing the radio down.
     var hasBrowserForTesting: Bool { browser != nil }
@@ -1178,6 +1202,8 @@ private extension NetworkPairSession {
     /// peers this device cannot yet be found by.
     func startBrowser() {
         guard isRunning, !isDiscoveryPaused, browser == nil else { return }
+        auditStep("browserStarted")
+        guard !radiosSuppressed else { return }
         let browser = NetworkBrowser(
             for: .bonjour(serviceType, includeTxtRecord: true),
             using: ProximityQUICParameters.connection(alpn: alpn).parameters
@@ -1205,10 +1231,10 @@ private extension NetworkPairSession {
         guard isRunning, !isDiscoveryPaused else { return }
         switch state {
         case .ready:
-            listenerIsReady = true
-            startBrowserWhenReady()
+            listenerBecameReady()
         case .waiting(let error):
             logger.debug("recipe listener waiting: \(error.localizedDescription, privacy: .public)")
+            auditStep("listenerWaiting", error: error.localizedDescription)
         case .failed(let error):
             report("The recipe-share listener failed: \(error.localizedDescription)")
         case .setup, .cancelled:
@@ -1222,8 +1248,7 @@ private extension NetworkPairSession {
         guard isRunning, !isDiscoveryPaused else { return }
         switch change {
         case .add:
-            listenerIsAdvertised = true
-            startBrowserWhenReady()
+            registrationWasConfirmed()
         case .remove:
             listenerIsAdvertised = false
             republishListener()
@@ -1267,6 +1292,35 @@ private extension NetworkPairSession {
         startBrowser()
     }
 
+    /// The listener can take connections: `pair.quic.listenerReady`, then the browser if the
+    /// registration is confirmed too.
+    func listenerBecameReady() {
+        listenerIsReady = true
+        auditStep("listenerReady")
+        startBrowserWhenReady()
+    }
+
+    /// Bonjour confirmed the registration, so other devices can find this one:
+    /// `pair.quic.registered`, then the browser if the listener is ready too.
+    /// `pair.quic.advertised` is written earlier, when the listener is built, and proves neither.
+    func registrationWasConfirmed() {
+        listenerIsAdvertised = true
+        auditStep("registered")
+        startBrowserWhenReady()
+    }
+
+    /// One `pair.quic.<step>` line for a step of bringing this radio up or of a dial
+    /// (`listenerReady`, `registered`, `listenerWaiting`, `browserStarted`, `browserReady`,
+    /// `browserWaiting`, `dialStarted`). Its context is the radio's kind (`radio`, the profile's
+    /// audit area) and, for a wait, the system's own error text (`error`): no peer, name, key or
+    /// session id. A wait is where a device with Wi-Fi off, or with Local Network refused, stops,
+    /// and it stood down nothing, so before 0.3.1 nothing said so.
+    func auditStep(_ step: String, error: String? = nil) {
+        var context = ["radio": auditArea]
+        if let error { context["error"] = error }
+        ProximityAudit.log("pair.quic.\(step)", context: context)
+    }
+
     func browserStateChanged(_ state: NetworkBrowser<Bonjour>.State) {
         guard isRunning, !isDiscoveryPaused else { return }
         switch state {
@@ -1274,7 +1328,10 @@ private extension NetworkPairSession {
             reportBrowserFailure("The recipe-share browser failed: \(error.localizedDescription)")
         case .waiting(let error):
             logger.debug("recipe browser waiting: \(error.localizedDescription, privacy: .public)")
-        case .ready, .setup, .cancelled:
+            auditStep("browserWaiting", error: error.localizedDescription)
+        case .ready:
+            auditStep("browserReady")
+        case .setup, .cancelled:
             break
         @unknown default:
             break
@@ -1290,7 +1347,8 @@ private extension NetworkPairSession {
     func auditContext(for posture: ProximityPairPosture) -> [String: String] {
         [
             "name": posture.instanceName,
-            "certificate": Self.certificateDigest(of: posture)
+            "certificate": Self.certificateDigest(of: posture),
+            "radio": auditArea
         ]
     }
 
@@ -1325,7 +1383,7 @@ private extension NetworkPairSession {
     func reportBrowserFailure(_ message: String) {
         cancelBrowser()
         let busy = !tunnels.isEmpty || hasConnectingPeers(besides: nil)
-        ProximityAudit.log("pair.quic.browserFailed", context: ["busy": String(busy)])
+        ProximityAudit.log("pair.quic.browserFailed", context: ["busy": String(busy), "radio": auditArea])
         report(message)
     }
 
@@ -1407,7 +1465,8 @@ private extension NetworkPairSession {
             "pair.quic.sighted",
             context: [
                 "peer": peerLabel(for: key),
-                "recipe": String(ProximityPairAdvertisement.isAdvertisement(advertisement, mode: advertisementMode))
+                "recipe": String(ProximityPairAdvertisement.isAdvertisement(advertisement, mode: advertisementMode)),
+                "radio": auditArea
             ]
         )
         onPeerDiscovered?(handle(for: key))
@@ -1769,7 +1828,8 @@ private extension NetworkPairSession {
             context: [
                 "connection": peerLabel(for: pendingKey),
                 "reason": reason.rawValue,
-                "pending": String(pendingInbound.count)
+                "pending": String(pendingInbound.count),
+                "radio": auditArea
             ]
         )
     }
@@ -1865,7 +1925,7 @@ private extension NetworkPairSession {
         let interface = PairTunnelInterface(connection.currentPath?.availableInterfaces.first?.type)
         ProximityAudit.log(
             "pair.quic.connected",
-            context: ["tunnels": String(tunnels.count), "interface": interface.rawValue]
+            context: ["tunnels": String(tunnels.count), "interface": interface.rawValue, "radio": auditArea]
         )
         onPeerChannelReady?(tunnel.channel)
     }

@@ -264,7 +264,7 @@ import Testing
         }
         #expect(admitted == nil, "a ruling on no readable hello admitted \(String(describing: admitted))")
         #expect(capture.lines(named: "pair.quic.helloRefused").map(\.context) == [[
-            "connection": radio.peerLabel(for: unreadable), "reason": "unreadable", "pending": "1"
+            "connection": radio.peerLabel(for: unreadable), "reason": "unreadable", "pending": "1", "radio": "pktest.pair"
         ]], "the refusal's line: \(capture.lines(named: "pair.quic.helloRefused"))")
         let ended = capture.lines(named: "pair.quic.pendingEnded").map(\.context)
         #expect(ended == [
@@ -312,7 +312,7 @@ import Testing
         }
         #expect(admitted == nil, "a second device's hello was admitted while a first one's was being ruled on")
         #expect(capture.lines(named: "pair.quic.helloRefused").map(\.context) == [[
-            "connection": radio.peerLabel(for: fromBlair), "reason": "ownerRefused", "pending": "2"
+            "connection": radio.peerLabel(for: fromBlair), "reason": "ownerRefused", "pending": "2", "radio": "pktest.pair"
         ]], "the refusal's line: \(capture.lines(named: "pair.quic.helloRefused"))")
         #expect(capture.lines(named: "pair.quic.pendingEnded").map(\.context) == [[
             "connection": radio.peerLabel(for: fromBlair), "reason": "refused", "stage": "helloDelivered", "pending": "1"
@@ -397,7 +397,7 @@ import Testing
                 "the activation writes no single `connected` line")
         #expect(activation.contains("PairTunnelInterface(connection.currentPath?.availableInterfaces.first?.type)"),
                 "the activation no longer reads the interface off the connection's path")
-        #expect(activation.contains(#"context: ["tunnels": String(tunnels.count), "interface": interface.rawValue]"#),
+        #expect(activation.contains(#"context: ["tunnels": String(tunnels.count), "interface": interface.rawValue, "radio": auditArea]"#),
                 "the `connected` line no longer carries the interface key")
     }
 

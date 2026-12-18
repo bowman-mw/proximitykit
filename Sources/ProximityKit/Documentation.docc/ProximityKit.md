@@ -2018,6 +2018,18 @@ read. Every booking and every end of a pending connection writes a line (`pair.q
 names the kind of interface its connection runs over (`interface`: `wifi`, `wiredEthernet`, `loopback`,
 `cellular`, `other` or `unknown`).
 
+**The pair radio says each step of coming up** (0.3.1). `pair.quic.advertised` is written when the
+listener is built and proves neither that it can take a connection nor that Bonjour registered it; a
+listener or a browser that waits (Wi-Fi off, Local Network refused) stands nothing down and used to
+reach only the debug log. Each step now writes a line whose context is the radio's kind (`radio`, its
+profile's ``ProximityPairProfile/auditArea``) and, for a wait, the system's own error text (`error`):
+`pair.quic.listenerReady`, `pair.quic.registered` (the registration is confirmed), `pair.quic.listenerWaiting`,
+`pair.quic.browserStarted`, `pair.quic.browserReady`, `pair.quic.browserWaiting` and `pair.quic.dialStarted`
+(a dial the radio did not refuse). `pair.quic.advertised`, `.resumed`, `.sighted`, `.connected`,
+`.helloRefused` and `.browserFailed` carry `radio` too, so a host that runs several pair radios can
+count each one's. Presence writes the same steps as `presence.quic.listenerReady`, `.registered`,
+`.listenerWaiting`, `.browserStarted`, `.browserReady` and `.browserWaiting`, with no `radio`.
+
 **Every radio's listener hands it every connection, and the radio's own cap and deadline bound what it
 holds** (0.1.1). Each radio used to build its listener with a finite new-connection limit (the mesh 8,
 the recipe radio 3, presence 4), read as a cap on connections at once. Network.framework spends it
@@ -3643,6 +3655,32 @@ own 15 cm dwell, the answer, and the long-term keys only after both said yes). I
 and at least every 900 s. A host that meets people this way narrows the mesh's join doors with
 ``MeshNetworkManager/admissibleStrangerSigningKeys``.
 
+**Its audit lines** (0.3.1), each `<auditArea>.<event>` under the profile's pair audit area, so a host
+can say which step between two phones is missing. None carries a peer's name, key, session id or
+ranging token: a context holds this engine's own reasons, yes-or-no answers, whole seconds and the
+system's error text.
+
+| Event | When | Context |
+| --- | --- | --- |
+| `dial.started` | this phone, the lower session id, dials a browsed one | none |
+| `dial.failed` | the dial's connection ended before a link | none |
+| `dial.timedOut` | the dial did not connect in 10 s | none |
+| `dialer.refused` | this phone would not take the other's dial (the radio's `pair.quic.helloRefused` then reads `ownerRefused`) | `reason`: `notRunning`, `linkUp`, `cooling`, `connecting`, `unknownPeer` |
+| `link.opened` | a link is up on this side; the dialing side's opens when its hello is written, before the other phone has ruled on it | `role`: `dialed`, `accepted` |
+| `link.notTaken` | a channel came up that this engine ended at once | `reason`: `notRunning`, `linkUp`, `unknownPeer` |
+| `ranging.tokenReady` | the provider minted this side's ranging token | none |
+| `ranging.tokenFailed` | it could not, so the other phone never ranges against this one | `error` |
+| `ranging.tokenSent` | the token was sealed and handed to the link (both hellos had crossed) | none |
+| `ranging.peerTokenReceived` | the other phone's sealed token arrived and opened | none |
+| `ranging.started` | the provider started against it | `hardware`: `false` for a provider that measures nothing |
+| `ranging.didNotStart` | the provider threw | `error` |
+| `ranging.unsupported` | the provider reports no ranging hardware, once a link | none |
+| `ranging.noDistanceYet` | the first reading with no distance, before any distance | `seconds` since the link opened |
+| `ranging.firstDistance` | the first distance read on the link | `close` (within 3 m), `seconds` |
+| `ranging.suspended`, `ranging.resumed` | the provider's session was suspended, and ran again | none |
+| `ranging.invalidated` | the provider's session was invalidated; nothing restarts it on this link | `error`, the framework's text |
+| `link.ended` | the link ended | `reason`: `idle` (no reading within 3 m for 30 s), `disconnected`, `leftTheAir`, `sendFailed`, `declinedHere`, `declinedThere`, `questionTimedOut`, `peerAnswerTimedOut`, `withdrawn`, `refused` (with `detail`, the rule that broke), `matched`, `rotated`, `stopped`; `measured`, `close`, `tapped`; `seconds` |
+
 - ``ProximityTapRendezvous``
 - ``ProximityTapRendezvousProfile``
 - ``ProximityTapRendezvousQuestion``
@@ -3678,6 +3716,15 @@ pairings' diagnostics (each coordinator's session lifecycle, envelopes with thei
 ranging samples and transport events, the heartbeat's round trip among them) go to the
 ``ProximityPairSession/inspector`` its host binds at construction
 (``ProximityPairSession/init(host:profile:inspector:)``, 0.1.1), read-only after it and held weakly.
+
+**More than one kind of payload on one radio (0.3.1).** A profile's
+``ProximityPairProfile/advertisedFeatures`` says what its connection takes besides its first payload: the
+host's own tokens, published sorted under the record's `f` key and read back onto each browsed row as
+``ProximityPairPeer/features``. A host offers its second payload only to a row that lists it, so a device
+on an older build of the host, which would drop it unread, is never picked for it. A row also carries its
+record's friend tags (``ProximityPairPeer/friendTags``), so a host that lists a person another way (Fernlet:
+a friend linked in a hangout) can leave the radio's row for them out. Both are claims off the air, as the
+row's name is; what a pairing verifies is the identity, afterwards.
 
 **Sent is not received.** Every send ends in exactly one ``ProximityPairSession/lastSendOutcome``: a
 ``ProximityPairSendOutcome`` that is either `sent` or `notSent` with a frozen

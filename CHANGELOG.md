@@ -16,6 +16,15 @@ not held.
 
 ## Unreleased
 
+## 0.3.1 — proposed 2026-12-17 (not tagged)
+
+Additions and fixes, so z moves. **No wire or on-disk change; 0.3.0 and 0.3.1 phones meet on every radio.**
+The public API gains `RangingProvider.pause()` and `resume()`, both with a default that does nothing, so a
+host's own provider compiles and behaves as before. It writes no new format, so it adds no fixture folder.
+The pair radio's record can carry one more optional TXT key, `f`, only when a host's profile lists features;
+a profile that lists none writes the record 0.3.0 wrote, and 0.3.0 carries the key through and reads nothing
+from it.
+
 ### Fixed
 
 - **A mesh tunnel cancelled just before its introduction ended the app.** The channel binding read
@@ -25,6 +34,54 @@ not held.
   no binding and is dropped; on a live tunnel the secret is the same (checked at both ends of a loopback
   pair on macOS 26.6.2). An inbound tunnel is also checked again after the wait for its datagram flow,
   where a stop or the introduction deadline can drop it. No wire, on-disk or public API change.
+- **A distance reading no longer redraws the host's app.** Every Ultra Wideband reading, several a second for
+  each peer and for the whole session, wrote the observed `MeshNetworkManager.slots`, so every view reading
+  anything derived from it (`hasCommittedPeer`, `sessionParticipants`) was redrawn for a value that had not
+  changed. Readings now live in a box each slot holds, and a slot's `kind` is written only when it changes.
+- **Ranging rests once two phones are linked.** It ran until the session ended, though after the commit a
+  distance is read only to rank the active seats and to choose whom a full mesh drops. A link pauses its
+  ranging once BOTH ends have committed and the mesh has at most three others, and runs it again when the mesh
+  grows past that. `lastKnownDistance` is nil while it rests. A phone on 0.3.0 keeps measuring by itself and
+  gets no distance back, which it has no use for either.
+
+### Added
+
+- **A pair profile can say what it takes besides its first payload.** `ProximityPairProfile` gains
+  `advertisedFeatures` (empty by default; at most four tokens of 1 to 16 lowercase ASCII letters or digits,
+  or the session refuses the profile). The record lists them sorted under the TXT key `f`, and each browsed
+  row reads them back as `ProximityPairPeer.features`. A host can then send a second kind of payload over the
+  one pair radio and offer it only to a device that reads it (Fernlet: recipes and workouts on one radio in
+  place of two). A plain claim, as every TXT field is.
+- **A browsed row carries its record's friend tags**, `ProximityPairPeer.friendTags`: the opaque values the
+  host already matches for the row's name, so it can tell that a row is someone it lists another way.
+  Both new fields default to empty in `ProximityPairPeer`'s initializer and stay on a row once it verifies.
+- **`MeshNetworkManager.sendFeatureEnvelopeReportingResult(_:encodable:via:sealed:)`**: the feature send,
+  answering whether the envelope was handed to the seat's channel, for a feature that tells a person how
+  its send ended. `true` is "handed over", never "delivered".
+
+None of the rest changes what a radio or a link does: every one is an audit line.
+
+- **The tap rendezvous says each step between a link and a distance.** Two phones could open a link and
+  never show the rings, and the only line was `<auditArea>.ranging.didNotStart`. New lines under the
+  profile's audit area: `dial.started`, `dial.failed`, `dial.timedOut`, `dialer.refused` (why this phone
+  would not take a dial), `link.opened`, `link.notTaken`, `ranging.tokenReady`, `ranging.tokenFailed`,
+  `ranging.tokenSent`, `ranging.peerTokenReceived`, `ranging.started`, `ranging.unsupported`,
+  `ranging.noDistanceYet`, `ranging.firstDistance`, `ranging.suspended`, `ranging.resumed`,
+  `ranging.invalidated` and `link.ended` (why, whether anything was measured, and after how many seconds).
+  The article's Tap rendezvous section lists each with its context. A ranging token that could not be
+  minted was dropped without a word (`try?`); it is `ranging.tokenFailed` now.
+- **The pair radio says each step of coming up**, with the radio's kind (`radio`, the profile's audit
+  area): `pair.quic.listenerReady`, `.registered`, `.listenerWaiting`, `.browserStarted`, `.browserReady`,
+  `.browserWaiting`, `.dialStarted`. A listener or browser in `.waiting` (Wi-Fi off) reached only the debug
+  log. Presence writes the same six bring-up steps under `presence.quic.`.
+
+### Changed
+
+- `pair.quic.advertised`, `.resumed`, `.sighted`, `.connected`, `.helloRefused` and `.browserFailed` carry
+  one more context key, `radio`. No event name changes. A host test that compares one of those contexts
+  whole adds the key.
+- No audit line added here carries a peer's name, key, fingerprint, session id, ranging token or Bonjour
+  instance name; `TapRendezvousStepAuditTests` and `PairRadioStepAuditTests` hold that.
 
 ## 0.3.0 — 2026-12-13
 

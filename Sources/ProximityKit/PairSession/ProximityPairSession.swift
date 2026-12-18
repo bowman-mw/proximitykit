@@ -24,6 +24,13 @@ public nonisolated struct ProximityPairProfile: Hashable, Sendable {
     /// believed only when it carries it. Non-empty and at most 64 UTF-8 bytes (the advertisement's
     /// field bound), or the session refuses the profile.
     public let advertisementMode: String
+    /// What this kind of connection says it takes, beyond the profile's first payload (0.3.1): the host's
+    /// own tokens, published sorted under the TXT key `f` and read back onto each browsed row
+    /// (``ProximityPairPeer/features``). Fernlet's recipe profile lists `workout`, so a workout is offered
+    /// only to a phone that reads one. Empty by default, which publishes no `f` key: the record a release
+    /// before 0.3.1 wrote. A plain claim, as every TXT field is, never evidence. Each token is 1 to 16
+    /// lowercase ASCII letters or digits, at most four of them, or the session refuses the profile.
+    public let advertisedFeatures: Set<String>
 
     /// A profile.
     ///
@@ -31,10 +38,15 @@ public nonisolated struct ProximityPairProfile: Hashable, Sendable {
     ///   - auditArea: The area of the session's own audit events.
     ///   - radio: The pair-session radio of the host's namespace the session runs on.
     ///   - advertisementMode: The TXT record's `mode` value.
-    public init(auditArea: String, radio: ProximityNamespace.Radio, advertisementMode: String) {
+    ///   - advertisedFeatures: What the connection says it takes besides; none by default.
+    public init(
+        auditArea: String, radio: ProximityNamespace.Radio, advertisementMode: String,
+        advertisedFeatures: Set<String> = []
+    ) {
         self.auditArea = auditArea
         self.radio = radio
         self.advertisementMode = advertisementMode
+        self.advertisedFeatures = advertisedFeatures
     }
 }
 
@@ -54,12 +66,25 @@ public struct ProximityPairPeer: Identifiable, Equatable {
     public var displayName: String
     /// The verified signing-key fingerprint, nil until the identity introduction completes.
     public var fingerprint: String?
+    /// What the device's record says it takes (0.3.1): the other profile's
+    /// ``ProximityPairProfile/advertisedFeatures``, as browsed. Empty for a record with none (a release
+    /// before 0.3.1, or a host that lists none) and for a row the radio never discovered. A plain claim.
+    public var features: Set<String>
+    /// The friend tags the device's record carries (0.3.1): the opaque, rotating values a host matches
+    /// against its own kept friends, so it can tell that a row is someone it already lists another way.
+    /// Empty for a record with none and for a row the radio never discovered.
+    public var friendTags: Set<String>
 
     /// A row.
-    public init(id: UUID, displayName: String, fingerprint: String?) {
+    public init(
+        id: UUID, displayName: String, fingerprint: String?, features: Set<String> = [],
+        friendTags: Set<String> = []
+    ) {
         self.id = id
         self.displayName = displayName
         self.fingerprint = fingerprint
+        self.features = features
+        self.friendTags = friendTags
     }
 }
 
@@ -520,6 +545,7 @@ public final class ProximityPairSession {
         let isOf = profile.radio == namespace.family.radios.pair
             && !profile.advertisementMode.isEmpty
             && profile.advertisementMode.utf8.count <= MeshLinkAdvertisement.maxFieldValueLength
+            && ProximityPairAdvertisement.arePublishable(features: profile.advertisedFeatures)
         if !isOf {
             ProximityAudit.log("\(profile.auditArea).profile.namespaceMismatch",
                                context: ["at": ProximityNamespaceGate.Site.construction.rawValue])
@@ -861,7 +887,7 @@ public final class ProximityPairSession {
             : ""
         return ProximityPairAdvertisement.ownerFields(
             mode: profile.advertisementMode, name: name, friendTags: advertisedFriendTags,
-            readsSealedIntroductions: resolveFriend != nil)
+            readsSealedIntroductions: resolveFriend != nil, features: profile.advertisedFeatures)
     }
 
     /// Sets who this radio shows the device's name to, and the friend tags it advertises (SEC-L29).
@@ -937,7 +963,9 @@ public final class ProximityPairSession {
             // afresh; only a row whose identity already verified keeps the name it was given then.
             displayName: nearbyPeers.first { $0.id == peer.id && $0.fingerprint != nil }?.displayName
                 ?? advertisedName(of: peer),
-            fingerprint: nil
+            fingerprint: nil,
+            features: ProximityPairAdvertisement.features(from: peer.discoveryInfo, mode: profile.advertisementMode),
+            friendTags: ProximityPairAdvertisement.friendTags(from: peer.discoveryInfo, mode: profile.advertisementMode)
         )
         nearbyPeers.removeAll { $0.id == recipient.id }
         nearbyPeers.append(recipient)
@@ -1505,10 +1533,14 @@ public final class ProximityPairSession {
         let shownName = peerIdentity.isDisplayNameWithheld
             ? (nearbyPeers.first { $0.id == connection.id }?.displayName ?? peerIdentity.fingerprint)
             : peerIdentity.displayName
+        // What the device's record said it takes stays on the row: verifying who it is changes neither.
+        let browsed = nearbyPeers.first { $0.id == connection.id }
         let recipient = ProximityPairPeer(
             id: connection.id,
             displayName: shownName,
-            fingerprint: peerIdentity.fingerprint
+            fingerprint: peerIdentity.fingerprint,
+            features: browsed?.features ?? [],
+            friendTags: browsed?.friendTags ?? []
         )
         nearbyPeers.removeAll { $0.id == recipient.id || $0.fingerprint == recipient.fingerprint }
         nearbyPeers.append(recipient)

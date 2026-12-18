@@ -29,6 +29,10 @@ public final class NIRangingSession: NSObject, RangingProvider {
 
     private var niSession: NISession?
     private var lastConfig: NINearbyPeerConfiguration?
+    /// Whether ``pause()`` put the session down.
+    private var isPaused = false
+    /// Whether a peer that timed out is run against again: only after a ``resume()``.
+    private var rerunsAfterTimeout = false
     private let distanceSubject = PassthroughSubject<RangingDistance, Never>()
     private let stateSubject = CurrentValueSubject<RangingState, Never>(.idle)
 
@@ -73,11 +77,32 @@ public final class NIRangingSession: NSObject, RangingProvider {
         let session = getOrCreateSession()
         let config = NINearbyPeerConfiguration(peerToken: peerToken)
         lastConfig = config
+        isPaused = false
         session.run(config)
         stateSubject.send(.running)
     }
 
+    /// Pauses the `NISession`: it keeps its discovery token, so ``resume()`` can run it against the same peer.
+    public func pause() {
+        guard let niSession, lastConfig != nil, !isPaused else { return }
+        isPaused = true
+        niSession.pause()
+        stateSubject.send(.idle)
+    }
+
+    /// Runs the paused session again with the configuration it had.
+    public func resume() {
+        guard isPaused else { return }
+        isPaused = false
+        guard let niSession, let lastConfig else { return }
+        rerunsAfterTimeout = true
+        niSession.run(lastConfig)
+        stateSubject.send(.running)
+    }
+
     public func stop() async {
+        isPaused = false
+        rerunsAfterTimeout = false
         niSession?.invalidate()
         niSession = nil
         stateSubject.send(.idle)
@@ -131,6 +156,20 @@ extension NIRangingSession: NISessionDelegate {
         }
     }
 
+    /// The peer went quiet. After ``resume()`` the two ends run again a moment apart, and the first one up can
+    /// time the other out, so it runs once more per timeout until both are measuring. A link that never paused
+    /// behaves as it always has.
+    nonisolated public func session(
+        _ session: NISession, didRemove nearbyObjects: [NINearbyObject], reason: NINearbyObject.RemovalReason
+    ) {
+        guard reason == .timeout else { return }
+        Task { @MainActor [weak self] in
+            guard let self, self.rerunsAfterTimeout, !self.isPaused,
+                  let config = self.lastConfig, let niSession = self.niSession else { return }
+            niSession.run(config)
+        }
+    }
+
     nonisolated public func sessionWasSuspended(_ session: NISession) {
         Task { @MainActor [weak self] in
             self?.stateSubject.send(.fallback(rssiOnly: false))
@@ -139,7 +178,8 @@ extension NIRangingSession: NISessionDelegate {
 
     nonisolated public func sessionSuspensionEnded(_ session: NISession) {
         Task { @MainActor [weak self] in
-            guard let self, let config = self.lastConfig, let niSession = self.niSession else { return }
+            // A paused session stays paused: ``resume()`` runs it when the distance is wanted.
+            guard let self, !self.isPaused, let config = self.lastConfig, let niSession = self.niSession else { return }
             niSession.run(config)
             self.stateSubject.send(.running)
         }

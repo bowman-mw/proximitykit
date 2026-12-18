@@ -17,6 +17,8 @@ final class MockRangingProvider: RangingProvider {
     // Recorded calls
     var startCalled = false
     var stopCalled = false
+    var pauseCalls = 0
+    var resumeCalls = 0
     var lastPeerTokenData: Data?
 
     init(isHardwareSupported: Bool = true) {
@@ -35,6 +37,10 @@ final class MockRangingProvider: RangingProvider {
         stateSubject.send(.idle)
     }
 
+    func pause() { pauseCalls += 1 }
+
+    func resume() { resumeCalls += 1 }
+
     func myDiscoveryToken() async throws -> Data {
         guard isHardwareSupported else { throw RangingError.hardwareUnsupported }
         return Data(repeating: 0xAB, count: 32)
@@ -52,5 +58,15 @@ final class MockRangingProvider: RangingProvider {
 
     func simulateInvalidated(reason: String) {
         stateSubject.send(.invalidated(reason: reason))
+    }
+
+    /// The session was suspended (the app left the foreground, or the system took the radio).
+    func simulateSuspended() {
+        stateSubject.send(.fallback(rssiOnly: false))
+    }
+
+    /// The suspension ended and the session runs again.
+    func simulateResumed() {
+        stateSubject.send(.running)
     }
 }
