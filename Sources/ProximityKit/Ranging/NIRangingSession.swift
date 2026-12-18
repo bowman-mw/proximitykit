@@ -31,13 +31,17 @@ public final class NIRangingSession: NSObject, RangingProvider {
     private var lastConfig: NINearbyPeerConfiguration?
     /// Whether ``pause()`` put the session down.
     private var isPaused = false
-    /// Whether a peer that timed out is run against again: only after a ``resume()``.
+    /// Whether a peer that timed out is run against again: after a ``resume()`` or a ``retryAfterTimeouts()``.
     private var rerunsAfterTimeout = false
+    /// Whether the framework has the session suspended, when it must not be run.
+    private var isSuspended = false
     private let distanceSubject = PassthroughSubject<RangingDistance, Never>()
     private let stateSubject = CurrentValueSubject<RangingState, Never>(.idle)
+    private let removalSubject = PassthroughSubject<RangingPeerRemoval, Never>()
 
     public var distance: AnyPublisher<RangingDistance, Never> { distanceSubject.eraseToAnyPublisher() }
     public var state: AnyPublisher<RangingState, Never> { stateSubject.eraseToAnyPublisher() }
+    public var peerRemovals: AnyPublisher<RangingPeerRemoval, Never> { removalSubject.eraseToAnyPublisher() }
 
     public init(isHardwareSupported: Bool? = nil) {
         if let override = isHardwareSupported {
@@ -100,8 +104,13 @@ public final class NIRangingSession: NSObject, RangingProvider {
         stateSubject.send(.running)
     }
 
+    /// Runs the same configuration again each time the peer times out, as Apple's documentation suggests for a peer that
+    /// may come back within range.
+    public func retryAfterTimeouts() { rerunsAfterTimeout = true }
+
     public func stop() async {
         isPaused = false
+        isSuspended = false
         rerunsAfterTimeout = false
         niSession?.invalidate()
         niSession = nil
@@ -146,38 +155,51 @@ extension NIRangingSession: NISessionDelegate {
         // created session be allocated at the same address before the Task runs, aliasing the
         // identifiers and nulling the LIVE `niSession`.
         nonisolated(unsafe) let invalidatedSession = session
-        let reason = error.localizedDescription
+        // The code beside the text: the text is localized and several codes read alike.
+        let reason = "code \((error as NSError).code): \(error.localizedDescription)"
         Task { @MainActor [weak self] in
             guard let self else { return }
             if self.niSession === invalidatedSession {
                 self.niSession = nil
+                self.isSuspended = false
             }
             self.stateSubject.send(.invalidated(reason: reason))
         }
     }
 
-    /// The peer went quiet. After ``resume()`` the two ends run again a moment apart, and the first one up can
-    /// time the other out, so it runs once more per timeout until both are measuring. A link that never paused
-    /// behaves as it always has.
+    /// The framework dropped the peer. A timeout is run against again after a ``resume()`` (the two ends run again a
+    /// moment apart, and the first one up can time the other out) or where the owner asked with
+    /// ``retryAfterTimeouts()``; any other link behaves as it always has. Never while suspended: the end of the
+    /// suspension runs the session, and the framework refuses it sooner.
     nonisolated public func session(
         _ session: NISession, didRemove nearbyObjects: [NINearbyObject], reason: NINearbyObject.RemovalReason
     ) {
-        guard reason == .timeout else { return }
+        let removal: RangingPeerRemoval
+        switch reason {
+        case .timeout: removal = .timedOut
+        case .peerEnded: removal = .peerEnded
+        @unknown default: removal = .unknown
+        }
+        nonisolated(unsafe) let removingSession = session
         Task { @MainActor [weak self] in
-            guard let self, self.rerunsAfterTimeout, !self.isPaused,
-                  let config = self.lastConfig, let niSession = self.niSession else { return }
+            guard let self, let niSession = self.niSession, niSession === removingSession else { return }
+            self.removalSubject.send(removal)
+            guard removal == .timedOut, self.rerunsAfterTimeout, !self.isPaused, !self.isSuspended,
+                  let config = self.lastConfig else { return }
             niSession.run(config)
         }
     }
 
     nonisolated public func sessionWasSuspended(_ session: NISession) {
         Task { @MainActor [weak self] in
+            self?.isSuspended = true
             self?.stateSubject.send(.fallback(rssiOnly: false))
         }
     }
 
     nonisolated public func sessionSuspensionEnded(_ session: NISession) {
         Task { @MainActor [weak self] in
+            self?.isSuspended = false
             // A paused session stays paused: ``resume()`` runs it when the distance is wanted.
             guard let self, !self.isPaused, let config = self.lastConfig, let niSession = self.niSession else { return }
             niSession.run(config)

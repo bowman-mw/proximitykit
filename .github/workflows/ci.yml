@@ -315,8 +315,10 @@ jobs:
     # of NetworkMeshSessionTests (13 -> 15); no new suite. ARITHMETIC CHECK: 1071 + 2 = 1073.
     # RAISED 1073 -> 1074 at 0.4.0's 25 cm tap, 2026-12-18, for one cell of TapRendezvousLinkTests (6 -> 7);
     # no new suite. ARITHMETIC CHECK: 1073 + 1 = 1074.
+    # RAISED 1074 -> 1077, still 0.4.0, on a Mac, 2026-12-18, for the rendezvous's measuring retry: three cells of
+    # TapRendezvousStepAuditTests (4 -> 7); no new suite. ARITHMETIC CHECK: 1074 + 3 = 1077.
     env:
-      MIN_TESTS: 1074
+      MIN_TESTS: 1077
       MIN_SUITES: 153
     steps:
       - uses: actions/checkout@v4

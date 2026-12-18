@@ -19,7 +19,9 @@ not held.
 ## 0.4.0 — proposed 2026-12-18 (not tagged)
 
 A documented behavior changes, so y moves (the README's rule). **No wire or on-disk change; 0.3.x and 0.4.0
-phones meet on every radio.** It writes no new format, so it adds no fixture folder.
+phones meet on every radio.** It writes no new format, so it adds no fixture folder. `RangingProvider`
+gains `peerRemovals` and `retryAfterTimeouts()`, both with a default, so a host's own provider compiles and
+behaves as before.
 
 ### Changed
 
@@ -28,10 +30,24 @@ phones meet on every radio.** It writes no new format, so it adds no fixture fol
   by side, and bringing them closer, top to top, opens iOS's own contact sharing instead. Each phone measures for itself,
   so against a 0.3.x phone the pair still needs that phone's 15 cm. The trainer mode's 5 cm gate is unchanged.
 
+### Fixed
+
+- **A tap rendezvous link that stopped measuring waited out 30 seconds.** A link had one try at measuring: when
+  the peer timed out (phones still apart, or a suspension on one of them) nothing measured again on it, and the
+  closeness stayed up with nothing behind it. The peer is now measured again after each timeout. A link whose
+  session the system ended, whose peer ended its own, or that went silent for 8 seconds with the peer within 3 m
+  ends at once, before a tap only, and a fresh one is dialed after the usual 5 seconds. After three such links in
+  a row without a distance the 30 seconds apply again. A suspension or 8 seconds without a distance clears the
+  closeness. The mesh's ranging is unchanged.
+
 ### Added
 
 - `ProximityCommitDetector.commitDistanceMeters` and `.commitDwellSeconds`, public, so a host that says "close
   enough" reads the figures instead of copying them. They are also the detector's defaults.
+- `RangingPeerRemoval`, `RangingProvider.peerRemovals` and `RangingProvider.retryAfterTimeouts()`.
+- **Why measuring stopped, in the rendezvous's audit lines.** `ranging.peerRemoved` says the provider dropped the
+  other phone and why, `ranging.invalidated` carries the system's error code before its text, and `link.ended` has
+  three more reasons: `measuringEnded`, `peerStoppedMeasuring` and `silent`.
 
 ## 0.3.1 — proposed 2026-12-17 (not tagged)
 
