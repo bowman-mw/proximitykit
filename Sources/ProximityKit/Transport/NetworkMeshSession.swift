@@ -1061,6 +1061,15 @@ final class NetworkMeshSession: NetworkChannelHost {
         pendingInbound[key] = PendingInbound(startedAt: startedAt, task: Task {})
     }
 
+    /// The channel binding of a connection that has no QUIC metadata, as a cancelled one has none. The
+    /// connection is built and never started, so nothing reaches the network.
+    func channelBindingWithoutMetadataForTesting() -> Data? {
+        let unstarted = NetworkConnection(
+            to: .hostPort(host: "127.0.0.1", port: 9), using: connectionParameters()
+        )
+        return Self.channelBindingHash(for: unstarted, exporterLabel: tlsExporterLabel)
+    }
+
     /// Runs the pending-introduction sweep the shared poll runs, at a caller-chosen `now`.
     func expirePendingInboundForTesting(now: Date) {
         expirePendingInbound(now: now)
@@ -1785,6 +1794,8 @@ private extension NetworkMeshSession {
                 }
                 guard self.pendingInbound[pendingKey] != nil else { return }
                 let datagrams = try await connection.datagrams
+                // Again, because the wait above is where a stop or the introduction deadline can drop it.
+                guard self.pendingInbound[pendingKey] != nil else { return }
                 await self.serveInbound(connection, stream: stream, datagrams: datagrams, pendingKey: pendingKey)
             }
         } catch {
@@ -2384,6 +2395,8 @@ private extension NetworkMeshSession {
             return nil
         }
         guard let binding = Self.channelBindingHash(for: connection, exporterLabel: tlsExporterLabel) else {
+            // A cancelled tunnel has no binding to give, and cancelling it was deliberate: nothing to report.
+            guard !Task.isCancelled else { return nil }
             report("The QUIC transport could not derive a TLS exporter binding for this tunnel.")
             return nil
         }
@@ -2550,18 +2563,26 @@ private extension NetworkMeshSession {
     /// pins the two apart. Its role, `.tlsExporterLabel`, takes the label whole: the exporter gets its
     /// bytes and their count, with no terminator and no count in front.
     ///
+    /// The metadata is looked up by its definition, never through the connection's own
+    /// `securityProtocolMetadata`: that getter is declared non-optional and traps on a connection that
+    /// has no QUIC metadata, which a cancelled one does not (the owner's crash of 2026-12-17, a tunnel
+    /// cancelled just before its introduction). On a live tunnel the two give the same secret.
+    ///
     /// - Parameters:
     ///   - connection: The live tunnel whose exporter secret is bound.
     ///   - exporterLabel: The label the secret is derived under.
-    /// - Returns: The binding hash, or nil when the connection has no exporter secret to give.
+    /// - Returns: The binding hash, or nil when the connection has no exporter secret to give: it was
+    ///   cancelled, has failed, or never started.
     static func channelBindingHash(
         for connection: NetworkConnection<QUIC>,
         exporterLabel: ProximityCryptographicPurpose
     ) -> Data? {
+        guard let metadata = connection.metadata(definition: NWProtocolQUIC.definition)
+            as? NWProtocolQUIC.Metadata else { return nil }
         let label = exporterLabel.rawValue
         let secret = label.withCString { pointer in
             sec_protocol_metadata_create_secret(
-                connection.securityProtocolMetadata,
+                metadata.securityProtocolMetadata,
                 label.utf8.count,
                 pointer,
                 MeshChannelIntroductionFormat.channelBindingByteCount

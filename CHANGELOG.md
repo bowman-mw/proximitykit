@@ -16,7 +16,15 @@ not held.
 
 ## Unreleased
 
-Nothing yet.
+### Fixed
+
+- **A mesh tunnel cancelled just before its introduction ended the app.** The channel binding read
+  `NetworkConnection.securityProtocolMetadata`, which Network.framework declares non-optional and which
+  traps when the connection has no QUIC metadata, as a cancelled one has not (Fernlet build 694,
+  2026-12-17, iOS 27.2.1, in front). The metadata is now looked up by its definition, so such a tunnel has
+  no binding and is dropped; on a live tunnel the secret is the same (checked at both ends of a loopback
+  pair on macOS 26.6.2). An inbound tunnel is also checked again after the wait for its datagram flow,
+  where a stop or the introduction deadline can drop it. No wire, on-disk or public API change.
 
 ## 0.3.0 — 2026-12-13
 

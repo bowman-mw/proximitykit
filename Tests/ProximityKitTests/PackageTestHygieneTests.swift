@@ -2144,8 +2144,9 @@ import Testing
     /// 1031 → 1037 for `MeshSessionFollowupsTests`' 6. RAISED with the tap rendezvous's re-link fix (2026-12-11): 1037 → 1045
     /// for `TapRendezvousRelinkTests`' 7 and `PairDialAndEnvelopeFixesTests`' fourth. RAISED at 0.3.0's pair
     /// introductions (2026-12-13): 1045 → 1055 for `PairIntroductionTests`' 9 and `CrossVersionFixtureTests`' 0.3.0 cell.
+    /// RAISED at the cancelled-tunnel fix (2026-12-18): 1055 → 1057 for two cells of `NetworkMeshSessionTests`.
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1055
+    static let measuredDeclaredTests = 1057
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three
