@@ -40,7 +40,7 @@ import Testing
     /// **A stranger learns nothing that lasts, and their share still arrives.** The stranger here is a
     /// phone of a release before 0.3.0: it reads no flag and introduces itself in the clear.
     @Test func aStrangerIsIntroducedToAThrowawayAndTheirShareArrives() async throws {
-        let robin = try Phone("Robin")
+        let robin = try Phone("Robin Featherstone")
         var keys: [Data] = []
         // R2: bounded by the two visits.
         for visit in 1...2 {
@@ -69,7 +69,7 @@ import Testing
 
     /// **Sending to a device that connected first names this person and nothing else of them.**
     @Test func aShareSentBackToAStrangerCarriesTheNameAndTheThrowawayKeys() async throws {
-        let robin = try Phone("Robin")
+        let robin = try Phone("Robin Featherstone")
         let (wire, channel) = try robin.admit(record(sid: "stranger"))
         try await until { !wire.envelopes.isEmpty }
         let stranger = OldPhone(wire: wire, channel: channel)
@@ -78,14 +78,15 @@ import Testing
         robin.session.send(Phone.note("salad"), to: try #require(robin.session.nearbyPeers.first))
         try await until { stranger.notes.count == 1 }
         #expect(stranger.notes == [Data("salad".utf8)])
-        #expect(wire.envelopes.last { $0.payloadTypeToken == Phone.noteToken }?.senderDisplayName == "Robin")
+        #expect(wire.envelopes.last { $0.payloadTypeToken == Phone.noteToken }?.senderDisplayName == "Robin Featherstone")
+        #expect(wire.identifying(robin).contains("name"), "the search misses a name that was sent in the clear")
         #expect(wire.identifying(robin, besidesName: true).isEmpty, "the share carried a lasting key")
         try robin.tearDown()
     }
 
     /// **The person picked this device, and it is of a release before 0.3.0: it gets what it always got.**
     @Test func aPickedDeviceWithoutTheFlagGetsTheOwnIdentityAndTheShare() async throws {
-        let robin = try Phone("Robin")
+        let robin = try Phone("Robin Featherstone")
         let row = try robin.browse(record(sid: "older"))
         robin.session.send(Phone.note("bread"), to: try #require(robin.session.nearbyPeers.first))
         let (wire, channel) = robin.open(row, dialed: true)
@@ -111,7 +112,7 @@ import Testing
     /// **Only the device this one dialed for the person is the picked one.**
     @Test(arguments: Unpicked.allCases)
     func aDeviceThePersonDidNotPickMeetsAThrowaway(_ unpicked: Unpicked) async throws {
-        let robin = try Phone("Robin"), sam = try Phone("Sam")
+        let robin = try Phone("Robin Featherstone"), sam = try Phone("Samantha Delacroix")
         let picked = try robin.browse(record(sid: "picked"))
         let pickedRow = try #require(robin.session.nearbyPeers.first)
         let wire: Wire
@@ -137,7 +138,7 @@ import Testing
     /// **Nobody's payload is delivered as somebody else's.** The device behind the connection shows an
     /// introduction Sam signed in the clear, then signs a share with a key of its own.
     @Test func aPayloadFromAnotherSignerThanTheIntroducedOneIsNotDelivered() async throws {
-        let robin = try Phone("Robin"), sam = try Phone("Sam")
+        let robin = try Phone("Robin Featherstone"), sam = try Phone("Samantha Delacroix")
         let (wire, channel) = try robin.admit(record(sid: "stranger"))
         try await until { !wire.envelopes.isEmpty }
         channel.receive(try JSONEncoder().encode(try OldPhone.introduction(of: sam.identity)), at: Date())
@@ -156,7 +157,7 @@ import Testing
 
     /// **Two friends trade a share and the wire shows no envelope.**
     @Test func twoFriendsTradeAShareWithEveryFrameSealed() async throws {
-        let robin = try Phone("Robin"), sam = try Phone("Sam")
+        let robin = try Phone("Robin Featherstone"), sam = try Phone("Samantha Delacroix")
         robin.keeps(sam, tag: "pair-tag-01=")
         sam.keeps(robin, tag: "pair-tag-01=")
         let samRow = try robin.browse(sam.record), robinRow = try sam.browse(robin.record)
@@ -195,7 +196,7 @@ import Testing
     /// no name, and is never sent the share.
     @Test(arguments: Impostor.allCases)
     func aDeviceBehindACopiedRecordIsSentNothingItCanRead(_ impostor: Impostor) async throws {
-        let robin = try Phone("Robin"), sam = try Phone("Sam")
+        let robin = try Phone("Robin Featherstone"), sam = try Phone("Samantha Delacroix")
         robin.keeps(sam, tag: "pair-tag-01=")
         sam.keeps(robin, tag: "pair-tag-01=")
         let row = try robin.browse(sam.record)
@@ -239,7 +240,7 @@ import Testing
     /// **The record claims the flag only when the host can recognize a friend**, and the flag is believed
     /// only on an advertisement of this session's mode.
     @Test func theRecordSaysItReadsSealedIntroductionsOnlyWithAResolver() throws {
-        let robin = try Phone("Robin")
+        let robin = try Phone("Robin Featherstone")
         #expect(ProximityPairAdvertisement.readsSealedIntroductions(robin.record, mode: "pair"))
         #expect(!ProximityPairAdvertisement.readsSealedIntroductions(robin.record, mode: "tap"))
         robin.session.resolveFriend = nil
@@ -301,6 +302,8 @@ import Testing
         private var friends: [String: ProximityPairFriend] = [:]
         private var links: [UUID: MeshLinkKey] = [:]
 
+        /// `name` is long on purpose: ``Wire/identifying(_:besidesName:)`` searches sealed bytes for it, and a short one
+        /// turns up in ciphertext by chance ("Sam" did).
         init(_ name: String) throws {
             host = PackageTestHost(displayName: name)
             let profile = ProximityPairProfile(
