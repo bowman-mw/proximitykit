@@ -47,6 +47,11 @@ public nonisolated enum ProximityTapRendezvousEnd: Equatable, Sendable {
 /// ``retrySeconds``. A link that drops never forgets its peer: the radio reports an advertisement once,
 /// so a forgotten peer would stay a stranger until one side rotated. Only the browser losing it does.
 ///
+/// **Measuring that stops** (before a tap) is tried again, not waited out: the provider runs again each time the
+/// peer times out, and a link whose session ended, or that went silent with the peer within 3 m, ends at once so
+/// the next one measures with fresh tokens. After ``maxQuickEnds`` such links in a row with no distance, a link
+/// waits out ``idleLinkTimeout`` again, so a phone that may not measure does not dial without pause.
+///
 /// `@MainActor` (the module default). The host starts and stops it from its run policy only.
 @Observable
 public final class ProximityTapRendezvous {
@@ -74,6 +79,11 @@ public final class ProximityTapRendezvous {
 
     /// A link with no reading within 3 m for this long gives up.
     static let idleLinkTimeout: TimeInterval = 30
+    /// A link whose peer was last read within 3 m, with no reading at all for this long, has stopped measuring.
+    /// The rings go after as long with no distance.
+    static let silenceTimeout: TimeInterval = 8
+    /// How many links in a row may end early for lost measuring before one reads a distance.
+    static let maxQuickEnds = 3
     /// A peer declined, matched or refused is not dialed or accepted again for this long; one whose link
     /// only dropped or idled out lets every other peer go first for as long.
     static let coolingSeconds: TimeInterval = 45
@@ -105,6 +115,8 @@ public final class ProximityTapRendezvous {
     @ObservationIgnored private var active: ActiveLink?
     @ObservationIgnored private var rotationTask: Task<Void, Never>?
     @ObservationIgnored private var watchdogTask: Task<Void, Never>?
+    /// Links ended early for lost measuring since one last read a distance (``maxQuickEnds``).
+    @ObservationIgnored private var quickEnds = 0
     /// How many rotations have run since construction (a start counts as one).
     @ObservationIgnored private(set) var rotations = 0
 
@@ -195,6 +207,7 @@ public final class ProximityTapRendezvous {
 
     private func bringUp() {
         secrets = .fresh()
+        quickEnds = 0
         rotations += 1
         do {
             try radio.start(advertisement: [
@@ -270,9 +283,32 @@ public final class ProximityTapRendezvous {
                 }
             } else if !active.link.hasTapped, date.timeIntervalSince(active.lastCloseAt) >= Self.idleLinkTimeout {
                 end(active, reason: nil, why: "idle")
+            } else if !active.link.hasTapped {
+                checkSilence(of: active, at: date)
             }
         }
         dialNextIfIdle()
+    }
+
+    /// Clears rings no distance backs any more, and ends a link that went silent with the peer within 3 m. A
+    /// suspended session is left to resume.
+    private func checkSilence(of entry: ActiveLink, at date: Date) {
+        guard let distanceAt = entry.lastDistanceAt, date.timeIntervalSince(distanceAt) >= Self.silenceTimeout else { return }
+        closeness = nil
+        guard entry.lastDistanceWasClose, !entry.isSuspended, let readingAt = entry.lastReadingAt,
+              date.timeIntervalSince(readingAt) >= Self.silenceTimeout else { return }
+        measuringWasLost(on: entry, why: "silent")
+    }
+
+    /// Measuring stopped on `entry` and will not come back on it: clears the rings and, before a tap, ends the link
+    /// so a fresh one can measure, at most ``maxQuickEnds`` times in a row. After the tap the conversation needs no
+    /// distance, and the peer's own ranging stops as it finishes.
+    private func measuringWasLost(on entry: ActiveLink, why: String) {
+        guard active === entry, !entry.link.hasTapped else { return }
+        closeness = nil
+        guard quickEnds < Self.maxQuickEnds else { return }
+        quickEnds += 1
+        end(entry, reason: nil, why: why)
     }
 
     // MARK: Radio
@@ -447,17 +483,39 @@ public final class ProximityTapRendezvous {
                 }
             }
             .store(in: &entry.cancellables)
+        entry.ranging.peerRemovals
+            .sink { [weak self, weak entry] removal in
+                Task { @MainActor [weak self, weak entry] in
+                    guard let self, let entry, self.active === entry else { return }
+                    self.handlePeerRemoval(removal, on: entry)
+                }
+            }
+            .store(in: &entry.cancellables)
     }
 
-    /// The provider's lifecycle, as audit lines only: nothing here changes what the link does.
+    /// The provider dropped the peer. A timeout is the provider's to retry; a peer that ended its own session never
+    /// measures on this link again.
+    private func handlePeerRemoval(_ removal: RangingPeerRemoval, on entry: ActiveLink) {
+        audit("ranging.peerRemoved", [
+            "reason": removal.rawValue, "measured": String(entry.hasDistance),
+            "seconds": Self.seconds(from: entry.openedAt, to: now())
+        ])
+        guard removal == .peerEnded else { return }
+        measuringWasLost(on: entry, why: "peerStoppedMeasuring")
+    }
+
+    /// The provider's lifecycle: an audit line each, the rings cleared by a suspension, and the link ended by an
+    /// invalidation.
     private func handleRangingState(_ state: RangingState, on entry: ActiveLink) {
         switch state {
         case .invalidated(let reason):
-            // The framework's own reason text. Nothing restarts an invalidated session on this link.
+            // The framework's own code and text. Nothing restarts an invalidated session on this link.
             audit("ranging.invalidated", ["error": reason])
+            measuringWasLost(on: entry, why: "measuringEnded")
         case .fallback(rssiOnly: false):
             guard !entry.isSuspended else { return }
             entry.isSuspended = true
+            closeness = nil
             audit("ranging.suspended")
         case .fallback(rssiOnly: true):
             guard !entry.auditedUnsupported else { return }
@@ -466,6 +524,8 @@ public final class ProximityTapRendezvous {
         case .running:
             guard entry.isSuspended else { return }
             entry.isSuspended = false
+            // The silence is counted from here: nothing could be read while it was suspended.
+            if entry.lastReadingAt != nil { entry.lastReadingAt = now() }
             audit("ranging.resumed")
         case .idle:
             break
@@ -474,6 +534,7 @@ public final class ProximityTapRendezvous {
 
     /// Ranging reported the other phone with no distance: the first time on a link, before any distance.
     private func noteReadingWithoutDistance(on entry: ActiveLink) {
+        entry.lastReadingAt = now()
         guard !entry.hasDistance, !entry.auditedNoDistance else { return }
         entry.auditedNoDistance = true
         audit("ranging.noDistanceYet", ["seconds": Self.seconds(from: entry.openedAt, to: now())])
@@ -489,8 +550,12 @@ public final class ProximityTapRendezvous {
         let isClose = meters <= TapRendezvousFormat.closeDistanceMeters
         if !entry.hasDistance {
             entry.hasDistance = true
+            quickEnds = 0
             audit("ranging.firstDistance", ["close": String(isClose), "seconds": Self.seconds(from: entry.openedAt, to: date)])
         }
+        entry.lastReadingAt = date
+        entry.lastDistanceAt = date
+        entry.lastDistanceWasClose = isClose
         if isClose {
             entry.lastCloseAt = date
             entry.wasClose = true
@@ -531,6 +596,7 @@ public final class ProximityTapRendezvous {
             let ranging = entry.ranging
             let area = profile.pair.auditArea
             audit("ranging.peerTokenReceived")
+            ranging.retryAfterTimeouts()
             Task { @MainActor in
                 do {
                     try await ranging.start(with: token)
@@ -584,6 +650,7 @@ public final class ProximityTapRendezvous {
     /// alone for ``coolingSeconds`` (a Not now, a match, a broken protocol); otherwise the link only
     /// dropped or idled out, and the peer may be tried again soon. `why` is the `reason` of the
     /// `<auditArea>.link.ended` line: `idle` (no reading within 3 m for ``idleLinkTimeout``),
+    /// `measuringEnded`, `peerStoppedMeasuring`, `silent` (``silenceTimeout``),
     /// `disconnected`, `leftTheAir`, `sendFailed`, `declinedHere`, `declinedThere`, `questionTimedOut`,
     /// `peerAnswerTimedOut`, `withdrawn`, `refused` (with `detail`, the rule that broke), `matched`, `rotated` or
     /// `stopped`.
@@ -656,6 +723,10 @@ private final class ActiveLink {
     /// Whether ranging has read any distance on this link, and one within 3 m.
     var hasDistance = false
     var wasClose = false
+    /// When ranging last read the peer at all, and last read a distance, and whether that one was within 3 m.
+    var lastReadingAt: Date?
+    var lastDistanceAt: Date?
+    var lastDistanceWasClose = false
     /// Whether the provider last reported itself suspended.
     var isSuspended = false
     /// The question went unanswered for the whole timeout, so its Not now was the engine's.

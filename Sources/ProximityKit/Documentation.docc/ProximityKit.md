@@ -113,7 +113,7 @@ token, advertised capability tokens, and optionally the host's prekey bundle,
 through a ``RangingProvider`` its host builds for that connection
 (``ProximityHost/makeProximityRangingProvider()``: ``NIRangingSession`` on iOS,
 ``NoopRangingProvider`` without ranging), and gates the commit on
-physical closeness: a 15 cm / 0.8 s UWB dwell measured by ``ProximityCommitDetector``, a manual
+physical closeness: a 25 cm / 1 s UWB dwell measured by ``ProximityCommitDetector``, a manual
 confirm on non-UWB hardware, or the QR verification ceremony (``ProximityVerifyQR``) which
 upgrades a manual commit to ceremony grade. That gate is the consent ceremony for a **first
 meeting**; a member of the live mesh coming back over a re-dialed link is not asked again
@@ -152,7 +152,7 @@ bound to this connection's TLS exporter, which cannot
 (`MeshTransportSession.verifiedSigningPublicKey(for:)`). The coordinator accepts a second
 introduction in any state, `.connected` included, and re-gates to it, and a commit takes whatever
 identity it holds; the re-seat above judged the transport only for the slots it asked to commit. So
-a tap on a slot row, the QR ceremony or a 15 cm dwell could seat a link as an identity the transport
+a tap on a slot row, the QR ceremony or a 25 cm dwell could seat a link as an identity the transport
 had proven false — a stranger's replay, a member's introduction the re-seat had already refused, or a
 seated link re-committed as somebody else — and every frame on it was then credited to that
 identity (removal votes cast "as" another member). Now **every** seat, whoever asked for it, must
@@ -2087,6 +2087,7 @@ Each connection's provider is its host's (``ProximityHost/makeProximityRangingPr
 - ``RangingError``
 - ``RangingDistance``
 - ``RangingState``
+- ``RangingPeerRemoval``
 
 ### Foreground anchor
 
@@ -3651,7 +3652,7 @@ bundle the signed identity introduction carries is this module's wire type.
 
 Meeting someone new by tapping phones, with nothing identifying sent before both people say yes:
 ephemeral hellos, then sealed messages in a fixed order (ranging token, the reveal after this phone's
-own 15 cm dwell, the answer, and the long-term keys only after both said yes). It rotates at every start
+own 25 cm dwell, the answer, and the long-term keys only after both said yes). It rotates at every start
 and at least every 900 s. A host that meets people this way narrows the mesh's join doors with
 ``MeshNetworkManager/admissibleStrangerSigningKeys``.
 
@@ -3678,8 +3679,9 @@ system's error text.
 | `ranging.noDistanceYet` | the first reading with no distance, before any distance | `seconds` since the link opened |
 | `ranging.firstDistance` | the first distance read on the link | `close` (within 3 m), `seconds` |
 | `ranging.suspended`, `ranging.resumed` | the provider's session was suspended, and ran again | none |
-| `ranging.invalidated` | the provider's session was invalidated; nothing restarts it on this link | `error`, the framework's text |
-| `link.ended` | the link ended | `reason`: `idle` (no reading within 3 m for 30 s), `disconnected`, `leftTheAir`, `sendFailed`, `declinedHere`, `declinedThere`, `questionTimedOut`, `peerAnswerTimedOut`, `withdrawn`, `refused` (with `detail`, the rule that broke), `matched`, `rotated`, `stopped`; `measured`, `close`, `tapped`; `seconds` |
+| `ranging.peerRemoved` | the provider dropped the other phone; a timeout is measured again, on the same link | `reason`: `timedOut`, `peerEnded`, `unknown`; `measured`, `seconds` |
+| `ranging.invalidated` | the provider's session was invalidated; nothing restarts it on this link | `error`, the framework's code and text |
+| `link.ended` | the link ended | `reason`: `idle` (no reading within 3 m for 30 s), `measuringEnded` (the provider's session was invalidated), `peerStoppedMeasuring`, `silent` (within 3 m, then no reading for 8 s), `disconnected`, `leftTheAir`, `sendFailed`, `declinedHere`, `declinedThere`, `questionTimedOut`, `peerAnswerTimedOut`, `withdrawn`, `refused` (with `detail`, the rule that broke), `matched`, `rotated`, `stopped`; `measured`, `close`, `tapped`; `seconds` |
 
 - ``ProximityTapRendezvous``
 - ``ProximityTapRendezvousProfile``

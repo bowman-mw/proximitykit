@@ -364,7 +364,7 @@ nonisolated struct MeshLinkTable {
     /// Times a pre-commit timeout may hand one endpoint's booking back in a session.
     ///
     /// **Never reset either**, and for the cap above's own reason. A refund is right for the pair
-    /// who missed the 15 cm hold and will manage it next time; it is wrong as an unlimited
+    /// who missed the 25 cm hold and will manage it next time; it is wrong as an unlimited
     /// allowance, because a peer whose *every* tunnel ends in a timeout would refund every offer it
     /// was ever made and the six-offer cap would never be reached — the sweep would re-offer it for
     /// the life of the session, which is exactly the unbounded shape

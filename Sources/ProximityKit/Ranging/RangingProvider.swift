@@ -32,6 +32,18 @@ public enum RangingState: Equatable {
     case fallback(rssiOnly: Bool)
 }
 
+/// Why a ranging provider dropped the peer it was measuring, published by ``RangingProvider/peerRemovals``.
+///
+/// The raw value is the token an audit line carries.
+public nonisolated enum RangingPeerRemoval: String, Equatable, Sendable {
+    /// The peer went quiet: out of range, or not running.
+    case timedOut
+    /// The peer ended its own session.
+    case peerEnded
+    /// A reason this version does not know.
+    case unknown
+}
+
 /// What a ``RangingProvider`` throws, the same three cases for every provider (plan step A0.6.3 moved
 /// the type here from `NIRangingSession`, so no host or test names an iOS-only type to catch one).
 ///
@@ -66,6 +78,9 @@ public protocol RangingProvider: AnyObject {
     var state: AnyPublisher<RangingState, Never> { get }
     var isHardwareSupported: Bool { get }
 
+    /// Why the provider dropped the peer, each time it does. A provider that cannot say never sends one (the default).
+    var peerRemovals: AnyPublisher<RangingPeerRemoval, Never> { get }
+
     func start(with peerToken: Data) async throws
     func stop() async
     func myDiscoveryToken() async throws -> Data
@@ -75,11 +90,18 @@ public protocol RangingProvider: AnyObject {
     func pause()
     /// Measures again after ``pause()``, against the same peer. Does nothing otherwise.
     func resume()
+    /// Measures again, against the same peer, each time that peer times out, until ``stop()``. Off unless asked for; a
+    /// provider that cannot does nothing (the default).
+    func retryAfterTimeouts()
 }
 
 public extension RangingProvider {
+    /// Says nothing: a provider written before ``RangingProvider/peerRemovals`` existed goes on as it did.
+    var peerRemovals: AnyPublisher<RangingPeerRemoval, Never> { Empty().eraseToAnyPublisher() }
     /// Keeps measuring: a provider written before ``RangingProvider/pause()`` existed goes on as it did.
     func pause() {}
     /// Nothing to resume for a provider that never paused.
     func resume() {}
+    /// Nothing to retry for a provider that does not time its peer out.
+    func retryAfterTimeouts() {}
 }

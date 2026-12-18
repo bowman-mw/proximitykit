@@ -10,15 +10,19 @@ final class MockRangingProvider: RangingProvider {
 
     private let distanceSubject = PassthroughSubject<RangingDistance, Never>()
     private let stateSubject: CurrentValueSubject<RangingState, Never>
+    private let removalSubject = PassthroughSubject<RangingPeerRemoval, Never>()
 
     var distance: AnyPublisher<RangingDistance, Never> { distanceSubject.eraseToAnyPublisher() }
     var state: AnyPublisher<RangingState, Never> { stateSubject.eraseToAnyPublisher() }
+
+    var peerRemovals: AnyPublisher<RangingPeerRemoval, Never> { removalSubject.eraseToAnyPublisher() }
 
     // Recorded calls
     var startCalled = false
     var stopCalled = false
     var pauseCalls = 0
     var resumeCalls = 0
+    var retryCalls = 0
     var lastPeerTokenData: Data?
 
     init(isHardwareSupported: Bool = true) {
@@ -41,6 +45,8 @@ final class MockRangingProvider: RangingProvider {
 
     func resume() { resumeCalls += 1 }
 
+    func retryAfterTimeouts() { retryCalls += 1 }
+
     func myDiscoveryToken() async throws -> Data {
         guard isHardwareSupported else { throw RangingError.hardwareUnsupported }
         return Data(repeating: 0xAB, count: 32)
@@ -54,6 +60,11 @@ final class MockRangingProvider: RangingProvider {
 
     func simulateUnknownDistance() {
         distanceSubject.send(.unknown)
+    }
+
+    /// The framework dropped the peer.
+    func simulatePeerRemoved(_ removal: RangingPeerRemoval) {
+        removalSubject.send(removal)
     }
 
     func simulateInvalidated(reason: String) {
