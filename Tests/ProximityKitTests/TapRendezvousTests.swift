@@ -549,18 +549,19 @@ struct TapRendezvousStepAuditTests {
             bench.ranging.simulateDistance(1.1)
         }
         try await bench.wait(for: "ranging.firstDistance")
-        bench.pass(35)
+        #expect(bench.ranging.retryCalls == 1, "a rendezvous link asks to measure again after a timeout")
+        bench.pass(15)
 
         #expect(bench.events == [
             "dial.started", "link.opened", "ranging.tokenReady", "ranging.tokenSent", "ranging.peerTokenReceived",
             "ranging.started", "ranging.noDistanceYet", "ranging.firstDistance", "link.ended",
-            "dial.started"   // five seconds after the idle link: the only phone around is tried again
+            "dial.started"   // five seconds after the silent link: the only phone around is tried again
         ], "the steps, in order: \(bench.events)")
         #expect(bench.context(of: "link.opened") == ["role": "dialed"])
         #expect(bench.context(of: "ranging.started") == ["hardware": "true"])
         #expect(bench.context(of: "ranging.firstDistance") == ["close": "true", "seconds": "4"])
         #expect(bench.context(of: "link.ended") == [
-            "reason": "idle", "measured": "true", "close": "true", "tapped": "false", "seconds": "34"
+            "reason": "silent", "measured": "true", "close": "true", "tapped": "false", "seconds": "14"
         ], "the end's line: \(String(describing: bench.context(of: "link.ended")))")
         // Public repositories read these lines: none carries the peer's session id, a token or a key.
         let secrets = ["z-peer-session-id", "peer-token", Data("peer-token".utf8).base64EncodedString(),
@@ -605,8 +606,71 @@ struct TapRendezvousStepAuditTests {
         let ranging = bench.events.filter { $0.hasPrefix("ranging.") && $0 != "ranging.tokenReady" }
         #expect(ranging == ["ranging.suspended", "ranging.resumed", "ranging.invalidated"], "\(ranging)")
         #expect(bench.context(of: "ranging.invalidated") == ["error": "The user did not allow it."])
+        #expect(bench.context(of: "link.ended")?["reason"] == "measuringEnded")
         bench.capture.marking { bench.engine.stop() }
-        #expect(bench.context(of: "link.ended")?["reason"] == "stopped")
+    }
+
+    /// Waits for `count` lines of `event`. R2: bounded.
+    private func wait(_ bench: Bench, for event: String, count: Int) async throws {
+        for _ in 0..<400 where bench.capture.lines(named: "tapTest.\(event)").count < count {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        try #require(bench.capture.lines(named: "tapTest.\(event)").count == count)
+    }
+
+    @Test func aTimedOutPeerKeepsItsLinkAndAPeerThatStoppedEndsIt() async throws {
+        let bench = Bench()
+        _ = bench.connect(bench.sight("!1"))
+        bench.capture.marking { bench.ranging.simulatePeerRemoved(.timedOut) }
+        try await wait(bench, for: "ranging.peerRemoved", count: 1)
+        #expect(bench.context(of: "ranging.peerRemoved") == ["reason": "timedOut", "measured": "false", "seconds": "0"])
+        #expect(bench.context(of: "link.ended") == nil, "the provider measures again on the same link")
+        bench.capture.marking { bench.ranging.simulatePeerRemoved(.peerEnded) }
+        try await wait(bench, for: "link.ended", count: 1)
+        #expect(bench.context(of: "link.ended")?["reason"] == "peerStoppedMeasuring")
+        bench.engine.stop()
+    }
+
+    /// A phone that may not measure must not be dialed every few seconds for ever; a distance clears the count.
+    @Test func linksThatKeepLosingMeasuringStopEndingEarly() async throws {
+        let bench = Bench()
+        let peer = bench.sight("!1")
+        for lost in 1...ProximityTapRendezvous.maxQuickEnds {
+            _ = bench.connect(peer)
+            bench.capture.marking { bench.ranging.simulateInvalidated(reason: "code 1: no") }
+            try await wait(bench, for: "link.ended", count: lost)
+        }
+        _ = bench.connect(peer)
+        bench.capture.marking { bench.ranging.simulateInvalidated(reason: "code 1: no") }
+        try await wait(bench, for: "ranging.invalidated", count: ProximityTapRendezvous.maxQuickEnds + 1)
+        bench.pass(25)
+        #expect(bench.capture.lines(named: "tapTest.link.ended").count == ProximityTapRendezvous.maxQuickEnds)
+        bench.pass(5)
+        #expect(bench.capture.lines(named: "tapTest.link.ended").last?.context["reason"] == "idle")
+        bench.engine.stop()
+    }
+
+    @Test func theRingsGoWithTheMeasuringAndASuspendedLinkWaitsToResume() async throws {
+        let bench = Bench()
+        let channel = bench.connect(bench.sight("!1"))
+        try await bench.wait(for: "ranging.tokenReady")
+        try bench.peerGreetsAndRanges(on: channel)
+        try await bench.wait(for: "ranging.started")
+        bench.capture.marking { bench.ranging.simulateDistance(1) }
+        try await bench.wait(for: "ranging.firstDistance")
+        #expect(bench.engine.closeness != nil)
+        bench.capture.marking { bench.ranging.simulateSuspended() }
+        try await bench.wait(for: "ranging.suspended")
+        #expect(bench.engine.closeness == nil)
+        bench.pass(15)
+        #expect(bench.context(of: "link.ended") == nil)
+        bench.capture.marking { bench.ranging.simulateResumed() }
+        try await bench.wait(for: "ranging.resumed")
+        bench.pass(5)
+        #expect(bench.context(of: "link.ended") == nil, "the silence is counted from the resume")
+        bench.pass(5)
+        #expect(bench.context(of: "link.ended")?["reason"] == "silent")
+        bench.engine.stop()
     }
 
     @Test func aRefusedDialerABrokenProtocolAndALostDialEachSayWhy() async throws {

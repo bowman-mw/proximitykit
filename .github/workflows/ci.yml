@@ -313,8 +313,10 @@ jobs:
     # ARITHMETIC CHECK: 1066 + 5 = 1071 and 152 + 1 = 153.
     # RAISED 1071 -> 1073, still 0.3.1, 2026-12-18, for the cancelled-tunnel fix (proximitykit#18): two cells
     # of NetworkMeshSessionTests (13 -> 15); no new suite. ARITHMETIC CHECK: 1071 + 2 = 1073.
+    # RAISED 1073 -> 1076 on a Mac, 2026-12-18, for the rendezvous's measuring retry: three cells of
+    # TapRendezvousStepAuditTests (4 -> 7); no new suite. ARITHMETIC CHECK: 1073 + 3 = 1076.
     env:
-      MIN_TESTS: 1073
+      MIN_TESTS: 1076
       MIN_SUITES: 153
     steps:
       - uses: actions/checkout@v4

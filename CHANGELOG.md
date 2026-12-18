@@ -16,6 +16,25 @@ not held.
 
 ## Unreleased
 
+Additions and fixes, so z moves. No wire or on-disk change. `RangingProvider` gains `peerRemovals` and
+`retryAfterTimeouts()`, both with a default, so a host's own provider compiles and behaves as before.
+
+### Fixed
+
+- **A tap rendezvous link that stopped measuring waited out 30 seconds.** A link had one try at measuring: when
+  the peer timed out (phones still apart, or a suspension on one of them) nothing measured again on it, and the
+  closeness stayed up with nothing behind it. The peer is now measured again after each timeout. A link whose
+  session the system ended, whose peer ended its own, or that went silent for 8 seconds with the peer within 3 m
+  ends at once, before a tap only, and a fresh one is dialed after the usual 5 seconds. After three such links in
+  a row without a distance the 30 seconds apply again. A suspension or 8 seconds without a distance clears the
+  closeness. The mesh's ranging is unchanged.
+
+### Added
+
+- **Why measuring stopped, in the rendezvous's audit lines.** `ranging.peerRemoved` says the provider dropped the
+  other phone and why, `ranging.invalidated` carries the system's error code before its text, and `link.ended` has
+  three more reasons: `measuringEnded`, `peerStoppedMeasuring` and `silent`.
+
 ## 0.3.1 — proposed 2026-12-17 (not tagged)
 
 Additions and fixes, so z moves. **No wire or on-disk change; 0.3.0 and 0.3.1 phones meet on every radio.**

@@ -160,6 +160,6 @@ SessionMessageTests	SessionMessageTests.swift	1
 TapRendezvousLinkTests	TapRendezvousTests.swift	6
 TapRendezvousRelinkTests	TapRendezvousTests.swift	7
 TapRendezvousRotationTests	TapRendezvousTests.swift	3
-TapRendezvousStepAuditTests	TapRendezvousTests.swift	4
+TapRendezvousStepAuditTests	TapRendezvousTests.swift	7
 TapRendezvousWaitingTests	TapRendezvousTests.swift	1
 TransportNeutralityBoundaryTests	TransportNeutralityBoundaryTests.swift	3
