@@ -2161,8 +2161,10 @@ import Testing
     /// RAISED at 0.4.0's 25 cm tap (2026-12-18): 1073 → 1074 for `TapRendezvousLinkTests`' seventh.
     /// RAISED at the rendezvous's measuring retry (2026-12-18): 1074 → 1077 for `TapRendezvousStepAuditTests`' fifth to
     /// seventh.
+    /// RAISED at the pair radio's asked-for rotation (2026-12-19): 1077 → 1080 for three cells of
+    /// `PairNameDisclosureTests`.
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1077
+    static let measuredDeclaredTests = 1080
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three

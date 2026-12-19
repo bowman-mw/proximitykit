@@ -15,7 +15,9 @@
 //   - the naming: a record whose tags match is named by the host's resolver, ahead of any advertised
 //     name; a record with neither tags that match nor a name shows the floor;
 //   - the republish: a changed record re-registers a running radio under a fresh `sid`, and an
-//     unchanged one does not.
+//     unchanged one does not;
+//   - the asked-for rotation: an unchanged record goes out under a fresh name, certificate and `sid` when
+//     the host asks, never during a connection attempt, and a paused or stopped radio is left alone.
 //
 // Every cell runs the real radio with its framework objects suppressed, so nothing starts Bonjour.
 
@@ -93,6 +95,68 @@ import Testing
         #expect(radio.advertisedSessionID != first && !radio.advertisedSessionID.isEmpty,
                 "the rotated friend tags went out under the old sid")
         session.stop()
+        try host.tearDown()
+    }
+
+    /// **The host's ask renames a radio whose record has not changed**, the case of a host with no friends
+    /// kept: the instance name, the certificate and the `sid` are all new, and the fields are the same.
+    @Test func anAskedForRotationRenamesAnUnchangedRecord() throws {
+        let host = PackageTestHost()
+        let (radio, session) = try makeSession(on: host)
+        session.setNameDisclosure(toEveryone: false, friendTags: [])
+        let name = try #require(radio.advertisedInstanceNameForTesting)
+        let certificate = try #require(radio.advertisedCertificateForTesting)
+        var fields = radio.advertisedFieldsForTesting
+        let removedSID = fields.removeValue(forKey: ProximityPairAdvertisement.sessionIDKey)
+        let sid = try #require(removedSID)
+
+        #expect(session.rotatePosture(), "a listening radio with nobody connecting declined the rotation")
+
+        var rotated = radio.advertisedFieldsForTesting
+        let removedNewSID = rotated.removeValue(forKey: ProximityPairAdvertisement.sessionIDKey)
+        let newSID = try #require(removedNewSID)
+        #expect(radio.advertisedInstanceNameForTesting != name, "the instance name was kept")
+        #expect(radio.advertisedCertificateForTesting != certificate, "the certificate was kept")
+        #expect(newSID != sid && !newSID.isEmpty, "the sid was kept")
+        #expect(rotated == fields, "the rotation changed the record: \(fields) became \(rotated)")
+        session.stop()
+        try host.tearDown()
+    }
+
+    /// **No rotation during a connection attempt**: a dial in flight, or a hello being ruled on, holds the
+    /// posture its `sid` was claimed under. An inbound connection that has said nothing does not hold it.
+    @Test func aConnectionAttemptHoldsThePostureAndASilentOneDoesNot() throws {
+        let host = PackageTestHost()
+        let (radio, session) = try makeSession(on: host)
+        let silent = MeshLinkKey("silent-inbound")
+        #expect(radio.bookPendingInboundForTesting(silent, stage: .awaitingStream, at: Date()))
+        let before = radio.advertisedSessionID
+        #expect(session.rotatePosture(), "a silent connection held the old name on the air")
+        let first = radio.advertisedSessionID
+        #expect(first != before)
+
+        let instance = ProximityNamespace.packageTest.family.radios.meshInstanceNamePrefix + "f00000000003"
+        radio.bookTunnelForTesting(MeshLinkKey("\(instance).\(radio.serviceType).local."), role: .initiator)
+        #expect(!session.rotatePosture(), "a rotation was answered as done during a dial")
+        #expect(radio.advertisedSessionID == first, "a dial in flight lost the sid its hello claims")
+        session.stop()
+        try host.tearDown()
+    }
+
+    /// **A paused or a stopped radio is left alone, and owes nothing**: the resume and the next start mint
+    /// a fresh posture themselves.
+    @Test func aPausedOrStoppedRadioNeedsNoRotation() throws {
+        let host = PackageTestHost()
+        let (radio, session) = try makeSession(on: host)
+        let before = radio.advertisedSessionID
+        radio.pauseDiscovery()
+        #expect(session.rotatePosture(), "a paused radio was reported as still owing a rotation")
+        #expect(radio.advertisedSessionID == before && radio.isDiscoveryPaused,
+                "the rotation put a paused radio back on the air")
+        radio.resumeDiscovery()
+        #expect(radio.advertisedSessionID != before)
+        session.stop()
+        #expect(session.rotatePosture() && radio.advertisedSessionID.isEmpty, "a stopped radio was renamed")
         try host.tearDown()
     }
 

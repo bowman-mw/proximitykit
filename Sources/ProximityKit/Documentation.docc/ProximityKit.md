@@ -1968,7 +1968,9 @@ is a search that finds nothing.
 minted fresh at every `start()` and every resume — a random instance name, a new TLS identity and a
 new `sid`, and a fresh one again whenever its owner's record changes
 (``ProximityPairSession/setNameDisclosure(toEveryone:friendTags:)``, which a host calls at every
-presence epoch, so in practice at least every 900 s). That is an improvement on what it replaces rather
+presence epoch) or its owner asks (``ProximityPairSession/rotatePosture()``, for a host whose record did
+not change at the epoch because it has no friend tags to rotate), so in practice at least every 900 s.
+A host's ask during a connection attempt is declined, and a paused radio needs none. That is an improvement on what it replaces rather
 than a reproduction: the retired radio advertised the persistent, device-name-derived peer identity, so
 a passive Bonjour scanner could read the device's name and link a person's sightings across days.
 **Who sees the name (SEC-L29, 0.2.0).** Through 0.1.2 the TXT record carried the user's chosen display

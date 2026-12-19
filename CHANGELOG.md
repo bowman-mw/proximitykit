@@ -16,6 +16,13 @@ not held.
 
 ## Unreleased
 
+### Added
+
+- **`ProximityPairSession.rotatePosture()`** gives a listening pair radio a fresh instance name, certificate and
+  `sid` with its record unchanged. A changed record already did that; a host with no friend tags to rotate
+  hands in the same record every time, and calls this instead. It answers `false`, and changes nothing, while a
+  connection attempt is under way. No wire change.
+
 ## 0.4.0 — proposed 2026-12-18 (not tagged)
 
 A documented behavior changes, so y moves (the README's rule). **No wire or on-disk change; 0.3.x and 0.4.0
