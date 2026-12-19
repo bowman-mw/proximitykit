@@ -106,6 +106,9 @@ private struct PairConnection: Identifiable {
     let trustPolicy: any ProximityTrustPolicy
     /// Whether the peer was introduced to a throwaway identity and no name (``PairIntroduction/stranger``).
     var isAnonymous = false
+    /// Whether this device opened the tunnel, read when the channel came up, so a payload that arrives as
+    /// the tunnel closes is still judged by it (``ProximityPairSession/peerKeyMayBeTemporary(on:)``).
+    let wasDialedHere: Bool
     var fingerprint: String?
     var verifiedKeyAgreementPublicKey: Data?
 }
@@ -912,6 +915,47 @@ public final class ProximityPairSession {
         session.republish(advertisement: discoveryInfo())
     }
 
+    /// Gives a running radio a fresh posture (instance name, TLS identity and `sid`) with its record
+    /// unchanged.
+    ///
+    /// ``setNameDisclosure(toEveryone:friendTags:)`` does this by itself when the record changes, and a
+    /// host that has friend tags to rotate needs nothing more. A host with none (nobody kept yet) hands in
+    /// the same empty record every epoch, so it calls this at the boundary instead. The session owns no
+    /// timer for it: when to rotate is the host's to say.
+    ///
+    /// **Never during a connection attempt.** A dial's hello claims the `sid` the radio advertised when it
+    /// was sent, and the other phone looks that up among the records it has browsed, so a new `sid` in
+    /// between could have the dial refused. An inbound connection that has said nothing yet does not count
+    /// as one, so an idle connection does not hold the rotation back. A live pairing is not touched
+    /// either: the radio is paused for it, and its resume mints a fresh posture.
+    ///
+    /// - Returns: `false` when a connection attempt is under way and nothing was rotated: ask again soon.
+    ///   `true` otherwise, including for a radio that is paused or not running, whose next time on the air
+    ///   is under a fresh posture anyway.
+    @discardableResult
+    public func rotatePosture() -> Bool {
+        guard isRunning, !session.isDiscoveryPaused else { return true }
+        guard connections.isEmpty, !session.hasConnectingPeers(besides: nil) else { return false }
+        session.rotatePosture()
+        return true
+    }
+
+    /// Whether the key a peer showed on `coordinator`'s connection may be one made for that connection alone.
+    ///
+    /// A device introduces itself with its own identity to a friend it recognizes and to a device it dialed
+    /// for its person, and with throwaway keys to anyone else. So over a connection the **peer** opened to
+    /// send something its key lasts, and over one **this** device opened it may not: a host that files
+    /// something under a peer's key, a block for one, learns here whether that key will be seen again.
+    /// The answer is about what a peer of this package does, not proof: any device may make new keys.
+    ///
+    /// - Parameter coordinator: The coordinator a payload arrived on, as
+    ///   ``ProximityPayloadHandling`` hands it over.
+    /// - Returns: `true` when this device opened the connection, and for a coordinator that is not one of
+    ///   this session's live pairings.
+    public func peerKeyMayBeTemporary(on coordinator: ProximityCoordinator) -> Bool {
+        connections.first { $0.coordinator === coordinator }?.wasDialedHere ?? true
+    }
+
     /// The advertised local display name (shared coercion; see `PeerDisplayNames.swift`).
     private var displayName: String { store.resolvedProximityDisplayName }
 
@@ -1113,6 +1157,7 @@ public final class ProximityPairSession {
             coordinator: coordinator,
             trustPolicy: trustPolicy,
             isAnonymous: shownIdentity.isThrowaway,
+            wasDialedHere: session.dialed(channel.peer),
             fingerprint: nil,
             verifiedKeyAgreementPublicKey: nil
         )
@@ -1740,6 +1785,7 @@ public final class ProximityPairSession {
             channel: session.channel(for: peer),
             coordinator: coordinator,
             trustPolicy: trustPolicy,
+            wasDialedHere: false,
             fingerprint: nil,
             verifiedKeyAgreementPublicKey: nil
         )

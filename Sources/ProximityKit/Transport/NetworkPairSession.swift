@@ -53,6 +53,9 @@ protocol ProximityPairRadioSession: AnyObject {
     /// new posture (instance name, TLS identity and `sid`), so the old record and the new one cannot be
     /// linked by name; a paused one keeps the fields for its resume. A stood-down radio ignores it.
     func republish(advertisement: [String: String])
+    /// Re-registers a running, unpaused radio under a wholly new posture with its owner's fields as they
+    /// are. A paused or stood-down radio ignores it: its resume, or its next start, mints one anyway.
+    func rotatePosture()
     /// Tears the radio down and drops everything it held.
     func stop()
     /// Opens a tunnel to a browsed peer, claiming `helloSID`.
@@ -91,9 +94,9 @@ extension ProximityPairRadioSession {
 /// **Deliberately not a ``PresenceEpochPosture``.** That type carries an `epoch` and anchors its
 /// certificate to `IdentityService.presenceEpochStart`; its whole contract is "this rotates every
 /// 900 s, on a boundary every device agrees on". The recipe radio's lifetime is a Food-tab visit,
-/// and it mints one of these per `start()` and per resume — wearing a type whose contract said
-/// otherwise would be a silent mismatch, and a rotation timer here would be a second timer on a
-/// subsystem that is allowed one.
+/// and it mints one of these per `start()` and per resume, and when its owner's record changes or its
+/// owner asks — wearing a type whose contract said otherwise would be a silent mismatch, and a rotation
+/// timer here would be a second timer on a subsystem that is allowed one.
 ///
 /// **What it improves on, and what it does not.** The retired radio advertised the *persistent,
 /// device-name-derived* peer identity, so a passive Bonjour scanner could link a person's
@@ -211,9 +214,9 @@ nonisolated enum PairTunnelInterface: String, CaseIterable, Sendable {
 ///   (FernletSocial's `ProximityRecipeSharePayload.maxImageBytes`, 512 KiB, base64'd into the JSON) clears
 ///   ``MeshTransferStreamTable/bulkFloorBytes`` and earns a stream of its own, exactly as a friend
 ///   photo does on the mesh. A text-only recipe stays on the control stream.
-/// * **No timer at all.** The posture is minted per `start()` and per resume and never rotates on
-///   a clock, which is what keeps the proximity subsystem's one-timer rule true after the
-///   migration.
+/// * **No timer at all.** The posture is minted per `start()` and per resume, when the owner's record
+///   changes and when the owner asks (``rotatePosture()``), and never on a clock of this radio's own,
+///   which is what keeps the proximity subsystem's one-timer rule true after the migration.
 ///
 /// ## Inbound peer resolution
 ///
@@ -512,8 +515,8 @@ final class NetworkPairSession: ProximityPairRadioSession, NetworkChannelHost {
     private let auditArea: String
 
     /// The posture this radio is wearing — the ONLY source of the advertised instance name, the
-    /// TLS identity and the session id. Minted here, per ``start()`` and per
-    /// ``resumeDiscovery()``, and dropped by ``stop()``.
+    /// TLS identity and the session id. Minted here, per ``start()``, per ``resumeDiscovery()`` and per
+    /// re-registration (``republishListener()``), and dropped by ``stop()``.
     private var posture: ProximityPairPosture?
 
     /// The owner's half of the TXT record, recorded at ``start(advertisement:)`` so a resume can
@@ -673,6 +676,16 @@ final class NetworkPairSession: ProximityPairRadioSession, NetworkChannelHost {
         guard isRunning, advertisement != ownerFields else { return }
         ownerFields = advertisement
         guard !isDiscoveryPaused else { return }
+        republishListener()
+    }
+
+    /// Re-registers under a fresh posture with the owner's fields unchanged. ``ProximityPairRadioSession``
+    /// requirement.
+    ///
+    /// Only the listener is replaced: the browser, the browsed records and every tunnel are kept. The
+    /// owner decides when, and asks for none during a dial (``ProximityPairSession/rotatePosture()``).
+    func rotatePosture() {
+        guard isRunning, !isDiscoveryPaused else { return }
         republishListener()
     }
 

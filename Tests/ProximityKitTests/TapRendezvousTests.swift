@@ -273,6 +273,7 @@ private final class RecordingPairRadio: ProximityPairRadioSession {
         sessionIDs.append(advertisedSessionID)
     }
     func republish(advertisement: [String: String]) {}
+    func rotatePosture() {}
     func stop() {
         stops += 1
         advertisedSessionID = ""
