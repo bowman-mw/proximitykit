@@ -424,6 +424,9 @@ import Testing
             file: "PairDialAndEnvelopeFixesTests.swift", kind: .suite,
             invariant: packageKeychainSuiteInvariant),
         PackageKeychainFile(
+            file: "ClockDifferenceTests.swift", kind: .suite,
+            invariant: packageKeychainSuiteInvariant),
+        PackageKeychainFile(
             file: "PairIntroductionTests.swift", kind: .suite,
             invariant: packageKeychainSuiteInvariant),
         PackageKeychainFile(
@@ -2104,9 +2107,10 @@ import Testing
     /// steps between a link and a distance, as audit lines) and `PairRadioStepAuditTests` (the pair radio's
     /// and presence's steps of coming up); 151 → 152 for `MeshDistanceCostTests` (what a reading costs a hangout);
     /// 152 → 153 for `PairAdvertisedFeaturesTests` (what a pair profile says it takes, 2026-12-18).
+    /// RAISED after 0.4.0 (2026-12-19): 153 → 154 for `ClockDifferenceTests` (envelope expiry between two clocks).
     /// A suite added, moved out or deleted changes it in the same commit,
     /// argued and measured; a deletion lowers it only with the retirement argued.
-    static let measuredInventoryRows = 153
+    static let measuredInventoryRows = 154
 
     /// The MEASURED sum of the rows' declared tests (rule I7). MEASURED at ProximityKit plan step A1.1.13
     /// (2026-10-14): 173 at A1.1.10 + this suite's 6. RAISED at A1.1.14 (2026-10-14): 179 → 185, for
@@ -2161,8 +2165,9 @@ import Testing
     /// RAISED at 0.4.0's 25 cm tap (2026-12-18): 1073 → 1074 for `TapRendezvousLinkTests`' seventh.
     /// RAISED at the rendezvous's measuring retry (2026-12-18): 1074 → 1077 for `TapRendezvousStepAuditTests`' fifth to
     /// seventh.
+    /// RAISED after 0.4.0 (2026-12-19): 1077 → 1082 for `ClockDifferenceTests`' 5.
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1077
+    static let measuredDeclaredTests = 1082
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three
