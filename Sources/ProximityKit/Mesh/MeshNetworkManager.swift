@@ -232,6 +232,9 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// founds no mesh and links no peer.
     @ObservationIgnored private let identityIsOfNamespace: Bool
     @ObservationIgnored private let replayCache = ReplayCache()
+    /// The clock a mesh envelope's expiry is written by (`sendEnvelopeCore`) and judged by (each slot's
+    /// coordinator): this device's, except in a test that passes its own. See the designated initializer.
+    @ObservationIgnored private let envelopeClock: () -> Date
     @ObservationIgnored private var slotTrustPolicies: [UUID: any ProximityTrustPolicy] = [:]
     @ObservationIgnored private var observationTask: Task<Void, Never>?
     /// Re-invite attempts spent per DEVICE for failed proximity-join connections.
@@ -494,12 +497,18 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///   - store: The host this manager's roots, vaults and namespace hang off.
     ///   - transport: The radio, or nil for the one this build selects, built from the host's namespace.
     ///   - identity: The device identity, or nil for the host's ``ProximityHost/makeProximityIdentity()``.
+    ///   - envelopeClock: The clock envelope expiries are written and judged by. Shipping code never
+    ///     passes one. A test that signs a frame, yields and delivers it on a busy machine passes one that
+    ///     stands still, so the five minutes are the test's and not the machine's. It reaches the envelopes
+    ///     and the slots' coordinators only; every other instant the manager reads is still `Date()`.
     init(
         store: any ProximityHost,
         transport: (any MeshTransportSession)?,
-        identity: IdentityService? = nil
+        identity: IdentityService? = nil,
+        envelopeClock: @escaping () -> Date = Date.init
     ) {
         self.store = store
+        self.envelopeClock = envelopeClock
         let namespace = store.proximityNamespace
         self.namespace = namespace
         let hostRoutedTypeRegistry = MeshRoutedTypeRegistry(entries: store.meshRoutedTypeEntries)
@@ -11187,7 +11196,8 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             foregroundAnchor: NoopProximityForegroundAnchor(),
             displayName: displayName,
             capabilities: localCapabilities(),
-            timeoutSeconds: isProximityJoin ? 25 : 60
+            timeoutSeconds: isProximityJoin ? 25 : 60,
+            now: envelopeClock
         )
         // Stranger-admission Option 1b (2026-09-22): a peer's introduction carries no display
         // name, so the roster entry `onSlotConnected` writes at commit holds the fingerprint. This
@@ -12878,7 +12888,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             finalPayload = payloadData
             encryption = .none
         }
-        let signedAt = Date()
+        let signedAt = envelopeClock()
         guard let envelope = try? ProximityIdentityEnvelope.signed(
             identityService: identity,
             senderDisplayName: committed ? displayName : "",
@@ -14522,7 +14532,8 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             replayCache: replayCache,
             foregroundAnchor: NoopProximityForegroundAnchor(),
             displayName: displayName,
-            timeoutSeconds: 0
+            timeoutSeconds: 0,
+            now: envelopeClock
         )
         let slot = PeerSlot(
             id: peer.id,

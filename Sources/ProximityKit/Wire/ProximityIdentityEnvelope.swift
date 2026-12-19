@@ -24,7 +24,7 @@ import Foundation
 /// Minted only via ``signed(identityService:envelopeID:senderDisplayName:recipientFingerprint:payloadTypeToken:payloadEncryption:payloadSummary:payload:createdAt:expiresAt:)``
 /// (a token the host's vocabulary names; a host's typed view of its own payload types, such as
 /// Fernlet's in FernletConnections, signs through it), and consumed only via
-/// ``verify(identityService:replayCache:sealedPayloadFormat:)``, which enforces schema version,
+/// ``verify(identityService:replayCache:sealedPayloadFormat:now:)``, which enforces schema version,
 /// expiry, signature, recipient match, mandatory sealing for the tokens the host's payload rules
 /// name, and replay protection — callers never trust a field before `verify` returns.
 /// The canonical signing bytes are version-gated (legacy v1 JSON vs the v2 cross-platform binary
@@ -234,16 +234,20 @@ extension ProximityIdentityEnvelope {
     /// (`family.vocabulary.payloads`): a token in `sealingRequired` must arrive sealed to the
     /// recipient, so a misbehaving sender that omits sealing is refused even over an encrypted
     /// transport, and a token outside `known` is parked.
+    /// `now`: the instant `expiresAt` is judged at, this device's clock unless the caller has one of its
+    /// own, as ``ProximityCoordinator`` does. The replay window is not judged by it: the ``ReplayCache``
+    /// keeps its own clock.
     @MainActor
     public func verify(
         identityService: IdentityService,
         replayCache: ReplayCache?,
-        sealedPayloadFormat: SealedPayloadFormat = .legacy
+        sealedPayloadFormat: SealedPayloadFormat = .legacy,
+        now: Date = Date()
     ) throws -> Data {
         guard Self.supportedSchemaVersions.contains(schemaVersion) else {
             throw VerifyError.schemaVersionUnsupported
         }
-        if let expiresAt, expiresAt < Date() { throw VerifyError.expired }
+        if let expiresAt, expiresAt < now { throw VerifyError.expired }
 
         // Version-gated canonical bytes: v1 used the legacy `.sortedKeys`/`.iso8601` JSON encoder;
         // v2+ uses the cross-platform binary serializer. A family that refuses legacy peers has no v1
