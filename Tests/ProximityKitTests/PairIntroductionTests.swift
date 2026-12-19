@@ -19,6 +19,8 @@
 //   - on a connection in the clear, a payload signed by another key than the introduction's is not delivered;
 //   - a device with no sealed-introduction flag (a release before 0.3.0) still gets what the person sends it;
 //   - sending to a device that connected first names this person and keeps the throwaway keys;
+//   - the key a sender showed is reported as one that may be temporary over a connection this device opened,
+//     and as lasting over one the sender opened;
 //   - the throwaway identity touches no keychain row, and the record says it reads sealed introductions only
 //     when the host can recognize a friend.
 //
@@ -81,6 +83,29 @@ import Testing
         #expect(wire.envelopes.last { $0.payloadTypeToken == Phone.noteToken }?.senderDisplayName == "Robin Featherstone")
         #expect(wire.identifying(robin).contains("name"), "the search misses a name that was sent in the clear")
         #expect(wire.identifying(robin, besidesName: true).isEmpty, "the share carried a lasting key")
+        try robin.tearDown()
+    }
+
+    /// **A sender's key is lasting when the sender opened the connection, and may not be when this device did.**
+    @Test(arguments: [false, true])
+    func aSendersKeyMayBeTemporaryOnlyOverAConnectionOpenedHere(_ dialedHere: Bool) async throws {
+        let robin = try Phone("Robin Featherstone")
+        let row = try robin.browse(record(sid: "sender"))
+        if dialedHere {
+            robin.session.send(Phone.note("bread"), to: try #require(robin.session.nearbyPeers.first))
+        }
+        let (wire, channel) = robin.open(row, dialed: dialedHere)
+        let sender = OldPhone(wire: wire, channel: channel)
+        try await sender.introduce()
+        try await until { robin.session.nearbyPeers.first?.fingerprint != nil }
+        let shown = try #require(wire.envelopes.first)
+        try sender.send(Data("soup".utf8), to: shown)
+        try await until { robin.inbox.payloads.count == 1 }
+        #expect(robin.inbox.temporaryKeys == [dialedHere])
+        let unknown = ProximityCoordinator(
+            identity: robin.identity, transport: channel, ranging: NoopRangingProvider(), inspector: nil,
+            payloadHandler: nil, trustPolicy: nil, replayCache: ReplayCache(), displayName: "", timeoutSeconds: 1)
+        #expect(robin.session.peerKeyMayBeTemporary(on: unknown), "a pairing that is gone was vouched for")
         try robin.tearDown()
     }
 
@@ -315,6 +340,7 @@ import Testing
             session = ProximityPairSession(host: host, profile: profile, makeRadio: { built })
             try radio.runWithoutRadiosForTesting()
             session.payloadHandler = inbox
+            inbox.session = session
             session.resolveFriend = { [weak self] tags in tags.compactMap { self?.friends[$0] }.first }
             // The real start, so the session's own watch over its pairings runs: it is what commits them.
             session.start()
@@ -387,6 +413,9 @@ import Testing
     private final class Inbox: ProximityPayloadHandling {
         private(set) var payloads: [Data] = []
         private(set) var senders: [String] = []
+        /// What the session said of each sender's key, asked as the payload arrived.
+        private(set) var temporaryKeys: [Bool] = []
+        weak var session: ProximityPairSession?
 
         func proximityCoordinator(
             _ coordinator: ProximityCoordinator, didReceive envelope: ProximityIdentityEnvelope, plaintext: Data,
@@ -394,6 +423,7 @@ import Testing
         ) {
             payloads.append(plaintext)
             senders.append(peer?.fingerprint ?? "")
+            if let session { temporaryKeys.append(session.peerKeyMayBeTemporary(on: coordinator)) }
         }
     }
 

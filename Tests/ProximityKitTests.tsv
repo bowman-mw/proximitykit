@@ -134,7 +134,7 @@ PackageTestSupportTests	PackageTestSupportTests.swift	4
 PackageTestTreeWallTests	PackageTestTreeWallTests.swift	6
 PairAdvertisedFeaturesTests	PairAdvertisedFeaturesTests.swift	5
 PairDialAndEnvelopeFixesTests	PairDialAndEnvelopeFixesTests.swift	4
-PairIntroductionTests	PairIntroductionTests.swift	9
+PairIntroductionTests	PairIntroductionTests.swift	10
 PairNameDisclosureTests	PairNameDisclosureTests.swift	7
 PairRadioStepAuditTests	PairRadioStepAuditTests.swift	3
 PeerHandleIdentityTests	PeerTransportNeutralityTests.swift	5

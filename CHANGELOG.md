@@ -22,6 +22,8 @@ not held.
   `sid` with its record unchanged. A changed record already did that; a host with no friend tags to rotate
   hands in the same record every time, and calls this instead. It answers `false`, and changes nothing, while a
   connection attempt is under way. No wire change.
+- **`ProximityPairSession.peerKeyMayBeTemporary(on:)`** says whether the key a peer showed on a connection may be
+  one made for that connection alone, so a host does not file anything lasting under it. No wire change.
 
 ## 0.4.0 — proposed 2026-12-18 (not tagged)
 

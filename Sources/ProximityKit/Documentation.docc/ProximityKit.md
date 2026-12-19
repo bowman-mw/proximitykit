@@ -3767,6 +3767,8 @@ the flag dropped, so a person who picks a row the host *names* by its tags but w
 sends to whoever answers, as before; a share can still go to a device that claimed the picked one's
 session id, under throwaway keys; a share sent *back* to a device that connected first goes under throwaway
 keys, so a receiver who blocked its sender does not recognize them; and a nearby device still sees that the radio is advertising.
+A host asks ``ProximityPairSession/peerKeyMayBeTemporary(on:)`` as a payload arrives, before it files anything
+lasting under the sender's key.
 
 - ``ProximityPairSession``
 - ``ProximityPairProfile``

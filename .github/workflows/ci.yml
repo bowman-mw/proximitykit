@@ -319,8 +319,10 @@ jobs:
     # TapRendezvousStepAuditTests (4 -> 7); no new suite. ARITHMETIC CHECK: 1074 + 3 = 1077.
     # RAISED 1077 -> 1080 at the pair radio's asked-for rotation on a Mac, 2026-12-19, for three cells of
     # PairNameDisclosureTests (4 -> 7); no new suite. ARITHMETIC CHECK: 1077 + 3 = 1080.
+    # RAISED 1080 -> 1081 at the pair session's key question on a Mac, 2026-12-19, for one cell of
+    # PairIntroductionTests (9 -> 10); no new suite. ARITHMETIC CHECK: 1080 + 1 = 1081.
     env:
-      MIN_TESTS: 1080
+      MIN_TESTS: 1081
       MIN_SUITES: 153
     steps:
       - uses: actions/checkout@v4
