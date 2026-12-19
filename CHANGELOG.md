@@ -16,8 +16,24 @@ not held.
 
 ## Unreleased
 
+**No wire or on-disk change; these phones and 0.4.x ones meet on every radio.**
+
+### Fixed
+
+- **Two phones whose clocks differed by more than about 30 seconds lost their connection just after they
+  verified each other.** A heartbeat lapsed 60 seconds after its sender's clock and its answer 30 seconds
+  after, the receiver judged that by its own clock, and any envelope past its expiry ended the connection.
+  Heartbeats and their answers are now signed for five minutes, as the introduction and every payload are,
+  so clocks may differ by up to five minutes. A heartbeat that is past its expiry all the same, as one from
+  a 0.4.x phone can be, is dropped: it is not answered and is no sign of life, so against such a phone a
+  connection can still end after 90 seconds. Any other envelope past its expiry still ends the connection.
+
 ### Added
 
+- `ProximityIdentityEnvelope.verify` takes the instant to judge the expiry at (`now:`, this device's clock by
+  default), and a `ProximityCoordinator` passes its own clock.
+- For tests: the mesh manager's internal initializer takes the clock its envelopes are signed and judged by
+  (`envelopeClock:`), so a test on a slow machine can hold it still.
 - **`ProximityPairSession.rotatePosture()`** gives a listening pair radio a fresh instance name, certificate and
   `sid` with its record unchanged. A changed record already did that; a host with no friend tags to rotate
   hands in the same record every time, and calls this instead. It answers `false`, and changes nothing, while a

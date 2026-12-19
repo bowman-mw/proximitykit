@@ -197,6 +197,17 @@ public final class ProximityCoordinator {
     /// 30 s heartbeat interval, so a stale sample can never authorize a commit.
     static let peerHeartbeatCommitEvidenceWindow: TimeInterval = 3.0
 
+    /// How long an envelope this coordinator signs stays valid, counted from its sender's clock: five
+    /// minutes for the introduction, its acknowledgement, every payload and both heartbeat directions.
+    ///
+    /// The receiver judges the expiry by its OWN clock, so this is also how far apart two devices'
+    /// clocks may be. The heartbeats used to lapse after 30 to 60 seconds, so two devices whose clocks
+    /// differed by more than that met, verified each other and then lost the connection to the first
+    /// heartbeat. A replay gains nothing from the longer life: the ``ReplayCache`` refuses an envelope
+    /// seen before, whatever its expiry. The mesh's own envelopes carry the same
+    /// (`MeshNetworkManager.meshEnvelopeLifetime`).
+    nonisolated static let envelopeLifetime: TimeInterval = 5 * 60
+
     @ObservationIgnored private let identity: IdentityService
     @ObservationIgnored private let transport: any PeerTransport
     @ObservationIgnored private let ranging: any RangingProvider
@@ -532,7 +543,7 @@ public final class ProximityCoordinator {
             payloadSummary: summary,
             payload: finalPayload,
             createdAt: sentAt,
-            expiresAt: sentAt.addingTimeInterval(5 * 60)
+            expiresAt: sentAt.addingTimeInterval(Self.envelopeLifetime)
         )
         try await send(envelope)
     }
@@ -985,7 +996,7 @@ public final class ProximityCoordinator {
                 payloadSummary: PayloadSummary(title: vocabulary.session.identityIntroduction.summaryTitle),
                 payload: try await makeIdentityRangingPayload(),
                 createdAt: sentAt,
-                expiresAt: sentAt.addingTimeInterval(5 * 60)
+                expiresAt: sentAt.addingTimeInterval(Self.envelopeLifetime)
             )
             let data = try encodeIdentityEnvelopeForTransport(envelope)
             try await transport.send(data, to: peer, mode: .reliable)
@@ -1017,11 +1028,14 @@ public final class ProximityCoordinator {
             if breaksSealedConnection(envelope, cameFromSealedWrapper: unwrapped.cameFromSealedWrapper) { return }
             if isRejectedByTrustPolicy(envelope) { return }
             if isFromAnotherThanTheIntroducedPeer(envelope) { return }
+            let receivedAt = now()
+            if isLateHeartbeat(envelope, at: receivedAt) { return }
 
             let plaintext = try envelope.verify(
                 identityService: identity,
                 replayCache: replayCache,
-                sealedPayloadFormat: peerSealedPayloadFormat
+                sealedPayloadFormat: peerSealedPayloadFormat,
+                now: receivedAt
             )
             await recordVerifiedInbound(envelope, byteCount: message.bytesReceived)
             try await dispatchVerified(envelope,
@@ -1119,6 +1133,21 @@ public final class ProximityCoordinator {
             return true  // silent drop — no audit entry visible to sender
         }
         return false
+    }
+
+    /// Whether `envelope` is a heartbeat past its expiry, which is dropped and ends nothing.
+    ///
+    /// Every other envelope past its expiry still fails the session in `verify`. A heartbeat only says
+    /// "still here", and a peer on 0.4.0 or older signs it for 30 to 60 seconds, so a clock here that
+    /// runs further ahead than that used to end a connection both sides had verified. The drop comes
+    /// before the signature is checked and changes nothing: no acknowledgement, no commit, and no sign of
+    /// life, so a peer none of whose heartbeats arrive in time is still given up after three intervals
+    /// (``heartbeatTick()``).
+    private func isLateHeartbeat(_ envelope: ProximityIdentityEnvelope, at receivedAt: Date) -> Bool {
+        guard envelope.payloadTypeToken == vocabulary.session.heartbeat.payloadType,
+              let expiresAt = envelope.expiresAt, expiresAt < receivedAt else { return false }
+        inspector?.recordCoordinatorEvent("dropped a heartbeat past its expiry")
+        return true
     }
 
     /// Byte/inspector/audit bookkeeping for an envelope that passed `verify`.
@@ -1273,7 +1302,7 @@ public final class ProximityCoordinator {
                 payloadSummary: PayloadSummary(title: vocabulary.session.identityAcknowledge.summaryTitle),
                 payload: try await makeIdentityRangingPayload(),
                 createdAt: sentAt,
-                expiresAt: sentAt.addingTimeInterval(5 * 60)
+                expiresAt: sentAt.addingTimeInterval(Self.envelopeLifetime)
             )
             let data = try encodeIdentityEnvelopeForTransport(envelope)
             try await transport.send(data, to: peer, mode: .reliable)
@@ -1376,7 +1405,7 @@ public final class ProximityCoordinator {
                 payloadSummary: PayloadSummary(title: vocabulary.session.heartbeat.replyTitle),
                 payload: try JSONEncoder().encode(payload),
                 createdAt: now,
-                expiresAt: now.addingTimeInterval(30)
+                expiresAt: now.addingTimeInterval(Self.envelopeLifetime)
             )
             let data = try encodeEnvelopeForTransport(envelope)
             try await transport.send(data, to: peer, mode: .bestEffort)
@@ -1804,7 +1833,7 @@ public final class ProximityCoordinator {
                 payloadSummary: PayloadSummary(title: vocabulary.session.heartbeat.pingTitle),
                 payload: try JSONEncoder().encode(payload),
                 createdAt: sentAt,
-                expiresAt: sentAt.addingTimeInterval(interval * 2)
+                expiresAt: sentAt.addingTimeInterval(Self.envelopeLifetime)
             )
             let data = try encodeEnvelopeForTransport(envelope)
             try await transport.send(data, to: peer, mode: .bestEffort)
