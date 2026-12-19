@@ -14,9 +14,12 @@ ceremony, through today's QR writer and ceremony on both sides (each JSON payloa
 value the tag wrote, a fresh nonce or signature aside); a format a tag's table marks "no fixture" is
 not held.
 
-## Unreleased
+## 0.4.1 — proposed 2026-12-19 (not tagged)
 
-**No wire or on-disk change; these phones and 0.4.x ones meet on every radio.**
+Additions and fixes, so z moves. **No wire or on-disk change; 0.4.0 and 0.4.1 phones meet on every radio.**
+It writes no new format, so it adds no fixture folder. The one public signature that grows,
+`ProximityIdentityEnvelope.verify`, takes its new parameter with a default, so a host's calls compile and
+behave as before.
 
 ### Fixed
 
@@ -25,8 +28,9 @@ not held.
   after, the receiver judged that by its own clock, and any envelope past its expiry ended the connection.
   Heartbeats and their answers are now signed for five minutes, as the introduction and every payload are,
   so clocks may differ by up to five minutes. A heartbeat that is past its expiry all the same, as one from
-  a 0.4.x phone can be, is dropped: it is not answered and is no sign of life, so against such a phone a
-  connection can still end after 90 seconds. Any other envelope past its expiry still ends the connection.
+  a phone on 0.4.0 or older can be, is dropped: it is not answered and is no sign of life, so against such
+  a phone a connection can still end after 90 seconds. Any other envelope past its expiry still ends the
+  connection.
 
 ### Added
 
@@ -41,7 +45,7 @@ not held.
 - **`ProximityPairSession.peerKeyMayBeTemporary(on:)`** says whether the key a peer showed on a connection may be
   one made for that connection alone, so a host does not file anything lasting under it. No wire change.
 
-## 0.4.0 — proposed 2026-12-18 (not tagged)
+## 0.4.0 — 2026-12-18
 
 A documented behavior changes, so y moves (the README's rule). **No wire or on-disk change; 0.3.x and 0.4.0
 phones meet on every radio.** It writes no new format, so it adds no fixture folder. `RangingProvider`
@@ -74,7 +78,7 @@ behaves as before.
   other phone and why, `ranging.invalidated` carries the system's error code before its text, and `link.ended` has
   three more reasons: `measuringEnded`, `peerStoppedMeasuring` and `silent`.
 
-## 0.3.1 — proposed 2026-12-17 (not tagged)
+## 0.3.1 — 2026-12-18
 
 Additions and fixes, so z moves. **No wire or on-disk change; 0.3.0 and 0.3.1 phones meet on every radio.**
 The public API gains `RangingProvider.pause()` and `resume()`, both with a default that does nothing, so a
