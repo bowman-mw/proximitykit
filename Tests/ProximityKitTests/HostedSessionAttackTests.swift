@@ -54,7 +54,7 @@ import Testing
     func hear() async throws -> HostedJoinMessage { try await HostedFraming.receiveJoinMessage(from: stream) }
 }
 
-/// A stranger gets nobody's place, ten guesses at the most, and holds nothing up; what is let go is gone: sixteen cells.
+/// A stranger gets nobody's place, ten guesses at the most, and holds nothing up; what is let go is gone: eighteen cells.
 @Suite @MainActor struct HostedSessionAttackTests {
 
     /// Waits for the host's door to be empty.
@@ -249,6 +249,70 @@ import Testing
         try await HostedTestSupport.until("the listing is seen again") { !room.guest.listings.isEmpty }
         #expect(throws: Never.self) { try room.guest.dial(row, as: "Guest") }
         room.guest.leave()
+    }
+
+    /// A host that answers and then says nothing is a host that answered: the guest has revealed, so it
+    /// does not dial again, however long the silence. One dial, one guess.
+    @Test func aDialIsNeverDialedAgainAfterAnAnswer() async throws {
+        let room = HostedFakeRoom(timing: HostedFakeRoom.impatient)
+        let listing = HostedListing(for: .anyone(name: "Host", number: "42"))
+        var reveals = 0
+        room.air.plant(listing) { connection in
+            Task {
+                do {
+                    try await connection.serveStreams { stream in
+                        if await Self.answerOnce(on: stream, through: listing) { reveals += 1 }
+                    }
+                } catch {
+                    guard !(error is CancellationError) else { return }
+                    Issue.record(error)
+                }
+            }
+        }
+        try room.guest.startBrowsing()
+        try await HostedTestSupport.until("the listing is seen") { !room.guest.listings.isEmpty }
+        try room.guest.dial(try #require(room.guest.listings.first), as: "Guest")
+        try await HostedTestSupport.until("the guest reveals") { reveals == 1 }
+        let dials = room.air.dialed.count
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(room.air.dialed.count == dials && reveals == 1 && room.guest.phase == .dialing(host: "Host"))
+        room.guest.leave()
+    }
+
+    /// Plays a host that answers a commitment, hears the reveal and falls silent.
+    ///
+    /// - Returns: Whether the guest revealed. False when it gave this connection up first.
+    static func answerOnce(on stream: any HostedByteStream, through listing: HostedListing) async -> Bool {
+        do {
+            guard case .commit(let commitment) = try await HostedFraming.receiveJoinMessage(from: stream) else { return false }
+            let join = HostedHostJoin(through: listing, commitment: commitment, labels: ProximityNamespace.hostedTestGroup)
+            try await HostedFraming.send(join.answer.bytes, on: stream)
+            guard case .reveal = try await HostedFraming.receiveJoinMessage(from: stream) else { return false }
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// The answer comes in the very moment its connection was given up: the guest does not reveal on it.
+    @Test func aConnectionThatWasGivenUpNeverReveals() async throws {
+        let cable = FakeHostedCable(), listing = HostedListing(for: .anyone(name: "Host", number: "42"))
+        let stream = try await cable.guestEnd.openStream()
+        let greeting = HostedGuestGreeting(
+            stream: stream, connection: { cable.guestEnd }, labels: ProximityNamespace.hostedTestGroup,
+            limits: HostedFakeRoom.limits, timing: HostedFakeRoom.timing
+        )
+        var isRevealed: Bool?
+        let host = Task {
+            try await cable.hostEnd.serveStreams { isRevealed = await Self.answerOnce(on: $0, through: listing) }
+        }
+        await #expect(throws: CancellationError.self) {
+            try await greeting.join(listing, name: "Guest") { throw CancellationError() }
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(isRevealed == nil, "the host still waits for a reveal")
+        host.cancel()
+        cable.cut()
     }
 
     // MARK: The guest before

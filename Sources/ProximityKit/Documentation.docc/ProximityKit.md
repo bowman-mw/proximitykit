@@ -2124,6 +2124,14 @@ lost it. A goodbye ends the pair for good. Silence for ten seconds is a drop; ea
 two. Anyone can list a copy of the mark's listing, so the guest tries each in turn and never breaks a try
 off while its listing is there.
 
+**A connection that carries nothing** is given up. A radio that changes its road can finish a connection's
+handshake and then lose all of it for many seconds. So a dial the host has not answered within four seconds
+is dialed again on a fresh connection, with fresh keys and a fresh commitment, up to three times within
+``ProximityGuestPatience/dial``; a return moves on to its next try after the same wait. The app sees one
+dial. Once the host has answered, the guest stays on that connection and reveals on no other, so one dial
+is still one guess. A host whose answer was lost counts an unfinished join, because a device in the middle
+could claim the same.
+
 **A listing that goes away under a dial** is replaced by the one new listing with the same name and number,
 at once, and only once it has gone; with none within two seconds the dial ends as
 ``ProximityGuestEnd/listingWithdrawn``. **A listener that dies** is started again up to three times, and

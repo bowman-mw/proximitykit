@@ -2,7 +2,8 @@
 // ProximityKit/HostedSession
 //
 // One dial: the guest's side of the join and of the return, and what happens to a dial whose listing
-// goes away under it.
+// goes away under it, or whose connection carries nothing. A radio that changes its road can finish a
+// handshake and then lose every packet of that connection for many seconds, while a new one gets through.
 
 import Foundation
 
@@ -14,10 +15,16 @@ final class HostedAttempt {
     let id = UUID()
     /// The listing being dialed, and what was listed when the dial began.
     let pursuit: HostedPursuit
+    /// The most fresh connections one dial tries after its first. Each one whose answer was lost on the way
+    /// counts against the host's `HostedJoinLimit`, so there are few.
+    static let maximumRedials = 3
+
     /// How many replacements this dial already followed.
     let follows: Int
-    /// When it began.
-    let startedAt = ContinuousClock.now
+    /// How many connections of this dial were given up before this one.
+    let redials: Int
+    /// When the dial began, on its first connection.
+    let startedAt: ContinuousClock.Instant
     /// Whether the host has answered. From then on the connection speaks for itself, and the listing is
     /// expected to go: that is what a host does when it lets someone in.
     var hasAnswer = false
@@ -25,6 +32,8 @@ final class HostedAttempt {
     var exchange: Task<Void, Never>?
     /// Stops the dial when nothing replaces a listing that went away, or a return that takes too long.
     var limit: Task<Void, Never>?
+    /// Gives the connection up when the host does not answer.
+    var answerLimit: Task<Void, Never>?
     /// Serves the connection's streams, and so keeps it alive, until the link takes it over.
     var serving: Task<Void, Never>?
     /// The connection; nil once the dial is given up.
@@ -33,14 +42,17 @@ final class HostedAttempt {
     let door = HostedDoor()
 
     /// A dial about to begin.
-    init(pursuit: HostedPursuit, follows: Int) {
+    init(pursuit: HostedPursuit, follows: Int, redials: Int = 0, startedAt: ContinuousClock.Instant = .now) {
         self.pursuit = pursuit
         self.follows = follows
+        self.redials = redials
+        self.startedAt = startedAt
     }
 
     isolated deinit {
         exchange?.cancel()
         limit?.cancel()
+        answerLimit?.cancel()
         serving?.cancel()
         door.settle(nil)
     }
@@ -49,6 +61,7 @@ final class HostedAttempt {
     func cancel() {
         exchange?.cancel()
         limit?.cancel()
+        answerLimit?.cancel()
         serving?.cancel()
         connection = nil
         door.settle(nil)
@@ -61,13 +74,20 @@ extension ProximityGuestSession {
 
     /// Dials `sighting` in place of any dial before it.
     func startAttempt(to sighting: HostedSighting, follows: Int) {
+        // R2: bounded by the radio's cap on listings.
+        let pursuit = HostedPursuit(dialed: sighting, knownKeys: Set(sightings.map(\.key)))
+        start(HostedAttempt(
+            pursuit: pursuit, follows: follows, redials: attempt?.redials ?? 0, startedAt: attempt?.startedAt ?? .now
+        ))
+    }
+
+    /// Starts `next` in place of any dial before it, on a connection, keys and a commitment of its own.
+    private func start(_ next: HostedAttempt) {
         guard isUnderWay, let transport, let hosted = namespace.family.hostedSession else { return }
         attempt?.cancel()
-        // R2: bounded by the radio's cap on listings.
-        let known = Set(sightings.map(\.key))
-        let next = HostedAttempt(pursuit: HostedPursuit(dialed: sighting, knownKeys: known), follows: follows)
-        let id = next.id
+        let id = next.id, sighting = next.pursuit.dialed
         attempt = next
+        waitForAnswer(to: next)
         do {
             let connection = try transport.dial(sighting)
             next.connection = connection
@@ -86,7 +106,34 @@ extension ProximityGuestSession {
                 self?.attemptFailed(id, error: HostedJoinError.unexpectedMessage)
             }
         }
-        ProximityAudit.log("hosted.guest.dialing", context: ["follows": String(follows)])
+        ProximityAudit.log("hosted.guest.dialing", context: [
+            "follows": String(next.follows), "redials": String(next.redials)
+        ])
+    }
+
+    /// Gives `next` a while to be answered. A first dial's last connection has as long as the app says.
+    private func waitForAnswer(to next: HostedAttempt) {
+        if case .dialing = phase, next.redials >= HostedAttempt.maximumRedials { return }
+        next.answerLimit = Task { [weak self, timing, id = next.id] in
+            guard await HostedTiming.pause(timing.answerWait) else { return }
+            self?.notAnswered(id)
+        }
+    }
+
+    /// The host has not answered. A return goes on to its next try. A first dial takes a fresh connection
+    /// to the listing it is on, as the same dial: nothing was revealed on the old one, and nothing will be.
+    private func notAnswered(_ id: UUID) {
+        guard let current = attempt, current.id == id, !current.hasAnswer else { return }
+        guard case .dialing = phase else {
+            return attemptFailed(id, error: ProximityHostedError.radio("the host did not answer"))
+        }
+        // One whose first connection broke is over already, but for the wait for a replacement.
+        guard current.exchange?.isCancelled == false || current.redials > 0 else { return }
+        // With its listing gone the dial waits for another, and looks again if this one comes back.
+        guard sightings.contains(where: { $0.key == current.pursuit.dialed.key }) else { return waitForAnswer(to: current) }
+        start(HostedAttempt(
+            pursuit: current.pursuit, follows: current.follows, redials: current.redials + 1, startedAt: current.startedAt
+        ))
     }
 
     /// The framework says a connection closed.
@@ -110,7 +157,9 @@ extension ProximityGuestSession {
                     stream: stream, connection: { [weak attempt] in attempt?.connection }, labels: labels,
                     limits: limits, timing: timing
                 )
-                let answered: () -> Void = { [weak self] in self?.hostAnswered(id) }
+                let answered: () throws -> Void = { [weak self] in
+                    guard self?.hostAnswered(id) == true else { throw CancellationError() }
+                }
                 if let secret {
                     let link = try await greeting.back(to: listing, secret: secret, answered: answered)
                     self?.greeted(id, link: link, secret: nil)
@@ -129,6 +178,7 @@ extension ProximityGuestSession {
     private func greeted(_ id: UUID, link: HostedLink, secret: HostedSecret?) {
         guard let attempt, attempt.id == id else { return link.close() }
         attempt.limit?.cancel()
+        attempt.answerLimit?.cancel()
         lastJoined = id
         link.start(servingTask: attempt.serving)
         attempt.serving = nil
@@ -160,11 +210,16 @@ extension ProximityGuestSession {
         }
     }
 
-    /// The host has answered: its listing may go now.
-    private func hostAnswered(_ id: UUID) {
-        guard attempt?.id == id else { return }
-        attempt?.hasAnswer = true
-        if case .dialing = phase { attempt?.limit?.cancel() }
+    /// The host has answered: its listing may go now, and the dial stays on this connection to its end.
+    ///
+    /// - Returns: False for a connection that was given up. It must not reveal its key: one dial shows a
+    ///   device in the middle one number, however often it was dialed again.
+    private func hostAnswered(_ id: UUID) -> Bool {
+        guard let attempt, attempt.id == id else { return false }
+        attempt.hasAnswer = true
+        attempt.answerLimit?.cancel()
+        if case .dialing = phase { attempt.limit?.cancel() }
+        return true
     }
 
     /// A dial broke. A return tries again for as long as the app's patience lasts. A first dial that the
@@ -180,6 +235,8 @@ extension ProximityGuestSession {
         if (error as? HostedJoinError) == .refused { return end(.refused) }
         guard !failed.hasAnswer else { return end(.failed("\(error)")) }
         failed.exchange?.cancel()
+        // The road may still be down when a fresh connection is tried: the next one is, in its turn.
+        guard failed.redials == 0 || failed.redials >= HostedAttempt.maximumRedials else { return followListing() }
         waitForReplacement(of: id, orEnd: .failed("\(error)"))
         followListing()
     }
@@ -270,15 +327,15 @@ struct HostedGuestGreeting {
     /// ProximityKit's own waits.
     let timing: HostedTiming
 
-    /// Commits, hears the host, reveals, and gives its name in its first sealed frame.
+    /// Commits, hears the host, asks `answered` whether to go on, reveals, and gives its name in its first sealed frame.
     func join(
-        _ listing: HostedListing, name: String, answered: () -> Void
+        _ listing: HostedListing, name: String, answered: () throws -> Void
     ) async throws -> (link: HostedLink, secret: HostedSecret?) {
         let join = HostedGuestJoin(to: listing, labels: labels)
         try await HostedFraming.send(HostedJoinMessage.commit(join.commitment).bytes, on: stream)
         let answer = try await HostedFraming.receiveJoinMessage(from: stream)
         let joined = try join.finish(answer)
-        answered()
+        try answered()
         try await HostedFraming.send(join.reveal.bytes, on: stream)
         let link = try await link(keys: joined.keys, first: .hello, payload: Data(name.utf8))
         return (link: link, secret: joined.secret)
@@ -286,12 +343,12 @@ struct HostedGuestGreeting {
 
     /// Comes back: both sides give a fresh random value, and the first sealed frame each way proves the
     /// pair's secret.
-    func back(to listing: HostedListing, secret: HostedSecret, answered: () -> Void) async throws -> HostedLink {
+    func back(to listing: HostedListing, secret: HostedSecret, answered: () throws -> Void) async throws -> HostedLink {
         let own = HostedJoinMessage.randomField()
         try await HostedFraming.send(HostedJoinMessage.returning(random: own).bytes, on: stream)
         switch try await HostedFraming.receiveJoinMessage(from: stream) {
         case .returnAnswer(let random):
-            answered()
+            try answered()
             let keys = secret.returnKeys(sessionID: listing.sessionID, guestRandom: own, hostRandom: random)
             return try await link(keys: keys, first: .back, payload: Data())
         case .refused: throw HostedJoinError.refused

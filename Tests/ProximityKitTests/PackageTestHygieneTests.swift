@@ -2172,9 +2172,9 @@ import Testing
     /// RAISED at the pair radio's asked-for rotation (2026-12-19): 1082 → 1085 for three cells of
     /// `PairNameDisclosureTests`. RAISED at the pair session's key question (2026-12-19): 1085 → 1086 for
     /// `PairIntroductionTests`' tenth.
-    /// RAISED for the hosted session (2026-12-24): 1086 → 1169 for its nine suites' 83.
+    /// RAISED for the hosted session (2026-12-24): 1086 → 1176 for its nine suites' 90.
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1169
+    static let measuredDeclaredTests = 1176
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three
