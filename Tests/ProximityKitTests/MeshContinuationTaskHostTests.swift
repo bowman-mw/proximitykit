@@ -154,9 +154,8 @@ struct MeshContinuationTaskHostWallTests {
     /// session, each of which either threw or spent one of the per-app Live Activity slots a workout
     /// or cooking activity needs.
     ///
-    /// Since P9 item 5 the coordinator's DEFAULT anchor is the no-op too (cell (g)), so this
-    /// argument is belt to that braces. It is deliberately kept: the mesh's door should say what it
-    /// raises without the reader having to know a default two files away.
+    /// Since 0.5.0 there is no anchor to pass at all: the seam, a no-op in every build since P9 item 5, is
+    /// gone, and this holds the door to naming none.
     ///
     /// **This copy's half** (plan step A1.3): the mesh's door. That the app's store loader still runs
     /// the once-per-launch orphan reaper is the app's half, held in the original.
@@ -166,7 +165,7 @@ struct MeshContinuationTaskHostWallTests {
         let door = try #require(
             MeshRoutedSourceScan.bracedBody(after: "private func handleChannelReady(", in: manager),
             "the channel-ready door is gone")
-        #expect(door.contains("foregroundAnchor: NoopProximityForegroundAnchor()"),
+        #expect(door.contains("timeoutSeconds:") && !door.contains("oregroundAnchor"),
                 """
                 a mesh seats up to five coordinators, and each was ATTEMPTING one `Activity.request` \
                 — the duplicate §14 forbids, and, since none of them can render in this app, five \
@@ -229,12 +228,11 @@ struct MeshContinuationTaskHostWallTests {
                 "the walk under \(Self.proximityKitRoot) read none of \(Set(Self.expectedHomes).subtracting(walked).sorted()) — the walk is broken, not the module clean")
         Self.expectNoProximityLiveActivity(in: sources, under: Self.proximityKitRoot)
 
-        // (4) The coordinator's default is the no-op unconditionally — no ActivityKit branch left.
+        // (4) The coordinator has no anchor to default to since 0.5.0, and no ActivityKit branch.
         let coordinatorPath = "Sources/ProximityKit/Engine/ProximityCoordinator.swift"
         let coordinator = MeshRoutedSourceScan.codeOnly(try PackageRoot.source(coordinatorPath))
         #expect(!coordinator.contains("ActivityKit"),
-                "the default anchor is unconditional; no `#if canImport` branch remains")
-        #expect(coordinator.contains("foregroundAnchor ?? NoopProximityForegroundAnchor()"),
-                "and the default it falls back to is the no-op")
+                "no `#if canImport` branch remains")
+        #expect(!coordinator.contains("oregroundAnchor"), "the retired seam is back")
     }
 }

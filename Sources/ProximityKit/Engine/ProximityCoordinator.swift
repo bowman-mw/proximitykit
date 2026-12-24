@@ -219,7 +219,6 @@ public final class ProximityCoordinator {
     @ObservationIgnored private weak var payloadHandler: (any ProximityPayloadHandling)?
     @ObservationIgnored private weak var trustPolicy: (any ProximityTrustPolicy)?
     @ObservationIgnored private let replayCache: ReplayCache
-    @ObservationIgnored private let foregroundAnchor: any ProximityForegroundAnchoring
     /// The local name this side discloses once it has committed, and advertises as `name`: always
     /// the caller's (the host's resolved name). The engine has no name of its own to fall back on.
     @ObservationIgnored private var displayName: String
@@ -230,7 +229,7 @@ public final class ProximityCoordinator {
     /// (``hearOnlyTheIntroducedPeer()``).
     @ObservationIgnored private var hearsOnlyTheIntroducedPeer = false
     // Capability tokens advertised in this radio's identity intro/ack (Phase 1). Empty = this
-    // radio offers none of the mesh feature payloads (e.g. the recipe radio).
+    // radio offers none of the mesh feature payloads (e.g. the pair radio).
     @ObservationIgnored private let localCapabilities: [String]
     // SEALED-INTRODUCTION rule (Phase 4b): non-nil ONLY for a presence-originated heart connection.
     // It is the intended friend's vault KA public key. When set, this coordinator SEALS its outbound
@@ -279,7 +278,6 @@ public final class ProximityCoordinator {
         payloadHandler: (any ProximityPayloadHandling)? = nil,
         trustPolicy: (any ProximityTrustPolicy)? = nil,
         replayCache: ReplayCache,
-        foregroundAnchor: (any ProximityForegroundAnchoring)? = nil,
         displayName: String,
         capabilities: [String] = [],
         sealedIntroductionPeerKeyAgreementKey: Data? = nil,
@@ -293,18 +291,6 @@ public final class ProximityCoordinator {
         self.payloadHandler = payloadHandler
         self.trustPolicy = trustPolicy
         self.replayCache = replayCache
-        // P9 item 5: the default anchor is the no-op on EVERY platform. It used to be the Live
-        // Activity anchor, on platforms that had the framework, and every request it made was
-        // doomed — the proximity activity's attributes type was internal to this module (the app's
-        // since plan step A0.6) and `App/FernletWidgets/FernletWidgetsBundle.swift` declares no
-        // `ActivityConfiguration` for it, so each call either threw (audited) or spent one of the
-        // per-app Live Activity slots a workout or cooking activity needs on something nothing
-        // draws. Three shipping construction sites take this default by omitting the argument
-        // (`ProximityPairSession.handleChannelReady`, and `PresenceManager`'s heart door
-        // plus its teardown seam), so this one line retires all of them; the mesh's two doors and
-        // the pair session's test seam pass `NoopProximityForegroundAnchor()` explicitly and are left
-        // alone. The app's `ProximityLiveActivityReaper.endOrphans()` still runs once per launch.
-        self.foregroundAnchor = foregroundAnchor ?? NoopProximityForegroundAnchor()
         self.displayName = displayName
         self.localCapabilities = capabilities
         self.sealedIntroductionPeerKey = sealedIntroductionPeerKeyAgreementKey
@@ -487,7 +473,6 @@ public final class ProximityCoordinator {
         startHeartbeatLoop()
         // Send one immediate ping so the peer can auto-commit without waiting 30 seconds.
         if !asksAPerson { Task { [weak self] in await self?.heartbeatTick() } }
-        await foregroundAnchor.start(peerName: peer.displayNameOrFingerprint, startedAt: now())
         inspector?.recordCoordinatorEvent("identity confirmed \(peer.fingerprint)")
     }
 
@@ -506,7 +491,6 @@ public final class ProximityCoordinator {
         try await transport.send(data, to: peer, mode: .reliable)
         recordEnvelope(envelope, direction: .sent, byteCount: data.count, signatureVerified: true)
         bytesSent += data.count
-        await foregroundAnchor.update(bytesSent: bytesSent, bytesReceived: bytesReceived)
         inspector?.recordCoordinatorEvent("envelope sent \(envelope.payloadTypeToken)")
         trustPolicy?.recordSessionAudit(ProximitySessionAudit(
             kind: .envelopeSent,
@@ -1154,7 +1138,6 @@ public final class ProximityCoordinator {
     private func recordVerifiedInbound(_ envelope: ProximityIdentityEnvelope, byteCount: Int) async {
         recordEnvelope(envelope, direction: .received, byteCount: byteCount, signatureVerified: true)
         bytesReceived += byteCount
-        await foregroundAnchor.update(bytesSent: bytesSent, bytesReceived: bytesReceived)
         inspector?.recordCoordinatorEvent("envelope received \(envelope.payloadTypeToken)")
         trustPolicy?.recordSessionAudit(ProximitySessionAudit(
             kind: .envelopeReceived,
@@ -1411,7 +1394,6 @@ public final class ProximityCoordinator {
             try await transport.send(data, to: peer, mode: .bestEffort)
             recordEnvelope(envelope, direction: .sent, byteCount: data.count, signatureVerified: true)
             bytesSent += data.count
-            await foregroundAnchor.update(bytesSent: bytesSent, bytesReceived: bytesReceived)
             inspector?.recordCoordinatorEvent("heartbeat ack sent")
         } catch {
             inspector?.recordCoordinatorEvent("heartbeat ack failed")
@@ -1724,17 +1706,14 @@ public final class ProximityCoordinator {
         // The collaborators are captured STRONGLY on purpose. The `.failed` transition above wakes
         // the owning manager's observation loop, whose stale sweep may drop this coordinator's last
         // reference in the same main-actor turn — before this task runs. Reaching them through
-        // `self?` then skipped every stop: the Live Activity anchor stayed live system-side for the
-        // OS maximum lifetime, ranging was never invalidated. All three are `let`s that never
+        // `self?` then skipped every stop: ranging was never invalidated. Both are `let`s that never
         // reference the coordinator, so this cannot form a cycle; they live only until the
         // (fast, idempotent) teardown completes.
         let ranging = self.ranging
         let transport = self.transport
-        let anchor = self.foregroundAnchor
         teardownTask = Task { [weak self] in
             await ranging.stop()
             await transport.disconnect()
-            await anchor.stop()
             self?.teardownTask = nil
         }
     }
@@ -1746,7 +1725,6 @@ public final class ProximityCoordinator {
         lastCloseRangingSampleAt = nil
         await ranging.stop()
         await transport.disconnect()
-        await foregroundAnchor.stop()
 
         trustPolicy?.recordSessionAudit(ProximitySessionAudit(
             kind: .sessionEnded,
@@ -1845,7 +1823,6 @@ public final class ProximityCoordinator {
             heartbeatSendFailures = 0
             recordEnvelope(envelope, direction: .sent, byteCount: data.count, signatureVerified: true)
             bytesSent += data.count
-            await foregroundAnchor.update(bytesSent: bytesSent, bytesReceived: bytesReceived)
             inspector?.recordCoordinatorEvent("heartbeat sent")
         } catch {
             heartbeatSendFailures += 1

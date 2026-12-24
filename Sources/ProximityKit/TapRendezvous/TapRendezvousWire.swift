@@ -9,8 +9,8 @@ import Foundation
 /// ProximityKit mints no label of its own (the namespace wall), so both labels are the host's:
 /// ``cardSignature`` from ``ProximityCryptographicPurpose/featureSignature(_:framing:)`` and
 /// ``sealSalt`` from ``ProximityCryptographicPurpose/featureKeyDerivationSalt(_:)``. The pair profile's
-/// advertisement mode must be the rendezvous's own, so the recipe radio sharing the namespace's pair
-/// row never dials a rendezvous and a rendezvous never dials the recipe radio (each owner keeps only
+/// advertisement mode must be the rendezvous's own, so the pair radio sharing the namespace's pair
+/// row never dials a rendezvous and a rendezvous never dials the pair radio (each owner keeps only
 /// advertisements of its own mode).
 public nonisolated struct ProximityTapRendezvousProfile: Hashable, Sendable {
 

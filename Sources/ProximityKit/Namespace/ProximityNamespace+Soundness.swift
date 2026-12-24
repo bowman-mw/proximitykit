@@ -59,7 +59,7 @@ nonisolated extension ProximityNamespace {
     static let maximumCommonNameBytes = 64
 
     /// The most characters a peer-name cap may allow: a name is a short label, and the loops that walk
-    /// one a character at a time (the recipe radio's advertised-name trim) are bounded by the cap.
+    /// one a character at a time (the pair radio's advertised-name trim) are bounded by the cap.
     static let maximumPeerNameLength = 63
 
     /// The characters of a key fingerprint, the shape this module's name filter,

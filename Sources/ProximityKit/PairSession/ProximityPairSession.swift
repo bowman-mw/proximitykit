@@ -1716,7 +1716,7 @@ public final class ProximityPairSession {
     /// Applies ``ProximityPairDiscoveryGate``'s verdict for `event` to the radio and tells the live
     /// exchange which way the door moved.
     ///
-    /// The two bare pause/resume call sites the recipe radio's owner used to hold are one table, so the
+    /// The two bare pause/resume call sites the pair radio's owner used to hold are one table, so the
     /// QUIC session can be bound to the contract rather than to a reading of two guard chains. The
     /// verdict is returned rather than swallowed because the resume's diagnostic line is conditional
     /// on it and the pause's is not — exactly as they are today.
@@ -1807,7 +1807,6 @@ public final class ProximityPairSession {
             payloadHandler: payloadHandler,
             trustPolicy: trustPolicy,
             replayCache: replayCache,
-            foregroundAnchor: NoopProximityForegroundAnchor(),
             displayName: displayName,
             timeoutSeconds: 0
         )

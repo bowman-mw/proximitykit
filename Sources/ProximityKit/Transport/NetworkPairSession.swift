@@ -7,7 +7,7 @@ import os
 
 /// The pair session's radio, as the surface ``ProximityPairSession`` actually drives.
 ///
-/// The seam the recipe radio's owner once did not have. `MeshNetworkManager` has held its radio
+/// The seam the pair radio's owner once did not have. `MeshNetworkManager` has held its radio
 /// behind `MeshTransportSession` since P2 item 8 and presence behind ``PresenceRadioSession`` since
 /// P9 item 2 (held, since plan step A1.1, by ``ProximityPresenceSession``); the recipe manager
 /// constructed its session inline, which is why not one of its advertise, dial, admission or
@@ -93,7 +93,7 @@ extension ProximityPairRadioSession {
 ///
 /// **Deliberately not a ``PresenceEpochPosture``.** That type carries an `epoch` and anchors its
 /// certificate to `IdentityService.presenceEpochStart`; its whole contract is "this rotates every
-/// 900 s, on a boundary every device agrees on". The recipe radio's lifetime is a Food-tab visit,
+/// 900 s, on a boundary every device agrees on". The pair radio's lifetime is a Food-tab visit,
 /// and it mints one of these per `start()` and per resume, and when its owner's record changes or its
 /// owner asks — wearing a type whose contract said otherwise would be a silent mismatch, and a rotation
 /// timer here would be a second timer on a subsystem that is allowed one.
@@ -188,7 +188,7 @@ nonisolated enum PairTunnelInterface: String, CaseIterable, Sendable {
 
 // MARK: - NetworkPairSession
 
-/// The pair session's radio (Fernlet's recipe-share radio), its Network.framework/QUIC surface: one
+/// The pair session's radio (Fernlet's pair radio), its Network.framework/QUIC surface: one
 /// listener, one browser, and the single short-lived pairwise tunnel the hard 2-device cap allows,
 /// multiplexed into a ``NetworkPeerChannel``.
 ///
@@ -368,7 +368,7 @@ final class NetworkPairSession: ProximityPairRadioSession, NetworkChannelHost {
     /// with its own token so a log reader — and the tier-2 runner's grep — can tell a collapsed
     /// duplicate from a rejected peer at a glance. Never localized, never user copy.
     nonisolated static let redundantTunnelCloseReason =
-        "redundantTunnelClosed: a duplicate recipe-share connection to one peer was collapsed."
+        "redundantTunnelClosed: a duplicate pair connection to one peer was collapsed."
 
     /// This radio's log, under the host namespace's `installation.logSubsystem`.
     private let logger: Logger
@@ -758,7 +758,7 @@ final class NetworkPairSession: ProximityPairRadioSession, NetworkChannelHost {
             try startListener()
             ProximityAudit.log("pair.quic.resumed", context: auditContext(for: fresh))
         } catch {
-            report("The recipe-share listener could not be resumed: \(error)")
+            report("The pair listener could not be resumed: \(error)")
         }
     }
 
@@ -766,7 +766,7 @@ final class NetworkPairSession: ProximityPairRadioSession, NetworkChannelHost {
 
     /// Opens a tunnel to a browsed peer and writes the dial hello claiming `helloSID`.
     ///
-    /// The owner's call, not this radio's — the recipe radio dials only when the user has picked a
+    /// The owner's call, not this radio's — the pair radio dials only when the user has picked a
     /// recipient, and the decision of when belongs with the gates that own it.
     ///
     /// A dial this radio cannot make is a **dial refusal and nothing more**: it is logged and the
@@ -813,7 +813,7 @@ final class NetworkPairSession: ProximityPairRadioSession, NetworkChannelHost {
     /// eviction path from inside it.
     func endTunnel(_ peer: PeerHandle) {
         guard let key = identities.key(for: peer) else { return }
-        endTunnel(key, reason: "This peer's recipe-share connection was closed locally.", notifyOwner: false)
+        endTunnel(key, reason: "This peer's pair connection was closed locally.", notifyOwner: false)
     }
 
     /// Whether any peer other than `peer` is mid-connect.
@@ -942,7 +942,7 @@ final class NetworkPairSession: ProximityPairRadioSession, NetworkChannelHost {
     /// Fails `key`'s outbound dial exactly as a connection error before (or after) its channel
     /// opened does in ``runInitiator(_:key:helloSID:)``.
     func failDialForTesting(_ key: MeshLinkKey) {
-        endDial(key, reason: "The outbound recipe-share connection ended: test")
+        endDial(key, reason: "The outbound pair connection ended: test")
     }
 
     /// How many tunnels are live.
@@ -1189,7 +1189,7 @@ private extension NetworkPairSession {
                 // `CancellationError` would hand the owner a start failure and stand the whole
                 // radio down on the very event that is supposed to keep it up and quiet.
                 guard !Task.isCancelled else { return }
-                self?.report("The recipe-share listener stopped: \(error)")
+                self?.report("The pair listener stopped: \(error)")
             }
         }
         ProximityAudit.log("pair.quic.advertised", context: auditContext(for: posture))
@@ -1235,7 +1235,7 @@ private extension NetworkPairSession {
                 // cancel this one, and a cancellation reported as a start failure stands the radio
                 // down on the way down.
                 guard !Task.isCancelled else { return }
-                self?.reportBrowserFailure("The recipe-share browser stopped: \(error)")
+                self?.reportBrowserFailure("The pair browser stopped: \(error)")
             }
         }
     }
@@ -1246,10 +1246,10 @@ private extension NetworkPairSession {
         case .ready:
             listenerBecameReady()
         case .waiting(let error):
-            logger.debug("recipe listener waiting: \(error.localizedDescription, privacy: .public)")
+            logger.debug("pair listener waiting: \(error.localizedDescription, privacy: .public)")
             auditStep("listenerWaiting", error: error.localizedDescription)
         case .failed(let error):
-            report("The recipe-share listener failed: \(error.localizedDescription)")
+            report("The pair listener failed: \(error.localizedDescription)")
         case .setup, .cancelled:
             break
         @unknown default:
@@ -1296,7 +1296,7 @@ private extension NetworkPairSession {
             posture = fresh
             try startListener()
         } catch {
-            report("The recipe-share listener could not be republished: \(error)")
+            report("The pair listener could not be republished: \(error)")
         }
     }
 
@@ -1338,9 +1338,9 @@ private extension NetworkPairSession {
         guard isRunning, !isDiscoveryPaused else { return }
         switch state {
         case .failed(let error):
-            reportBrowserFailure("The recipe-share browser failed: \(error.localizedDescription)")
+            reportBrowserFailure("The pair browser failed: \(error.localizedDescription)")
         case .waiting(let error):
-            logger.debug("recipe browser waiting: \(error.localizedDescription, privacy: .public)")
+            logger.debug("pair browser waiting: \(error.localizedDescription, privacy: .public)")
             auditStep("browserWaiting", error: error.localizedDescription)
         case .ready:
             auditStep("browserReady")
@@ -1478,6 +1478,7 @@ private extension NetworkPairSession {
             "pair.quic.sighted",
             context: [
                 "peer": peerLabel(for: key),
+                // The key keeps its first spelling: it is an audit token a host may match.
                 "recipe": String(ProximityPairAdvertisement.isAdvertisement(advertisement, mode: advertisementMode)),
                 "radio": auditArea
             ]
@@ -1558,7 +1559,7 @@ private extension NetworkPairSession {
             try await receiveFrames(for: key, from: stream)
         } catch {
             guard !Task.isCancelled else { return }
-            endDial(key, reason: "The outbound recipe-share connection ended: \(error.localizedDescription)")
+            endDial(key, reason: "The outbound pair connection ended: \(error.localizedDescription)")
         }
     }
 
@@ -1615,7 +1616,7 @@ private extension NetworkPairSession {
         expireStalledInbound(now: now)
         guard pendingInbound[pendingKey] == nil, pendingInbound.count < Self.maxPendingInbound else {
             logger.debug(
-                "recipe connection refused pre-hello for \(self.peerLabel(for: pendingKey), privacy: .public)"
+                "pair connection refused pre-hello for \(self.peerLabel(for: pendingKey), privacy: .public)"
             )
             return false
         }
@@ -1675,7 +1676,7 @@ private extension NetworkPairSession {
             try await receiveFrames(for: key, from: stream)
         } catch {
             guard !Task.isCancelled else { return }
-            endTunnel(key, reason: "The inbound recipe-share connection ended: \(error.localizedDescription)")
+            endTunnel(key, reason: "The inbound pair connection ended: \(error.localizedDescription)")
         }
     }
 
@@ -1960,7 +1961,7 @@ private extension NetworkPairSession {
         guard let tunnel = tunnels.removeValue(forKey: key) else { return }
         tunnel.cancelTasks()
         logger.notice(
-            "recipe tunnel ended for \(self.peerLabel(for: key), privacy: .public): \(reason, privacy: .public)"
+            "pair tunnel ended for \(self.peerLabel(for: key), privacy: .public): \(reason, privacy: .public)"
         )
         tunnel.channel.notifyDisconnected(reason: reason)
         guard notifyOwner else { return }
@@ -2063,7 +2064,7 @@ private extension NetworkPairSession {
         } catch {
             guard !Task.isCancelled else { return }
             logger.debug(
-                "recipe transfer acceptor ended for \(self.peerLabel(for: key), privacy: .public)"
+                "pair transfer acceptor ended for \(self.peerLabel(for: key), privacy: .public)"
             )
         }
     }

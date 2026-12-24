@@ -33,7 +33,7 @@ public protocol ProximityHost: AnyObject {
     ///
     /// **No default, because what a device is called is a platform fact**, and ProximityKit reads
     /// none: a host that supplies none fails to compile. The name goes on the air before any identity
-    /// is verified (the recipe radio's unauthenticated TXT `name`), so it must never identify the
+    /// is verified (the pair radio's unauthenticated TXT `name`), so it must never identify the
     /// person. On iPhone and iPad, `UIDevice.current.name` is the generic model name ("iPhone") for an
     /// app without the user-assigned-device-name entitlement, and Fernlet's app answers it in
     /// `ProximityHostAdapter.swift`. On a Mac every system source of the device's name is the user's

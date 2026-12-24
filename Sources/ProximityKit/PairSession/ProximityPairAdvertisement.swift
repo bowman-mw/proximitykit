@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - ProximityPairAdvertisement
 
-/// What the pair session's radio (the recipe-share radio) publishes in its Bonjour TXT record, and
+/// What the pair session's radio (the pair radio) publishes in its Bonjour TXT record, and
 /// what it believes reading one back — as pure functions over `[String: String]`, so the whole
 /// vocabulary settles at tier 1.
 ///

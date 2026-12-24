@@ -48,6 +48,8 @@ change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, s
   line. ProximityKit's own list of word pairs is gone.
 - **How long a tap's question waits and how near shows are the app's, within limits**: `ProximityTapRendezvousProfile`
   gains `questionSeconds` (15 to 300; it was 120) and `closeDistanceMeters` (1 to 10; it was 3).
+- **`CoachVerificationCeremony` is `ProximityPeerVerificationCeremony`**, the QR ceremony of any session with one peer,
+  every rule and audit event as it was. The pair radio's error and log sentences say "pair", not "recipe".
 - `ProximityCommitDetector`'s initializer is `init(hold:)`.
 - **What goes wrong inside a mesh is a reason, not an English sentence.** `MeshNetworkManager.meshProblem`, a
   `MeshSessionProblem`, replaces `meshError`; `clearMeshProblem()` dismisses it. An app that wrote its own sentences into
@@ -61,6 +63,8 @@ change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, s
 
 ### Removed
 
+- **The foreground anchor**: `ProximityForegroundAnchoring` and `ProximityCoordinator`'s `foregroundAnchor:` parameter. It
+  did nothing in any build.
 - **What only one app used**: `ProtectedSidecar` with `SidecarSeal`, `ProximityTrustStore` and `FriendsDiscoveryEntry`
   are that app's files now. ProximityKit asked none of them anything. The 0.1.0 fixture of a sidecar stays in the folder.
 - `ProximityCommitDetector.commitDistanceMeters` and `.commitDwellSeconds`. An app that draws "close enough" asks its

@@ -213,7 +213,7 @@ public nonisolated struct VerifyResponsePayload: Codable, Equatable, Sendable {
 /// and the exact byte layout the displayer signs.
 ///
 /// Shared by both ceremony implementations (`MeshNetworkManager`'s slot-bound flow and
-/// ``CoachVerificationCeremony``) so their transcripts can never diverge. The transcript has no
+/// ``ProximityPeerVerificationCeremony``) so their transcripts can never diverge. The transcript has no
 /// length prefixes, which is why `isWellFormedChallenge` is mandatory before anything is signed
 /// with the long-term identity key. Its label is the host namespace's
 /// `purposes.signature.proximityQRResponseV1` since plan step A0.2.5.

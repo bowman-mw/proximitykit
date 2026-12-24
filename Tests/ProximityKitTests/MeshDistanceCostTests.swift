@@ -53,7 +53,7 @@ struct MeshDistanceCostTests {
                 coordinator: ProximityCoordinator(
                     identity: IdentityService(keychainService: "test.distance-cost.seat.\(UUID().uuidString)"),
                     transport: MockMultipeerTransport(), ranging: MockRangingProvider(), inspector: nil,
-                    replayCache: ReplayCache(), foregroundAnchor: nil, displayName: "Local", timeoutSeconds: 0
+                    replayCache: ReplayCache(), displayName: "Local", timeoutSeconds: 0
                 ),
                 peer: PeerHandle(
                     id: UUID(), displayHint: "Seat", discoveryInfo: ["v": "1"],
@@ -227,7 +227,7 @@ struct MeshDistanceCostTests {
             try remote.ensureProvisioned()
             coordinator = ProximityCoordinator(
                 identity: local, transport: transport, ranging: ranging, inspector: nil,
-                replayCache: ReplayCache(), foregroundAnchor: nil, displayName: "Local", timeoutSeconds: 0,
+                replayCache: ReplayCache(), displayName: "Local", timeoutSeconds: 0,
                 now: { [clock] in clock.now }
             )
             peer = PeerHandle(

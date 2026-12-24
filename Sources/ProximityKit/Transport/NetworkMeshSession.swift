@@ -1345,7 +1345,7 @@ nonisolated enum ProximityQUICParameters {
     /// back as 1, then 0, after its first two connections, each closed and ended before the next dial;
     /// the third and fourth were never handed over, and the third's dialer, watched for 30 s, never
     /// became ready and never failed. With no limit every dial was handed over. Until 0.1.1 each
-    /// radio set a finite one here (the mesh `MeshLinkTable.maxConcurrentLinks`, 8; the recipe radio
+    /// radio set a finite one here (the mesh `MeshLinkTable.maxConcurrentLinks`, 8; the pair radio
     /// its one tunnel plus its two pending places, 3; presence its four tunnels), so each went deaf
     /// after that many inbound connections since its listener was last built (refused, failed and
     /// ended ones included) until a start, resume, republish or epoch boundary built it again.

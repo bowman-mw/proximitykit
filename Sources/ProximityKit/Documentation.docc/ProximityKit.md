@@ -81,24 +81,9 @@ continuation half. Item 6 added the one narrow READ beside them,
 monotonic elapsed seconds, this run's ceiling budget and the connected-friend count, nil when no
 ceiling is armed. It is not a field on ``MeshSessionPollReport`` because that value says what one
 poll DID and exists only on a tick, while the app reads this at two sites — the submission, whose
-request subtitle carries the count, and the tick, whose progress bar carries the fraction. Item 6
-also stopped the mesh raising ``ProximityForegroundAnchor``'s Live Activity at all: a continued mesh
-presents the system's own continued-processing card, §14 forbids the duplicate, and the mesh seats
-up to five coordinators — so the mesh path was ATTEMPTING one `Activity.request` per committed slot.
-None of those could render, which is the honest reason the suppression is unconditional and costs a
-person nothing: the proximity activity's attributes type, `ProximityConnectionActivityAttributes`,
-was internal to this module and no widget in `App/FernletWidgets` declares an `ActivityConfiguration`
-for it, so each request either threw (audited) or made an activity nothing draws while spending the
-per-app Live Activity ceiling. **P9 item 5 then took the decision item 6 deferred** — the 1:1
-recipe-share and presence anchors were RETIRED, not given a widget. The ActivityKit conformer is
-deleted and ``ProximityCoordinator``'s default anchor is `NoopProximityForegroundAnchor`
-unconditionally on every platform, which is what the three shipping sites that omit the argument now
-get. Nothing in the app requests a proximity Live Activity; ``ProximityForegroundAnchoring`` survives
-as the seam a future widget would conform and the one tests inject through, and the once-per-launch
-orphan reaper is untouched — the only code that names the attributes type, which is why that type
-outlives its requester. Since plan step A0.6 the reaper and the attributes type are the app's
-(`ProximityLiveActivityReaper`, in `App/Fernlet/ProximityLiveActivityReaper.swift`), unchanged in
-behaviour, so this module holds no ActivityKit code.
+request subtitle carries the count, and the tick, whose progress bar carries the fraction. This module
+raises no Live Activity and holds no ActivityKit code: a continued mesh has the system's own card, and
+the foreground anchor, a seam that did nothing in any build after P9 item 5, left at 0.5.0.
 All three resolve the display name they advertise the same way
 (host preference, else the host's fallback name, Fernlet's device name), and the peer-supplied
 names that reach chat, hearts, vouches, and the keep-as-friend rows pass one sanitize-or-floor coercion
@@ -1380,7 +1365,7 @@ rows, every signature verifies under its label through the verifiers a receiver 
 with the keys the rows hold, the routed store's delivery map restores in its frozen spelling, the
 deterministic encodings and the verification transcripts re-encode byte for byte, today's
 ``ProximityVerifyQR/makeURL(identity:now:)`` writes the QR a 0.1.0 scanner reads and today's
-``CoachVerificationCeremony`` challenges 0.1.0's QR, accepts a response signed over 0.1.0's transcript
+``ProximityPeerVerificationCeremony`` challenges 0.1.0's QR, accepts a response signed over 0.1.0's transcript
 and signs that transcript, the layout read from the fixture, each verification payload holds every key
 and value 0.1.0 wrote (a fresh nonce or signature aside, and a key added since is an addition), the
 derived ids (epoch, chunk and receipt ids, the content and chunk hashes, the membership and routed
@@ -2088,13 +2073,6 @@ Each connection's provider is its host's (``ProximityHost/makeProximityRangingPr
 - ``RangingState``
 - ``RangingPeerRemoval``
 
-### Foreground anchor
-
-- ``ProximityForegroundAnchoring`` — the seam. Since P9 item 5 its only shipping conformer is the
-  no-op, which is ``ProximityCoordinator``'s unconditional default: the app raises no proximity Live
-  Activity, because no widget ever declared an `ActivityConfiguration` for its attributes. The
-  launch-time reaper of the activities earlier builds stranded is the app's since plan step A0.6.
-
 ### Trust and verification
 
 The session trust policies, the coach session contract, the keep-as-friend review and the trainer
@@ -2109,7 +2087,7 @@ into the `TrainerAuditEvent` the vault keeps). The vault is not itself a policy.
 
 - ``ProximityTrustPolicy``
 - ``ProximitySessionAudit``
-- ``CoachVerificationCeremony``
+- ``ProximityPeerVerificationCeremony``
 - ``ProximityVerifyQR``
 - ``ProximityVerifySignature``
 - ``VerifyChallengePayload``
