@@ -122,7 +122,7 @@ public nonisolated struct ProximityNamespace: Hashable, Sendable {
     ///
     /// Goldens and prefix checks iterate this; they never scan source.
     public var labelRows: [LabelRow] {
-        family.purposes.labelRows(under: Self.purposesPath)
+        family.labelRows
     }
 
     // MARK: - LabelRow

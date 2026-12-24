@@ -17,7 +17,9 @@ not held.
 ## 0.5.0 — unreleased
 
 ProximityKit's own choices about what an app's connections do become the app's, so y moves. **No wire or on-disk
-change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, so it adds no fixture folder.
+change to anything 0.4.x has; 0.4.x and 0.5.0 phones meet on every radio.** The hosted session is a new radio of its
+own, off unless a family states it, and writes nothing to disk but the files an app accepts. No new on-disk format, so
+no fixture folder.
 
 ### Changed
 
@@ -71,6 +73,21 @@ change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, s
 
 ### Added
 
+- **The hosted session.** One device lists a name and a number, one other finds it and joins:
+  `ProximityHostedSession` and `ProximityGuestSession`, and the `ProximityHostedPair` both hold. There are no
+  identities and nothing to set up. The join commits to a throwaway key before either side shows its own, and
+  gives both people the same six digits to compare and both apps the same binding value to sign in a later
+  pairing step; everything after it is sealed. The listing is withdrawn once someone is in. After a drop only
+  the same guest gets back in, by a secret that lives in memory. A dial follows a listing that is replaced
+  under it, and a listener that dies while the app is away is back when the app says it is active again.
+  A host answers at most ten joins that are then broken off, and a guest gives up after ten such dials
+  (`ProximityHostedError.tooManyUnfinishedJoins`), so nobody can try numbers until two match.
+- **Large files over a hosted session,** disk to disk in 1 MiB pieces: the receiving app is asked first, a drop
+  carries on from the last whole piece, and a file whose SHA-256 is wrong is deleted. A device that locks a
+  protected file in the middle only holds the transfer, on both sides.
+- **`ProximityNamespace.Family.hostedSession`,** an optional group, nil by default: a radio and four labels,
+  judged for soundness and collisions with all the others. An app that uses it also lists the group's service
+  type under `NSBonjourServices`.
 - **A mesh is optional.** An app that runs none states none of it: `ProximityNamespace`'s `Signature`, `KeyDerivation`,
   `AEAD`, `Purposes`, `Radios` and `Vocabulary` each gain an initializer without the mesh's part. `Family.hasMesh` says
   which kind it is, and `Radios.mesh`, `Radios.meshHeartbeat` and the vocabulary's `mesh`, `routedTypes` and

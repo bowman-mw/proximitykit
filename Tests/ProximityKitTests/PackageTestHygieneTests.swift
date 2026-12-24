@@ -2118,9 +2118,12 @@ import Testing
     /// and presence's steps of coming up); 151 → 152 for `MeshDistanceCostTests` (what a reading costs a hangout);
     /// 152 → 153 for `PairAdvertisedFeaturesTests` (what a pair profile says it takes, 2026-12-18).
     /// RAISED after 0.4.0 (2026-12-19): 153 → 154 for `ClockDifferenceTests` (envelope expiry between two clocks).
+    /// RAISED for the hosted session (2026-12-24): 158 → 167 for `HostedFilePiecesTests`, `HostedJoinTests`,
+    /// `HostedListingTests`, `HostedLockedFileTests`, `HostedPairTransferTests`, `HostedSealTests`, `HostedSessionAttackTests`, `HostedSessionPublicAPITests` and
+    /// `HostedSessionRuleTests` (one device lists, one joins, sealed messages and large files).
     /// A suite added, moved out or deleted changes it in the same commit,
     /// argued and measured; a deletion lowers it only with the retirement argued.
-    static let measuredInventoryRows = 158
+    static let measuredInventoryRows = 167
 
     /// The MEASURED sum of the rows' declared tests (rule I7). MEASURED at ProximityKit plan step A1.1.13
     /// (2026-10-14): 173 at A1.1.10 + this suite's 6. RAISED at A1.1.14 (2026-10-14): 179 → 185, for
@@ -2200,8 +2203,9 @@ import Testing
     /// (0 -> 3).
     /// MOVED at 0.5.0's review fixes (2026-12-24): tests 1115 -> 1121, suites 158 -> 158, for ConnectionPolicyTests (9
     /// -> 15).
+    /// RAISED at 0.5.0's hosted session (2026-12-24): 1121 → 1195 for its nine suites' 74.
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1121
+    static let measuredDeclaredTests = 1195
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three

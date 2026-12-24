@@ -11,10 +11,12 @@ use it too.
 ProximityKit moves data only over local radios, between devices that are physically together. Each
 device has its own Ed25519 and X25519 key pairs. Every transfer travels in a signed envelope that is
 checked (signature, expiry, recipient, replay, and sealing for sensitive payloads) before any handler
-sees it. On top of that it has:
+sees it; a hosted session, which has no identities, seals every byte under keys of its own instead. On top of that it has:
 
 - a friend mesh, with membership, epoch keys and routed delivery, whose features the host app plugs in;
 - a one-to-one pair session, for sending something to one person in the room;
+- a hosted session, where one device lists a name and a number and one other joins it, with nothing set
+  up beforehand: sealed messages and large files both ways, and a way back in after a drop;
 - a presence radio, which advertises under an unlinkable name that changes every epoch;
 - distance over NearbyInteraction (UWB) where the host provides it.
 
@@ -39,6 +41,10 @@ The tests build in Debug only. ProximityKit's keychain test door, the slot its t
 in-memory keychain, exists only under `#if DEBUG`, so `swift test -c release` does not compile.
 `swift build -c release` builds the library alone and works. With Xcode, the scheme is
 `ProximityKit`, on a Mac (`-destination 'platform=macOS'`) or on an iOS simulator.
+
+`HostedSessionPublicAPITests` opens a real listener and connects to it on the same machine. With the
+Mac's firewall on, macOS asks once for each test runner (`swiftpm-testing-helper`, `xctest`) whether it
+may accept incoming connections; until it is allowed, that suite's six connecting tests fail.
 
 The test target is unhosted: no app and no keychain entitlement. Its support folder,
 `Tests/ProximityKitTests/TestSupport`, installs an in-memory keychain store and an audit sink, and gives
@@ -179,7 +185,7 @@ script in `Scripts/` that uses only the standard library. You can run one locall
   owns persistence. Comments may name any of them. None has an exception: one would be a permit
   row in the script, with the reason it is safe, argued in review.
 - `local-link-scan.py` checks that the local network API appears only in the three radio files in
-  `Sources/ProximityKit/Transport/`, and never in the example app, which reaches the radios only
+  `Sources/ProximityKit/Transport/` and the hosted session's one, and never in the example app, which reaches the radios only
   through the package.
 - `manifest-scan.py` checks that `Package.swift` has no unsafe flags and no warnings setting, that
   its one resource is the test target's fixture folder, copied whole (`.copy("Fixtures")`), and that

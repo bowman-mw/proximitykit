@@ -3,8 +3,9 @@
 //
 // The rules a namespace is judged by: alone, once, when it is built (`soundness`), and against
 // another app's namespace (`familyCollisions(with:)`, `installationCollisions(with:)`). Every loop runs
-// over the namespace's fixed shape — at most 39 protocol labels, three radios, three keychain
-// services, four storage names, forty-one vocabulary fields and the routed types the host listed — or over one value whose length a guard
+// over the namespace's fixed shape — at most 39 protocol labels and a hosted session's four, three
+// radios and a hosted session's one, three keychain services, four storage names, forty-one vocabulary
+// fields and the routed types the host listed — or over one value whose length a guard
 // has already bounded, or a string, token list or feature group the host wrote (its declared feature
 // labels are judged beside the protocol's).
 
@@ -80,8 +81,8 @@ nonisolated extension ProximityNamespace {
     ///   - installation: The installation to judge.
     /// - Returns: ``Soundness/sound``, or every violation in rule order.
     static func judge(family: Family, installation: Installation) -> Soundness {
-        var violations = labelViolations(family.purposes.labelRows(under: purposesPath))
-        violations += radioViolations(family.radios)
+        var violations = labelViolations(family.labelRows)
+        violations += radioViolations(family)
         if !isWellFormedURLScheme(family.verifyQR.urlScheme) {
             violations.append(.malformedURLScheme)
         }
@@ -130,8 +131,9 @@ nonisolated extension ProximityNamespace {
         var violations = rows
             .filter { !isWellFormedLabel($0.purpose.data) }
             .map { Violation.malformedLabel(field: $0.field) }
-        // R2: every unordered pair once, over at most 39 protocol labels plus the feature labels the
-        // host declared: n(n−1)/2 comparisons, 741 for 39 alone and 820 with Fernlet's two salts.
+        // R2: every unordered pair once, over at most 39 protocol labels, a hosted session's
+        // four and the feature labels the host declared: n(n−1)/2 comparisons, 741 for 39 alone and
+        // 820 with Fernlet's two salts.
         for (index, row) in rows.enumerated() {
             for other in rows.dropFirst(index + 1) {
                 guard let violation = labelPairViolation(row, other) else { continue }
@@ -176,13 +178,13 @@ nonisolated extension ProximityNamespace {
     /// Radios: every service type and ALPN well-formed, the service types distinct, the ALPNs distinct,
     /// and the heartbeat well-formed.
     ///
-    /// - Parameter radios: The family's radios.
+    /// - Parameter family: The family, its hosted session's radio judged after its three others.
     /// - Returns: Each radio's malformed values in radio order, then duplicate service types, duplicate
     ///   ALPNs, and the heartbeat.
-    private static func radioViolations(_ radios: Radios) -> [Violation] {
+    private static func radioViolations(_ family: Family) -> [Violation] {
         var violations: [Violation] = []
-        // R2: at most three radios.
-        for (serviceType, alpn) in zip(radios.serviceTypeFields, radios.alpnFields) {
+        // R2: at most three radios, and the hosted session's.
+        for (serviceType, alpn) in zip(family.serviceTypeFields, family.alpnFields) {
             if !isWellFormedServiceType(serviceType.value) {
                 violations.append(.malformedServiceType(field: serviceType.field))
             }
@@ -190,9 +192,9 @@ nonisolated extension ProximityNamespace {
                 violations.append(.malformedALPN(field: alpn.field))
             }
         }
-        violations += duplicatePairs(radios.serviceTypeFields, Violation.duplicateRadioValue(field:otherField:))
-        violations += duplicatePairs(radios.alpnFields, Violation.duplicateRadioValue(field:otherField:))
-        if let heartbeat = radios.meshHeartbeat, !isWellFormedHeartbeat(heartbeat) {
+        violations += duplicatePairs(family.serviceTypeFields, Violation.duplicateRadioValue(field:otherField:))
+        violations += duplicatePairs(family.alpnFields, Violation.duplicateRadioValue(field:otherField:))
+        if let heartbeat = family.radios.meshHeartbeat, !isWellFormedHeartbeat(heartbeat) {
             violations.append(.malformedHeartbeat)
         }
         return violations
@@ -518,8 +520,8 @@ nonisolated extension ProximityNamespace {
         let scheme = (field: "family.verifyQR.urlScheme", value: family.verifyQR.urlScheme.lowercased())
         let otherScheme = (field: scheme.field, value: other.family.verifyQR.urlScheme.lowercased())
         var collisions = Self.labelCollisions(labelRows, other.labelRows)
-        collisions += Self.equalPairs(radios.serviceTypeFields, otherRadios.serviceTypeFields)
-        collisions += Self.equalPairs(radios.alpnFields, otherRadios.alpnFields)
+        collisions += Self.equalPairs(family.serviceTypeFields, other.family.serviceTypeFields)
+        collisions += Self.equalPairs(family.alpnFields, other.family.alpnFields)
         collisions += Self.equalPairs(radios.heartbeatFields, otherRadios.heartbeatFields)
         collisions += Self.equalPairs([scheme], [otherScheme])
         return collisions
@@ -558,8 +560,8 @@ nonisolated extension ProximityNamespace {
     /// - Returns: The overlaps, in `mine`-then-`theirs` order.
     private static func labelCollisions(_ mine: [LabelRow], _ theirs: [LabelRow]) -> [Collision] {
         var collisions: [Collision] = []
-        // R2: bounded by the two label lists, each at most 39 protocol labels plus the feature labels
-        // its host declared: one list's length times the other's.
+        // R2: bounded by the two label lists, each at most 39 protocol labels, a hosted
+        // session's four and the feature labels its host declared: one list's length times the other's.
         for own in mine {
             for other in theirs {
                 guard let kind = overlap(own.purpose.data, other.purpose.data) else { continue }
@@ -587,7 +589,7 @@ nonisolated extension ProximityNamespace {
         _ theirs: [(field: String, value: Value)]
     ) -> [Collision] {
         var collisions: [Collision] = []
-        // R2: bounded by the two fixed lists, at most three values each.
+        // R2: bounded by the two fixed lists, at most four values each.
         for own in mine {
             for other in theirs where own.value == other.value {
                 collisions.append(Collision(field: own.field, otherField: other.field, kind: .equal))

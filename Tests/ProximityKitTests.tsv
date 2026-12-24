@@ -17,6 +17,15 @@ EphemeralMeshTLSIdentityTests	NetworkMeshTransportTests.swift	5
 ExampleNamespaceTests	ExampleNamespaceTests.swift	5
 FakePeerTransportTests	PeerTransportNeutralityTests.swift	10
 FernletFeatureGoldenTests	FernletFeatureGoldenTests.swift	2
+HostedFilePiecesTests	HostedFilePiecesTests.swift	6
+HostedJoinTests	HostedJoinTests.swift	7
+HostedListingTests	HostedListingTests.swift	6
+HostedLockedFileTests	HostedLockedFileTests.swift	8
+HostedPairTransferTests	HostedSessionRuleTests.swift	9
+HostedSealTests	HostedJoinTests.swift	5
+HostedSessionAttackTests	HostedSessionAttackTests.swift	13
+HostedSessionPublicAPITests	HostedSessionPublicAPITests.swift	7
+HostedSessionRuleTests	HostedSessionRuleTests.swift	13
 IdentityProvisioningReadTests	IdentityProvisioningReadTests.swift	1
 IdentityServiceTests	IdentityServiceTests.swift	16
 JoinMessageTests	JoinMessageTests.swift	3

@@ -345,9 +345,13 @@ jobs:
     # (0 -> 3).
     # MOVED at 0.5.0's review fixes (2026-12-24): tests 1115 -> 1121, suites 158 -> 158, for ConnectionPolicyTests (9
     # -> 15).
+    # RAISED 1121 -> 1195 and 158 -> 167 at 0.5.0's hosted session (2026-12-24), for its nine NEW suites
+    # (HostedFilePiecesTests 6, HostedJoinTests 7, HostedListingTests 6, HostedLockedFileTests 8, HostedPairTransferTests 9,
+    # HostedSealTests 5, HostedSessionAttackTests 13, HostedSessionPublicAPITests 7, HostedSessionRuleTests 13).
+    # ARITHMETIC CHECK: 1121 + 74 = 1195 and 158 + 9 = 167.
     env:
-      MIN_TESTS: 1121
-      MIN_SUITES: 158
+      MIN_TESTS: 1195
+      MIN_SUITES: 167
     steps:
       - uses: actions/checkout@v4
 

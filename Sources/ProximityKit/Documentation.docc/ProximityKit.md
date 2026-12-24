@@ -2061,6 +2061,92 @@ introduction (a reused nonce, a flipped signature bit) or adds keys to the roste
 every switch can only cause a *refusal* that would not otherwise happen, never an admission. In a
 Release build the environment-reading half is compiled out entirely.
 
+### The hosted session
+
+``ProximityHostedSession`` lists one device under a name and a number; ``ProximityGuestSession`` browses,
+and dials the row its person picks. Each has a ``ProximityHostedPair`` for messages and files. It is for two
+devices that have never met and share no identity: it uses no ``IdentityService``, no
+``ProximityIdentityEnvelope`` and no trust policy, and runs on a radio and labels of its own,
+``ProximityNamespace/HostedSession``, which a family declares or leaves nil. Without that group, or on a
+namespace that is not sound, a session refuses to start.
+
+**The listing** holds a version, a random id, the name and the number, and no key or fingerprint. The app
+picks the number or asks for a drawn one. Anyone can list any name and number, so a row says nothing about
+whose device it is; the comparison below does.
+
+**The join commits first.** The guest sends a hash over its throwaway X25519 key and a random value; the
+host answers with its own key and random value; only then does the guest reveal, and a reveal that does not
+match is refused. The secret comes from the key agreement and the whole transcript, listing included. A
+device in the middle must therefore choose its keys before it can see what the numbers would be, and the
+six digits of ``ProximityHostedPair/checkNumber`` match on the two screens only by a one in a million
+chance. It gets more than one try, because it can work out a join's number before it finishes and break
+off. So each side counts the joins that were answered and not finished, those under way included, and stops
+at ten: the host leaves the air as ``ProximityHostedError/tooManyUnfinishedJoins`` until its app starts it
+again, and the guest refuses to dial until its app stops browsing and starts again. Against one dial that
+is a chance of one in 100,000; against a person who dials ten times over, all broken off, one in 10,000. A
+stranger can use the ten up to end an open session, which is the price of the count. Until two people have
+compared them, an app does not know whom it joined. ``ProximityHostedPair/binding`` is 32 bytes from the
+same secret for a later pairing step to sign.
+
+**Everything after the join is sealed** by `HostedSeal`. TLS here accepts any certificate and protects
+nothing by itself. There is one key a direction, fresh for each connection; the nonce is the stream and a
+counter, so a repeated, missing or moved frame does not open; the stream and the frame's kind are
+authenticated. A length is held to its ceiling before one byte of the frame is read.
+
+**Who is in.** The first guest whose join is complete and whose first sealed frame has opened. The listing
+is withdrawn at that moment and anyone else at the door is refused, for good: a connection is only ever let
+in through the listing it came in on. Four may be at the door at once, and one that says nothing makes
+room. ``ProximityHostedSession/admitAnother()`` ends the pair and lists again under the same name and
+number.
+
+**After a drop** the host lists a mark only its guest can recognize, without name or number. Only the
+holder of the secret returns, under fresh keys. The secret is in memory alone: an app that is ended has
+lost it. A goodbye ends the pair for good. Silence for ten seconds is a drop; each side sends a beat every
+two. Anyone can list a copy of the mark's listing, so the guest tries each in turn and never breaks a try
+off while its listing is there.
+
+**A listing that goes away under a dial** is replaced by the one new listing with the same name and number,
+at once, and only once it has gone; with none within two seconds the dial ends as
+``ProximityGuestEnd/listingWithdrawn``. **A listener that dies** is started again up to three times, and
+again when the app calls ``ProximityHostedSession/appBecameActive()``, with the same phase, number and
+secret. The guest has the same method. An app calls both whenever it becomes active; this module reads no
+app lifecycle.
+
+**Files** go disk to disk in pieces of 1 MiB with one in memory, each try on a stream of its own. The
+receiving app gets a ``ProximityFileOffer`` and answers with a ``ProximityFileDestination`` of its own
+choosing or refuses; the offered name is a token that can never be a path. After a drop a file carries on
+from its last whole piece. The whole is checked against its SHA-256 before it appears at the destination,
+and a wrong one is deleted. A send that waits when its connection drops never returns, so nothing waits for
+it: each try has a number, and a late one is ignored. A stream that arrives before a side takes streams is
+lost, so the guest takes them from the start of a connection and holds them until its join is done.
+
+**A device that locks** makes files under complete protection unreadable and unwritable until it is unlocked.
+Either side then holds the transfer and tells the other, which holds it too; both show
+``ProximityFileTransfer/State/waiting``, and nothing that is here is deleted. The side that held it tries again
+three times, a second apart, and starts over with each piece that moves, each return after a drop and each
+`appBecameActive()`. It is told apart by the error, not permitted, on a file whose protection locks: a full
+disk, a missing folder, a taken destination or a file with other permissions still ends the transfer. This has
+been tested with a made-up file system only: a locked device of each kind still has to confirm it.
+
+**Limits.** ``ProximityHostedLimits`` and ``ProximityGuestPatience`` are the app's, under ceilings it cannot
+raise (256 KiB a message, 4 GiB a file). All wording is the app's: states and errors carry no text for a
+person.
+
+- ``ProximityHostedSession``
+- ``ProximityGuestSession``
+- ``ProximityHostedPair``
+- ``ProximityHostedListing``
+- ``ProximityHostedNumber``
+- ``ProximityHostedLimits``
+- ``ProximityGuestPatience``
+- ``ProximityGuestEnd``
+- ``ProximityHostedError``
+- ``ProximityHostedRoute``
+- ``ProximityFileOffer``
+- ``ProximityFileAnswer``
+- ``ProximityFileDestination``
+- ``ProximityFileTransfer``
+
 ### Ranging
 
 Each connection's provider is its host's (``ProximityHost/makeProximityRangingProvider()``, no default):
