@@ -2154,8 +2154,8 @@ to find out cannot be opened again either. Refused with the device unlocked, it 
 tries as ``ProximityFileTransfer/Failure/notPermitted``: a Mac may never grant complete protection, and
 less than the app asked for is never taken in its place. A full disk, a missing folder, a taken destination
 or a file with other permissions ends the transfer at once. Every refusal is logged as
-`hosted.file.stepFailed`, with its error's domain and code. A made-up file system has shown all this, and a
-Mac with its screen locked the error; a locked iPhone still has to confirm it.
+`hosted.file.stepFailed`, with its error's domain and code. A made-up file system has shown all this. An
+iPhone locked while it received has shown the hold, and the file carrying on once it was unlocked.
 
 **An app that is ended while it receives** leaves the unfinished file behind. ProximityKit cannot remove it
 safely, since it knows neither the folder nor whether another process is receiving there, so the app does,
