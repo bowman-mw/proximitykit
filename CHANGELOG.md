@@ -32,7 +32,8 @@ accepts, so it adds no fixture folder.
   A host answers at most ten joins that are then broken off, and a guest gives up after ten such dials
   (`ProximityHostedError.tooManyUnfinishedJoins`), so nobody can try numbers until two match.
 - **Large files over a hosted session,** disk to disk in 1 MiB pieces: the receiving app is asked first, a drop
-  carries on from the last whole piece, and a file whose SHA-256 is wrong is deleted.
+  carries on from the last whole piece, and a file whose SHA-256 is wrong is deleted. A device that locks a
+  protected file in the middle only holds the transfer, on both sides.
 - **`ProximityNamespace.Family.hostedSession`,** an optional group, nil by default: a radio and four labels,
   judged for soundness and collisions with all the others. An app that uses it also lists the group's service
   type under `NSBonjourServices`.

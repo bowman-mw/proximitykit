@@ -99,7 +99,9 @@ public nonisolated struct ProximityFileTransfer: Identifiable, Equatable, Sendab
         case asking
         /// Bytes are moving.
         case moving
-        /// The connection dropped; it carries on when the other device is back.
+        /// It carries on later: the connection dropped, and it waits for the other device; or one of the
+        /// devices is locked and keeps the file locked too, and it waits for that device's app to call its
+        /// session's `appBecameActive()`.
         case waiting
         /// Every byte is here and the whole file is being checked.
         case checking

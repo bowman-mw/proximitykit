@@ -157,8 +157,9 @@ public final class ProximityHostedSession {
     }
 
     /// Tells the session its app is in front again. A listener that died while the app was away comes
-    /// back as it was: the same phase, number and secret.
+    /// back as it was: the same phase, number and secret. Files the device had locked go on.
     public func appBecameActive() {
+        pair.carryLockedFilesOn()
         guard listing != nil else { return }
         relistsLeft = HostedRetry.maximum
         guard listener == nil else { return }

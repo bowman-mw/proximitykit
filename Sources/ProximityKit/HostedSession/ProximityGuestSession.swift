@@ -187,8 +187,10 @@ public final class ProximityGuestSession {
         link.end(.lost("dropped on purpose"))
     }
 
-    /// Tells the session its app is in front again. A browse that died while the app was away comes back.
+    /// Tells the session its app is in front again. A browse that died while the app was away comes back,
+    /// and files the device had locked go on.
     public func appBecameActive() {
+        pair.carryLockedFilesOn()
         guard needsBrowse else { return }
         browsesLeft = HostedRetry.maximum
         syncBrowse()

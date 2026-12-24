@@ -19,7 +19,8 @@ FernletFeatureGoldenTests	FernletFeatureGoldenTests.swift	2
 HostedFilePiecesTests	HostedFilePiecesTests.swift	6
 HostedJoinTests	HostedJoinTests.swift	7
 HostedListingTests	HostedListingTests.swift	6
-HostedPairTransferTests	HostedSessionRuleTests.swift	8
+HostedLockedFileTests	HostedLockedFileTests.swift	8
+HostedPairTransferTests	HostedSessionRuleTests.swift	9
 HostedSealTests	HostedJoinTests.swift	5
 HostedSessionAttackTests	HostedSessionAttackTests.swift	13
 HostedSessionPublicAPITests	HostedSessionPublicAPITests.swift	7

@@ -11,6 +11,8 @@
 // A send that is waiting when its connection drops never returns and never throws, cancelled or not. So
 // nothing here waits for one: each try holds a number, a drop moves the number on, and a try whose number
 // is old changes nothing when it does come back.
+//
+// A file the device has locked is held, not ended: see ProximityHostedPair+Locked.swift.
 
 import Foundation
 
@@ -19,18 +21,24 @@ import Foundation
 /// A file this device sends. Letting go of it gives up its try.
 final class HostedOutgoingFile {
     /// Where it is.
-    let url: URL
+    let place: HostedFilePlace
     /// What is offered; nil until its SHA-256 is known.
     var offer: ProximityFileOffer?
     /// The number of the latest try. Only that one may change anything.
     var attempt = 0
     /// How often in a row a try broke while its connection held and nothing moved.
     var brokenTries = 0
+    /// Whether this device has locked it.
+    var isHeldHere = false
+    /// Whether the other device has locked its copy.
+    var isHeldThere = false
+    /// How often in a row it was found locked here with nothing moving.
+    var lockedTries = 0
     /// The try, or the hashing before the first.
     var task: Task<Void, Never>?
 
-    /// The file at `url`, not hashed yet.
-    init(url: URL) { self.url = url }
+    /// The file at `place`, not hashed yet.
+    init(at place: HostedFilePlace) { self.place = place }
 
     deinit { task?.cancel() }
 }
@@ -47,6 +55,10 @@ struct HostedIncomingFile {
     var attempt = 0
     /// What is here so far; nil until the app said yes.
     var file: HostedPartialFile?
+    /// Whether this device has locked it.
+    var isHeld = false
+    /// How often in a row it was found locked with nothing moving.
+    var lockedTries = 0
 }
 
 // MARK: - Sending
@@ -58,6 +70,8 @@ public extension ProximityHostedPair {
 
     /// Offers a file to the other device and sends it once that device's app says yes. It carries on by
     /// itself after a drop, for as long as the pair lasts. The file must stay as it is until it is over.
+    /// While the device keeps a protected file locked, on either side, the transfer is
+    /// ``ProximityFileTransfer/State/waiting``; the session's `appBecameActive()` takes it on.
     ///
     /// - Parameters:
     ///   - url: The file, which this app can read.
@@ -75,11 +89,9 @@ public extension ProximityHostedPair {
         }
         guard outgoing.count < Self.maximumFilesAtOnce else { throw ProximityHostedError.tooManyWaiting }
         let id = UUID()
-        outgoing[id] = HostedOutgoingFile(url: url)
+        outgoing[id] = HostedOutgoingFile(at: HostedFilePlace(url, on: disk))
         add(ProximityFileTransfer(id: id, name: name, byteCount: byteCount, direction: .sending, state: .preparing))
-        outgoing[id]?.task = Task { [weak self] in
-            await self?.prepare(id, url: url, name: name, byteCount: byteCount)
-        }
+        startPreparing(id)
         return id
     }
 
@@ -100,14 +112,25 @@ extension ProximityHostedPair {
     /// The most bytes of an offer.
     static let offerCeiling = 1_024
 
+    /// Starts hashing a file.
+    func startPreparing(_ id: UUID) {
+        guard let file = outgoing[id], let transfer = files.first(where: { $0.id == id }) else { return }
+        change(id) { $0.state = .preparing }
+        file.task = Task { [weak self, place = file.place] in
+            await self?.prepare(id, at: place, name: transfer.name, byteCount: transfer.byteCount)
+        }
+    }
+
     /// Hashes the file, then offers it.
-    private func prepare(_ id: UUID, url: URL, name: String, byteCount: Int) async {
+    private func prepare(_ id: UUID, at place: HostedFilePlace, name: String, byteCount: Int) async {
         do {
-            let sha256 = try await HostedFilePieces.digest(of: url, byteCount: byteCount)
+            let sha256 = try await HostedFilePieces.digest(of: place, byteCount: byteCount)
             guard outgoing[id] != nil else { return }
             outgoing[id]?.offer = ProximityFileOffer(id: id, name: name, byteCount: byteCount, sha256: sha256)
             guard let link else { return change(id) { $0.state = .waiting } }
             startSending(id, over: link)
+        } catch HostedFileError.locked {
+            holdSending(id)
         } catch {
             guard outgoing[id] != nil else { return }
             endFile(id, .failed(.unreadable))
@@ -115,23 +138,28 @@ extension ProximityHostedPair {
     }
 
     /// Starts the next try at a file over `link`.
-    private func startSending(_ id: UUID, over link: HostedLink) {
+    func startSending(_ id: UUID, over link: HostedLink) {
         guard let file = outgoing[id], let offer = file.offer else { return }
         file.task?.cancel()
         file.attempt += 1
         let attempt = file.attempt
-        file.task = Task { [weak self, url = file.url] in
-            await self?.trySending(offer, from: url, attempt: attempt, over: link)
+        file.task = Task { [weak self, place = file.place] in
+            await self?.trySending(offer, from: place, attempt: attempt, over: link)
         }
         change(id) { $0.state = .asking }
     }
 
     /// One try, and what its end means.
-    private func trySending(_ offer: ProximityFileOffer, from url: URL, attempt: Int, over link: HostedLink) async {
+    private func trySending(
+        _ offer: ProximityFileOffer, from place: HostedFilePlace, attempt: Int, over link: HostedLink
+    ) async {
         do {
-            let state = try await sendRest(of: offer, from: url, attempt: attempt, over: link)
+            let state = try await sendRest(of: offer, from: place, attempt: attempt, over: link)
             guard outgoing[offer.id]?.attempt == attempt else { return }
             endFile(offer.id, state)
+        } catch HostedFileError.locked {
+            guard outgoing[offer.id]?.attempt == attempt else { return }
+            holdSending(offer.id)
         } catch HostedFileError.unreadable {
             guard outgoing[offer.id]?.attempt == attempt else { return }
             say(HostedFileStop(id: offer.id, reason: .unreadable))
@@ -143,13 +171,15 @@ extension ProximityHostedPair {
 
     /// Offers the file, sends what the other device does not have, and reads its verdict.
     private func sendRest(
-        of offer: ProximityFileOffer, from url: URL, attempt: Int, over link: HostedLink
+        of offer: ProximityFileOffer, from place: HostedFilePlace, attempt: Int, over link: HostedLink
     ) async throws -> ProximityFileTransfer.State {
+        // One that was locked is looked at before the other device is asked for its answer again.
+        if let tries = outgoing[offer.id]?.lockedTries, tries > 0 { try place.reader().close() }
         var stream = try await link.openStream()
         try await stream.send(.fileOffer, try JSONEncoder().encode(offer))
         let answer = try await stream.receive(ceiling: MemoryLayout<UInt64>.size)
         if answer.kind == .fileReceipt { return try Self.verdict(answer) }
-        if answer.kind == .fileRefused { return .failed(.refused) }
+        if answer.kind == .fileRefused { return Self.refusal(answer) }
         guard answer.kind == .fileGo, let offset = Self.offset(answer.payload, in: offer) else {
             throw HostedFileError.unexpected
         }
@@ -159,7 +189,7 @@ extension ProximityHostedPair {
             transfer.state = .moving
             transfer.bytesMoved = offset
         }
-        try await HostedFilePieces.send(url, from: offset, byteCount: offer.byteCount, on: &stream) { [weak self] in
+        try await HostedFilePieces.send(place, from: offset, byteCount: offer.byteCount, on: &stream) { [weak self] in
             await self?.sent($0, of: offer.id, attempt: attempt)
         }
         guard outgoing[offer.id]?.attempt == attempt else { throw HostedFileError.overtaken }
@@ -171,6 +201,7 @@ extension ProximityHostedPair {
     private func sent(_ position: Int, of id: UUID, attempt: Int) {
         guard outgoing[id]?.attempt == attempt else { return }
         outgoing[id]?.brokenTries = 0
+        outgoing[id]?.lockedTries = 0
         change(id) { $0.bytesMoved = position }
     }
 
@@ -202,6 +233,18 @@ extension ProximityHostedPair {
         return HostedFilePieces.wholeLength(of: offset, byteCount: offer.byteCount) == offset ? offset : nil
     }
 
+    /// Why a file was refused: for good a while ago, or by the app now.
+    private static func refusal(_ frame: HostedFrame) -> ProximityFileTransfer.State {
+        guard let byte = frame.payload.first, let reason = HostedFileStop.Reason(rawValue: byte) else {
+            return .failed(.refused)
+        }
+        switch reason {
+        case .canceled: return .failed(.canceledThere)
+        case .notStored: return .failed(.notStored)
+        case .unreadable, .paused, .ready: return .failed(.refused)
+        }
+    }
+
     /// What a receipt says.
     private static func verdict(_ receipt: HostedFrame) throws -> ProximityFileTransfer.State {
         guard receipt.kind == .fileReceipt, let answer = receipt.payload.first, receipt.payload.count == 1 else {
@@ -227,6 +270,9 @@ extension ProximityHostedPair {
             let offer = try JSONDecoder().decode(ProximityFileOffer.self, from: frame.payload)
             id = offer.id
             try await take(offer, on: &stream, over: link)
+        } catch HostedFileError.locked {
+            guard let id, self.link === link else { return }
+            holdReceiving(id)
         } catch HostedFileError.notStored {
             guard let id, incoming[id] != nil, self.link === link else { return }
             say(HostedFileStop(id: id, reason: .notStored))
@@ -255,8 +301,9 @@ extension ProximityHostedPair {
             endFile(offer.id, .failed(.refused))
             return try await stream.send(.fileRefused, isLast: true)
         }
-        let file = try incoming[offer.id]?.file ?? HostedPartialFile(for: destination, byteCount: offer.byteCount)
+        let file = try incoming[offer.id]?.file ?? HostedPartialFile(for: destination, byteCount: offer.byteCount, on: disk)
         incoming[offer.id]?.file = file
+        incoming[offer.id]?.isHeld = false
         try await receiveRest(of: offer, into: file, attempt: attempt, on: &stream)
     }
 
@@ -293,6 +340,10 @@ extension ProximityHostedPair {
         switch state {
         case .finished: try await stream.send(.fileReceipt, Data([1]), isLast: true)
         case .failed(.wrongContent): try await stream.send(.fileReceipt, Data([0]), isLast: true)
+        case .failed(.canceledHere):
+            try await stream.send(.fileRefused, Data([HostedFileStop.Reason.canceled.rawValue]), isLast: true)
+        case .failed(.notStored):
+            try await stream.send(.fileRefused, Data([HostedFileStop.Reason.notStored.rawValue]), isLast: true)
         case .failed, .preparing, .asking, .moving, .waiting, .checking:
             try await stream.send(.fileRefused, isLast: true)
         }
@@ -320,7 +371,11 @@ extension ProximityHostedPair {
     /// Notes how much of a file is here.
     private func arrived(_ position: Int, of id: UUID, attempt: Int) {
         guard incoming[id]?.attempt == attempt else { return }
-        change(id) { $0.bytesMoved = position }
+        incoming[id]?.lockedTries = 0
+        change(id) { transfer in
+            transfer.state = .moving
+            transfer.bytesMoved = position
+        }
     }
 }
 
@@ -328,12 +383,16 @@ extension ProximityHostedPair {
 
 extension ProximityHostedPair {
 
-    /// A connection is up: says what could not be said, and carries every file on.
+    /// A connection is up: says every stop again, because the last ones may have been lost with the
+    /// connection before, and carries every file on, held ones too.
     func carryFilesOn(over link: HostedLink) {
-        let stops = unsaidStops
-        unsaidStops = []
-        // R2: bounded by the files kept, then by `maximumFilesAtOnce`.
-        stops.forEach(say)
+        // R2: bounded by `maximumEndedFiles`, by `maximumFilesAtOnce` and by the files kept.
+        for stop in stops { enqueue(stop) }
+        for file in outgoing.values where file.offer != nil {
+            file.isHeldThere = false
+            file.isHeldHere = false
+        }
+        carryLockedFilesOn()
         for id in outgoing.keys { startSending(id, over: link) }
     }
 
@@ -358,7 +417,7 @@ extension ProximityHostedPair {
             endFile(transfer.id, .failed(.sessionEnded))
         }
         incoming = [:]
-        unsaidStops = []
+        stops = []
         stoppedUnseen = []
     }
 
@@ -366,6 +425,7 @@ extension ProximityHostedPair {
     func fileStopArrived(_ payload: Data) {
         guard let stop = HostedFileStop(bytes: payload) else { return }
         guard let transfer = files.first(where: { $0.id == stop.id }) else {
+            guard stop.reason != .paused, stop.reason != .ready else { return }
             // The stop can overtake the offer, which crosses on a stream of its own.
             stoppedUnseen = stoppedUnseen.suffix(Self.maximumEndedFiles - 1) + [stop.id]
             return
@@ -375,17 +435,23 @@ extension ProximityHostedPair {
         case .canceled: endFile(stop.id, .failed(.canceledThere))
         case .unreadable: endFile(stop.id, .failed(.unreadable))
         case .notStored: endFile(stop.id, .failed(.notStored))
+        case .paused: fileIsHeldThere(stop.id)
+        case .ready: fileIsReadyThere(stop.id)
         }
     }
 
-    /// Tells the other device a file is over, now or when it is back.
+    /// Tells the other device a file is over, now and each time it is back: hearing it twice changes
+    /// nothing, and a stop said into a connection that was already gone would be lost.
     private func say(_ stop: HostedFileStop) {
+        stops = stops.suffix(Self.maximumEndedFiles - 1) + [stop]
+        enqueue(stop)
+    }
+
+    private func enqueue(_ stop: HostedFileStop) {
         do {
-            guard let link else { throw ProximityHostedError.notConnected }
-            try link.enqueue(.fileStop, stop.bytes)
+            try link?.enqueue(.fileStop, stop.bytes)
         } catch {
-            guard unsaidStops.count < Self.maximumEndedFiles else { return }
-            unsaidStops.append(stop)
+            ProximityAudit.log("hosted.file.stopNotSent", context: ["error": "\(error)"])
         }
     }
 
@@ -414,7 +480,7 @@ extension ProximityHostedPair {
     }
 
     /// Changes a listed transfer that is not over, and says so.
-    private func change(_ id: UUID, _ edit: (inout ProximityFileTransfer) -> Void) {
+    func change(_ id: UUID, _ edit: (inout ProximityFileTransfer) -> Void) {
         guard let index = files.firstIndex(where: { $0.id == id }), !files[index].state.isOver else { return }
         var transfer = files[index]
         edit(&transfer)

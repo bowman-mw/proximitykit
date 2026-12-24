@@ -18,6 +18,8 @@ nonisolated enum HostedFileError: Error, Equatable {
     case notStored
     /// The other side broke the transfer's own rules.
     case unexpected
+    /// The device has locked the file. It can be carried on once the device is unlocked.
+    case locked
     /// A newer connection took the transfer over.
     case overtaken
 }
@@ -54,18 +56,16 @@ nonisolated enum HostedFilePieces {
         }
     }
 
-    /// The SHA-256 of the file at `url`, which must hold `byteCount` bytes.
-    static func digest(of url: URL, byteCount: Int) async throws -> Data {
-        guard let handle = FileHandle(forReadingAtPath: url.path) else { throw HostedFileError.unreadable }
+    /// The SHA-256 of `file`, which must hold `byteCount` bytes.
+    static func digest(of file: HostedFilePlace, byteCount: Int) async throws -> Data {
+        let handle = try file.reader()
         var hash = SHA256()
         var position = 0
         // R2: every pass reads at least one byte of a file of `byteCount`.
         while position < byteCount {
             try Task.checkCancellation()
             position += try autoreleasepool {
-                guard let bytes = try handle.read(upToCount: length(at: position, of: byteCount)), !bytes.isEmpty else {
-                    throw HostedFileError.unreadable
-                }
+                let bytes = try piece(at: position, of: byteCount, from: handle, file)
                 hash.update(data: bytes)
                 return bytes.count
             }
@@ -74,23 +74,20 @@ nonisolated enum HostedFilePieces {
         return Data(hash.finalize())
     }
 
-    /// Sends the file at `url` from `offset` to its end.
+    /// Sends `file` from `offset` to its end.
     ///
     /// - Parameter progress: Told the position after each piece.
     static func send(
-        _ url: URL, from offset: Int, byteCount: Int, on stream: inout HostedSealedStream,
+        _ file: HostedFilePlace, from offset: Int, byteCount: Int, on stream: inout HostedSealedStream,
         progress: @Sendable (Int) async -> Void
     ) async throws {
-        guard let handle = FileHandle(forReadingAtPath: url.path) else { throw HostedFileError.unreadable }
+        guard offset < byteCount else { return }
+        let handle = try file.reader()
+        try file.perform(.read, or: .unreadable) { try handle.seek(toOffset: UInt64(offset)) }
         var position = offset
-        do {
-            try handle.seek(toOffset: UInt64(offset))
-        } catch {
-            throw HostedFileError.unreadable
-        }
         // R2: every pass sends one whole piece of a file of `byteCount`.
         while position < byteCount {
-            let bytes = try piece(at: position, of: byteCount, from: handle)
+            let bytes = try piece(at: position, of: byteCount, from: handle, file)
             try await stream.send(.filePiece, bytes)
             // A send given up on must touch nothing the next connection's try is using.
             try Task.checkCancellation()
@@ -101,15 +98,15 @@ nonisolated enum HostedFilePieces {
     }
 
     /// The whole piece at `position`, or the file is not the one that was offered.
-    private static func piece(at position: Int, of byteCount: Int, from handle: FileHandle) throws -> Data {
+    private static func piece(
+        at position: Int, of byteCount: Int, from handle: FileHandle, _ file: HostedFilePlace
+    ) throws -> Data {
         let length = length(at: position, of: byteCount)
-        do {
+        return try file.perform(.read, or: .unreadable) {
             guard let bytes = try handle.read(upToCount: length), bytes.count == length else {
                 throw HostedFileError.unreadable
             }
             return bytes
-        } catch {
-            throw HostedFileError.unreadable
         }
     }
 
@@ -155,25 +152,25 @@ nonisolated final class HostedPartialFile: Sendable {
     /// Where the finished file goes.
     let destination: ProximityFileDestination
     /// Where the bytes are until then.
-    let partialURL: URL
+    private let partial: HostedFilePlace
     /// The whole file's size.
     let byteCount: Int
     /// The latest turn's number, the open file, and whether the whole file is at its destination.
     private let state = Mutex<(turn: Int, handle: FileHandle?, isMoved: Bool)>((turn: 0, handle: nil, isMoved: false))
 
     /// Makes the empty partial file, refusing a destination that is taken.
-    init(for destination: ProximityFileDestination, byteCount: Int) throws {
-        let files = FileManager.default
-        let partialURL = destination.url.deletingLastPathComponent()
-            .appendingPathComponent(destination.url.lastPathComponent + "." + UUID().uuidString + Self.suffix)
-        guard destination.url.isFileURL, !files.fileExists(atPath: destination.url.path) else { throw HostedFileError.notStored }
-        let attributes: [FileAttributeKey: Any]? = destination.protection.map { [.protectionKey: $0] }
-        guard files.createFile(atPath: partialURL.path, contents: nil, attributes: attributes) else {
+    init(for destination: ProximityFileDestination, byteCount: Int, on disk: HostedDisk = .system) throws {
+        let folder = destination.url.deletingLastPathComponent()
+        let url = folder.appendingPathComponent(destination.url.lastPathComponent + "." + UUID().uuidString + Self.suffix)
+        guard destination.url.isFileURL, !FileManager.default.fileExists(atPath: destination.url.path) else {
             throw HostedFileError.notStored
         }
+        // Without a protection of its own the file gets its folder's.
+        let protection = destination.protection ?? disk.protection(folder)
+        partial = HostedFilePlace(url, on: disk, protection: protection)
         self.destination = destination
-        self.partialURL = partialURL
         self.byteCount = byteCount
+        try partial.create(protection: destination.protection)
     }
 
     /// Takes the file over for a new connection, cut back to its last whole piece. One that is already at
@@ -181,17 +178,28 @@ nonisolated final class HostedPartialFile: Sendable {
     func takeTurn() throws -> Turn {
         try state.withLock { state in
             guard !state.isMoved else { return Turn(number: state.turn, offset: byteCount) }
-            do {
-                try state.handle?.close()
-                let handle = try FileHandle(forWritingTo: partialURL)
+            let handle = try writer(after: state.handle)
+            let whole = try partial.perform(.write, or: .notStored) {
                 let length = Int(clamping: try handle.seekToEnd())
                 let whole = HostedFilePieces.wholeLength(of: length, byteCount: byteCount)
                 try handle.truncate(atOffset: UInt64(whole))
-                state = (turn: state.turn + 1, handle: handle, isMoved: false)
-                return Turn(number: state.turn, offset: whole)
-            } catch {
-                throw HostedFileError.notStored
+                return whole
             }
+            state = (turn: state.turn + 1, handle: handle, isMoved: false)
+            return Turn(number: state.turn, offset: whole)
+        }
+    }
+
+    /// Opens the file to write it. One that is protected unless it is open cannot be opened while the
+    /// device is locked, but the handle that is open still works, so that one is kept.
+    private func writer(after last: FileHandle?) throws -> FileHandle {
+        do {
+            let handle = try partial.perform(.open, or: .notStored) { try FileHandle(forWritingTo: partial.url) }
+            try last?.close()
+            return handle
+        } catch HostedFileError.locked {
+            guard let last else { throw HostedFileError.locked }
+            return last
         }
     }
 
@@ -199,40 +207,47 @@ nonisolated final class HostedPartialFile: Sendable {
     func append(_ bytes: Data, turn: Turn) throws {
         try state.withLock { state in
             guard state.turn == turn.number, let handle = state.handle else { throw HostedFileError.overtaken }
-            do {
-                try handle.write(contentsOf: bytes)
-            } catch {
-                throw HostedFileError.notStored
-            }
+            try partial.perform(.write, or: .notStored) { try handle.write(contentsOf: bytes) }
         }
     }
 
-    /// Checks the whole file and moves it to its destination; a wrong one is deleted.
+    /// Checks the whole file and moves it to its destination; a wrong one is deleted. A device that locks
+    /// anywhere in here leaves the whole file for the next turn.
     ///
     /// - Returns: Whether the contents were right.
     func finish(sha256: Data, turn: Turn) async throws -> Bool {
         let isMoved = try state.withLock { state in
             guard state.turn == turn.number else { throw HostedFileError.overtaken }
-            try state.handle?.synchronize()
-            try state.handle?.close()
+            guard let handle = state.handle else { return state.isMoved }
+            try partial.perform(.synchronize, or: .notStored) {
+                try handle.synchronize()
+                try handle.close()
+            }
             state.handle = nil
             return state.isMoved
         }
         guard !isMoved else { return true }
-        let found = try await HostedFilePieces.digest(of: partialURL, byteCount: byteCount)
+        let found = try await digest()
         return try state.withLock { state in
             guard state.turn == turn.number else { throw HostedFileError.overtaken }
             guard found == sha256 else {
-                try FileManager.default.removeItem(at: partialURL)
+                try FileManager.default.removeItem(at: partial.url)
                 return false
             }
-            do {
-                try FileManager.default.moveItem(at: partialURL, to: destination.url)
-            } catch {
-                throw HostedFileError.notStored
+            try partial.perform(.move, or: .notStored) {
+                try FileManager.default.moveItem(at: partial.url, to: destination.url)
             }
             state.isMoved = true
             return true
+        }
+    }
+
+    /// The SHA-256 of what is here.
+    private func digest() async throws -> Data {
+        do {
+            return try await HostedFilePieces.digest(of: partial, byteCount: byteCount)
+        } catch HostedFileError.unreadable {
+            throw HostedFileError.notStored
         }
     }
 
@@ -247,7 +262,7 @@ nonisolated final class HostedPartialFile: Sendable {
             do {
                 try state.handle?.close()
                 state.handle = nil
-                let left = state.isMoved ? destination.url : partialURL
+                let left = state.isMoved ? destination.url : partial.url
                 state.isMoved = false
                 guard FileManager.default.fileExists(atPath: left.path) else { return true }
                 try FileManager.default.removeItem(at: left)
@@ -262,10 +277,10 @@ nonisolated final class HostedPartialFile: Sendable {
 
 // MARK: - HostedFileStop
 
-/// The control frame that says a file is over: its id and why.
+/// The control frame about one file: that it is over and why, or that it is held and goes on.
 nonisolated struct HostedFileStop: Equatable, Sendable {
 
-    /// Why a file is over.
+    /// What there is to say.
     enum Reason: UInt8, Sendable {
         /// The app canceled it.
         case canceled = 1
@@ -273,6 +288,10 @@ nonisolated struct HostedFileStop: Equatable, Sendable {
         case unreadable = 2
         /// The receiving side cannot write it.
         case notStored = 3
+        /// Not over: this side's device has locked the file.
+        case paused = 4
+        /// Not over: this side can go on with a file it paused.
+        case ready = 5
     }
 
     /// The width of the frame's contents.
@@ -280,7 +299,7 @@ nonisolated struct HostedFileStop: Equatable, Sendable {
 
     /// The transfer.
     let id: UUID
-    /// Why it is over.
+    /// What about it.
     let reason: Reason
 
     /// The frame's contents.

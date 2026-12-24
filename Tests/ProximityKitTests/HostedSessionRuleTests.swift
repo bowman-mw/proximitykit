@@ -322,7 +322,7 @@ import Testing
     }
 }
 
-/// Messages and files over a connection that breaks: eight cells.
+/// Messages and files over a connection that breaks: nine cells.
 @Suite @MainActor struct HostedPairTransferTests {
 
     /// Bytes in a file of three pieces and a bit.
@@ -470,6 +470,36 @@ import Testing
                     try await room.bothIn("the connection is up")
                     #expect(try HostedTestSupport.contents(of: folder) == [source.lastPathComponent])
                 }
+            }
+        }
+    }
+
+    /// Either side cancels over a connection that is gone without anyone knowing yet, so the word of it is
+    /// lost. It is said again on the next one: the other side does not wait for the file for ever.
+    @Test func aCancelLostWithItsConnectionIsSaidAgain() async throws {
+        try await Self.joined { room, folder in
+            let source = try HostedTestSupport.makeFile(in: folder, byteCount: HostedFilePieces.pieceBytes * 12)
+            let sender = room.host.pair, receiver = room.guest.pair
+            receiver.onFileOffer = { offer in
+                .accept(ProximityFileDestination(url: folder.appendingPathComponent("in-\(offer.id)"), protection: nil))
+            }
+            for (canceler, other) in [(sender, receiver), (receiver, sender)] {
+                var cut: FakeHostedCable?
+                receiver.onFileChange = { transfer in
+                    guard transfer.state == .moving, transfer.bytesMoved > 0, cut == nil else { return }
+                    cut = room.air.cables.last
+                    cut?.isQuiet = true
+                    canceler.cancelFile(transfer.id)
+                }
+                try sender.sendFile(at: source, named: "clip")
+                try await HostedTestSupport.until("it is canceled") { canceler.files.last?.state == .failed(.canceledHere) }
+                let cable = try #require(cut)
+                try await Task.sleep(for: .milliseconds(30))
+                #expect(other.files.last?.state.isOver == false)
+                receiver.onFileChange = nil
+                cable.cut()
+                try await HostedTestSupport.until("the other side knows") { other.files.last?.state == .failed(.canceledThere) }
+                try await room.bothIn("the connection is up")
             }
         }
     }

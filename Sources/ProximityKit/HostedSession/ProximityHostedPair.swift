@@ -43,6 +43,8 @@ public final class ProximityHostedPair {
     @ObservationIgnored let limits: ProximityHostedLimits
     /// ProximityKit's own waits.
     @ObservationIgnored let timing: HostedTiming
+    /// The file system the files are on.
+    @ObservationIgnored var disk = HostedDisk.system
     /// The pair's secret; nil with no pair. Memory only.
     @ObservationIgnored private(set) var secret: HostedSecret?
     /// The live link; nil while there is none.
@@ -51,8 +53,8 @@ public final class ProximityHostedPair {
     @ObservationIgnored var outgoing: [UUID: HostedOutgoingFile] = [:]
     /// The files this device receives, by id, and the last ones that are over.
     @ObservationIgnored var incoming: [UUID: HostedIncomingFile] = [:]
-    /// Stops to say when the other device is back.
-    @ObservationIgnored var unsaidStops: [HostedFileStop] = []
+    /// The last stops said, to say again when the other device is back.
+    @ObservationIgnored var stops: [HostedFileStop] = []
     /// Files stopped before their offer was read, so that offer is never put to the app.
     @ObservationIgnored var stoppedUnseen: [UUID] = []
 

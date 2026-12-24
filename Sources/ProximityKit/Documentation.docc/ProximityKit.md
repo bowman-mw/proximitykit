@@ -2137,6 +2137,14 @@ and a wrong one is deleted. A send that waits when its connection drops never re
 it: each try has a number, and a late one is ignored. A stream that arrives before a side takes streams is
 lost, so the guest takes them from the start of a connection and holds them until its join is done.
 
+**A device that locks** makes files under complete protection unreadable and unwritable until it is unlocked.
+Either side then holds the transfer and tells the other, which holds it too; both show
+``ProximityFileTransfer/State/waiting``, and nothing that is here is deleted. The side that held it tries again
+three times, a second apart, and starts over with each piece that moves, each return after a drop and each
+`appBecameActive()`. It is told apart by the error, not permitted, on a file whose protection locks: a full
+disk, a missing folder, a taken destination or a file with other permissions still ends the transfer. This has
+been tested with a made-up file system only: a locked device of each kind still has to confirm it.
+
 **Limits.** ``ProximityHostedLimits`` and ``ProximityGuestPatience`` are the app's, under ceilings it cannot
 raise (256 KiB a message, 4 GiB a file). All wording is the app's: states and errors carry no text for a
 person.
