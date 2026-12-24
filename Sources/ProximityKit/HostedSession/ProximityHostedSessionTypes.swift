@@ -165,6 +165,8 @@ nonisolated struct HostedTiming: Sendable {
     var silence: Duration = .seconds(10)
     /// How long an arriving connection has to finish the join.
     var joinDeadline: Duration = .seconds(10)
+    /// How long an arriving connection that says it is the guest coming back has to prove it.
+    var returnProof: Duration = .seconds(2)
     /// How long to wait for the replacement of a listing that went away while it was dialed.
     var replacementGrace: Duration = .seconds(2)
     /// How long one attempt to return may take.

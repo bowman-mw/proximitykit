@@ -35,19 +35,26 @@ import Testing
         return answer
     }
 
-    /// Reveals and gives its name, as the last step of the join.
-    func finish(name: String) async throws {
+    /// Reveals and gives its name, as the last step of the join, and says goodbye right behind it if it `leaves`.
+    func finish(name: String, leaves: Bool = false) async throws {
         let joined = try #require(joined)
         var seals = try joined.keys.seals(streamID: stream.streamID, asHost: false)
         try await HostedFraming.send(join.reveal.bytes, on: stream)
         try await HostedFraming.send(try seals.seal.seal(.hello, Data(name.utf8)), on: stream)
+        guard leaves else { return }
+        try await HostedFraming.send(try seals.seal.seal(.goodbye, Data()), on: stream)
+    }
+
+    /// Says that it is the guest coming back, and nothing after that.
+    func claimReturn() async throws {
+        try await HostedFraming.send(HostedJoinMessage.returning(random: Data(repeating: 7, count: 32)).bytes, on: stream)
     }
 
     /// The next plain word of the host.
     func hear() async throws -> HostedJoinMessage { try await HostedFraming.receiveJoinMessage(from: stream) }
 }
 
-/// A stranger gets nobody's place, ten guesses at the most, and holds nothing up; what is let go is gone: thirteen cells.
+/// A stranger gets nobody's place, ten guesses at the most, and holds nothing up; what is let go is gone: sixteen cells.
 @Suite @MainActor struct HostedSessionAttackTests {
 
     /// Waits for the host's door to be empty.
@@ -186,6 +193,22 @@ import Testing
             Issue.record(error)
             return false
         }
+    }
+
+    /// One that finishes each join and leaves without a word has seen a number each time. An app that opens
+    /// the session again by itself does not give it one try after another.
+    @Test func joiningOnlyToLeaveIsAGuessToo() async throws {
+        let room = HostedFakeRoom()
+        _ = try await room.open()
+        for count in 1...HostedJoinLimit.maximumUnfinished {
+            let middle = try await HostedHandGuest(in: room.air)
+            guard case .answer = try await middle.commit() else { throw HostedJoinError.unexpectedMessage }
+            try await middle.finish(name: "Middle", leaves: true)
+            try await HostedTestSupport.until("guest \(count) has left") { room.host.phase == .locked(guest: "Middle", isConnected: false) }
+            room.host.admitAnother()
+            #expect((room.host.phase == .open) == (count < HostedJoinLimit.maximumUnfinished))
+        }
+        #expect(room.host.phase == .failed(.tooManyUnfinishedJoins))
     }
 
     /// The other way round: a host that answers and breaks off gets ten dials out of a guest, and the
@@ -367,6 +390,34 @@ import Testing
         let spoken = Set(room.host.arrivals.keys)
         _ = room.air.dial(try #require(room.air.live).endpointID)
         #expect(Set(room.host.arrivals.keys) == spoken)
+    }
+
+    /// Strangers who say they are the guest coming back, and never prove it, hold every place. The guest
+    /// gets one all the same, and gets in.
+    @Test func unprovenReturnsMakeRoomForTheGuest() async throws {
+        let room = HostedFakeRoom()
+        try await Self.claims(ProximityHostedSession.maximumArrivals, in: room)
+        room.guest.returnsByItself = true
+        try await room.bothIn("the guest is back")
+    }
+
+    /// One who says so and does not prove it is gone soon, long before a join would be.
+    @Test func anUnprovenReturnIsSoonGone() async throws {
+        let room = HostedFakeRoom(timing: HostedFakeRoom.timing { $0.returnProof = .milliseconds(100) })
+        try await Self.claims(1, in: room)
+        try await Self.emptied(room.host)
+        #expect(room.host.isWaitingForReturn)
+    }
+
+    /// Drops the guest and fills `count` places with strangers who say they are it.
+    static func claims(_ count: Int, in room: HostedFakeRoom) async throws {
+        try await room.join()
+        room.guest.returnsByItself = false
+        room.air.cables.last?.cut()
+        try await HostedTestSupport.until("the host waits") { room.host.isWaitingForReturn && room.host.isListed }
+        for _ in 0..<count { try await HostedHandGuest(in: room.air).claimReturn() }
+        guard count > 1 else { return }
+        try await HostedTestSupport.until("all have spoken") { room.host.arrivals.values.filter(\.claimsReturn).count == count }
     }
 
     // MARK: Letting go

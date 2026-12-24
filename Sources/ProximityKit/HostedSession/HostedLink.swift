@@ -24,6 +24,9 @@ final class HostedLink {
 
     /// The most frames that may wait to go: past it a message is refused, not queued.
     static let maximumWaitingFrames = 256
+    /// How many more may wait when they are about files: an app's messages must not crowd out the word
+    /// that a file is held or over.
+    static let fileWordReserve = 64
     /// The most streams of the other side served at one time.
     static let maximumServedStreams = 16
 
@@ -33,7 +36,8 @@ final class HostedLink {
     let heard = HostedHeard()
     /// Whether the link is still up.
     private(set) var isOpen = true
-    /// Whether a sealed frame has arrived since the link began, which proves the other side knows it is in.
+    /// Whether a sealed frame other than a goodbye has arrived since the link began, which proves the other
+    /// side knows it is in and did not come only to leave.
     private(set) var hasHeardFrame = false
     /// Hands over an app message.
     var onMessage: ((Data) -> Void)?
@@ -191,7 +195,8 @@ final class HostedLink {
         guard payload.count <= controlCeiling else {
             throw ProximityHostedError.messageSize
         }
-        guard waiting.count < Self.maximumWaitingFrames else { throw ProximityHostedError.tooManyWaiting }
+        let room = Self.maximumWaitingFrames + (kind == .fileStop ? Self.fileWordReserve : 0)
+        guard waiting.count < room else { throw ProximityHostedError.tooManyWaiting }
         waiting.append((kind: kind, payload: payload))
         pump()
     }
@@ -252,7 +257,7 @@ final class HostedLink {
 
     /// Acts on one control frame.
     private func take(_ frame: HostedFrame) throws {
-        hasHeardFrame = true
+        if frame.kind != .goodbye { hasHeardFrame = true }
         switch frame.kind {
         case .beat: break
         case .message:

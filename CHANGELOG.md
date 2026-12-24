@@ -85,6 +85,8 @@ no fixture folder.
 - **Large files over a hosted session,** disk to disk in 1 MiB pieces: the receiving app is asked first, a drop
   carries on from the last whole piece, and a file whose SHA-256 is wrong is deleted. A device that locks a
   protected file in the middle only holds the transfer, on both sides.
+  `waitingFor` says which device it waits for. A file the device refuses though it is not locked ends as `notPermitted`, and `ProximityFileDestination.isPartialFile(_:)`
+  tells an app which unfinished files to delete when it starts.
 - **`ProximityNamespace.Family.hostedSession`,** an optional group, nil by default: a radio and four labels,
   judged for soundness and collisions with all the others. An app that uses it also lists the group's service
   type under `NSBonjourServices`.

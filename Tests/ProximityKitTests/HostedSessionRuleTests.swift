@@ -15,7 +15,7 @@ import Testing
     /// Quick beats and retries, and every wait that ends something out of the way: the package's other
     /// suites may hold the main actor for seconds. A cell about one of those waits shortens that one.
     static let timing = HostedTiming(
-        beat: .milliseconds(20), silence: .seconds(600), joinDeadline: .seconds(600),
+        beat: .milliseconds(20), silence: .seconds(600), joinDeadline: .seconds(600), returnProof: .seconds(600),
         replacementGrace: .seconds(600), returnAttempt: .seconds(600), retryPause: .milliseconds(20),
         goodbyeWait: .seconds(600), flush: .milliseconds(10)
     )

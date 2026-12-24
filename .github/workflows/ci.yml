@@ -351,8 +351,11 @@ jobs:
     # ARITHMETIC CHECK: 1121 + 74 = 1195 and 158 + 9 = 167.
     # MOVED at 0.5.0's optional mesh beside the hosted session (2026-12-24): tests 1195 -> 1198, suites 167 -> 167,
     # for MeshlessNamespaceTests (3 -> 6).
+    # RAISED 1198 -> 1207 at the hosted session's second review (2026-12-24), for HostedFilePiecesTests (6 -> 7),
+    # HostedLockedFileTests (8 -> 13) and HostedSessionAttackTests (13 -> 16); no new suite.
+    # ARITHMETIC CHECK: 1198 + 1 + 5 + 3 = 1207.
     env:
-      MIN_TESTS: 1198
+      MIN_TESTS: 1207
       MIN_SUITES: 167
     steps:
       - uses: actions/checkout@v4
