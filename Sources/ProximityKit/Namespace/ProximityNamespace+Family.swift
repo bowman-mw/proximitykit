@@ -32,6 +32,8 @@ nonisolated extension ProximityNamespace {
         /// The payload vocabulary: session messages, payload and capability tokens, record kinds,
         /// routed types and the mesh engine's own messages.
         public let vocabulary: Vocabulary
+        /// The hosted session's radio and labels, or nil for a family without hosted sessions.
+        public let hostedSession: HostedSession?
 
         /// Assembles a family.
         ///
@@ -40,11 +42,16 @@ nonisolated extension ProximityNamespace {
         ///   - radios: The radios' service types, ALPNs, heartbeat and presentation strings.
         ///   - verifyQR: The verify QR's URL scheme.
         ///   - vocabulary: The payload vocabulary.
-        public init(purposes: Purposes, radios: Radios, verifyQR: VerifyQR, vocabulary: Vocabulary) {
+        ///   - hostedSession: The hosted session's radio and labels; none unless the host passes them.
+        public init(
+            purposes: Purposes, radios: Radios, verifyQR: VerifyQR, vocabulary: Vocabulary,
+            hostedSession: HostedSession? = nil
+        ) {
             self.purposes = purposes
             self.radios = radios
             self.verifyQR = verifyQR
             self.vocabulary = vocabulary
+            self.hostedSession = hostedSession
         }
     }
 

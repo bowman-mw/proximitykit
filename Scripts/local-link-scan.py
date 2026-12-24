@@ -49,7 +49,7 @@ LOCAL_LINK_MARKERS = (
     "NWListener", "NWParameters", "NWParametersBuilder", "NWTXTRecord",
 )
 
-# The files that may name a local-link API. All three are link-local by construction: they advertise
+# The files that may name a local-link API. All four are link-local by construction: they advertise
 # and browse a Bonjour service type over QUIC with `prohibitedInterfaceTypes = [.cellular]`, and every
 # byte they carry is a signed or sealed envelope between two devices in the same room. Fernlet's list
 # also names NetworkMeshFeasibilityProbe.swift, a DEBUG-only spike that lives in the Fernlet app and
@@ -63,6 +63,11 @@ PERMITTED_LOCAL_LINK_FILES = (
     # The QUIC pair radio: the same three, advertising under a ProximityPairPosture minted per
     # start and per resume, and standing the listener and the browser down while a pairing is held.
     "Sources/ProximityKit/Transport/NetworkPairSession.swift",
+    # The hosted session's radio: a host lists and accepts, a guest browses and dials, on the service
+    # type and ALPN of a family that declares a hosted session, through the same QUIC parameters. The
+    # one file of Sources/ProximityKit/HostedSession that names the API; what crosses it after the join
+    # is sealed under keys of the join's own.
+    "Sources/ProximityKit/HostedSession/HostedNetworkTransport.swift",
 )
 
 
