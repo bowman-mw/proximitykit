@@ -96,16 +96,22 @@ private nonisolated struct IdentityRangingPayload: Codable, Sendable {
     /// ignore, carried opaquely: what the host's provider returned, or nil when it returned none
     /// (Fernlet's when the sender hasn't opted into away hearts, `heartsAway` capability absent too).
     /// Rides the SIGNED intro envelope, so bundle provenance is the envelope's Ed25519 signature;
-    /// there is no second standalone bundle signature to drift out of sync. The property's name is
-    /// the frozen JSON key, so it keeps the dead-drop's spelling.
-    let heartDropPrekeyBundle: ProximityPrekeyBundle?
+    /// there is no second standalone bundle signature to drift out of sync. Its JSON key is
+    /// frozen, and keeps the spelling of the feature that first carried it.
+    let prekeyBundle: ProximityPrekeyBundle?
+
+    /// The frozen JSON keys.
+    private enum CodingKeys: String, CodingKey {
+        case rangingMode, discoveryToken, capabilities
+        case prekeyBundle = "heartDropPrekeyBundle"
+    }
 
     init(rangingMode: String, discoveryToken: Data?, capabilities: [String]?,
-         heartDropPrekeyBundle: ProximityPrekeyBundle? = nil) {
+         prekeyBundle: ProximityPrekeyBundle? = nil) {
         self.rangingMode = rangingMode
         self.discoveryToken = discoveryToken
         self.capabilities = capabilities
-        self.heartDropPrekeyBundle = heartDropPrekeyBundle
+        self.prekeyBundle = prekeyBundle
     }
 }
 
@@ -1267,7 +1273,7 @@ public final class ProximityCoordinator {
             rangingMode: ranging.isHardwareSupported ? RangingMode.uwb.rawValue : RangingMode.rssi.rawValue,
             discoveryToken: token,
             capabilities: localCapabilities,
-            heartDropPrekeyBundle: introductionPrekeyBundleProvider?()
+            prekeyBundle: introductionPrekeyBundleProvider?()
         )
         return try JSONEncoder().encode(payload)
     }
@@ -1532,7 +1538,7 @@ public final class ProximityCoordinator {
 
         // Prekey gossip (Increment 3): the intro envelope verified above, so the bundle's
         // provenance is established — hand it to the host's receiver keyed by the FULL signing key.
-        if let bundle = rangingPayload?.heartDropPrekeyBundle {
+        if let bundle = rangingPayload?.prekeyBundle {
             onIntroductionPrekeyBundle?(envelope.senderSigningPublicKey, bundle)
         }
 

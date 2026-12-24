@@ -69,7 +69,7 @@ internal `applySessionEvent(_:)`, spoken only by the app's continuation driver w
 `BGContinuedProcessingTask`. They are the first shipping raiser `MeshSessionEvent.backgrounded` /
 `.foregrounded` ever had, so ``MeshSessionState/continuingInBackground`` becomes reachable outside a
 test — and with it plan §24.1's deliberate disagreement: that state closes
-``MeshNetworkManager/mayCommitRoutedHeartLedgerJudgement``, because a mesh continued in the
+``MeshNetworkManager/mayCommitRoutedLedgerJudgement``, because a mesh continued in the
 background holds routed ciphertext and judges no heart, while the routed access gate's foreground
 leg is a separate fact the app pushes from `ScenePhase`. Neither leg is written in terms of the
 other, and neither raise touches a radio. The pair is also the whole of
@@ -348,7 +348,7 @@ its frozen `heartDropPrekeyBundle` key: the coordinator encodes what its owner's
 ``ProximityCoordinator/introductionPrekeyBundleProvider`` returns and hands a verified
 introduction's bundle to ``ProximityCoordinator/onIntroductionPrekeyBundle``, reading no field, and
 the mesh manager and `FernletSocial`'s presence manager wire those two from their own
-`heartDropBundleProvider` and `onPeerPrekeyBundle`. Whether a heart from or to a peer may be
+`prekeyBundleProvider` and `onPeerPrekeyBundle`. Whether a heart from or to a peer may be
 recorded is one predicate, `FernletSocial`'s: its host refinement's
 `FernletSocialHost.isTrustedUnblockedPeer(signingPublicKey:fingerprint:)` — the host's trust store
 remembers the key and has not removed it, does not hold it blocked, and the host's fingerprint
@@ -2462,7 +2462,7 @@ a projection.** Four things landed together.
   the two honest costs (`.staged` ≠ delivered; a recipient's refusal does not refund the cooldown)
   are named rather than hidden.
 - **The ack ceremony has ONE call site**, resolved inside `commitLocalDelivery` — the single door
-  both the live path and re-entry job 4 already reach — so `mayCommitRoutedHeartLedgerJudgement`
+  both the live path and re-entry job 4 already reach — so `mayCommitRoutedLedgerJudgement`
   stays defined once and the live door judges an in-person heart in the same pass instead of waiting
   for a rising access edge. The heart stage's extra leg (`sessionState == .activeForeground`) is
   **not inert**: `.linksLost` moves the machine to `.partitioned`, so a link blip defers a heart —
@@ -2471,7 +2471,7 @@ a projection.** Four things landed together.
   `joining` and raises no further `peerCommitted`, so `recordVerifiedAdmissionDurably` re-asserts
   that one commit (`reassertCommitIntoAdoptedMesh()`, fix review P1-1) — without it the yielding
   half of every pairwise founding judged no heart for the whole session. FINAL refusals (not a friend, a removed or locally BLOCKED origin, a
-  malformed body) are marked in a memory-only `routedHeartRefusedKeys`; the retryable ones (a closed
+  malformed body) are marked in a memory-only `routedJudgementRefusedKeys`; the retryable ones (a closed
   predicate, hearts off, an unloaded ledger, the ledger's own five-minute receive cooldown) are not,
   so a flip or a foreground return heals for free. The ceremony is generic over the ledger judge
   the row's token registered (``MeshRoutedLedgerJudge``; Fernlet's is the session hearts', in
@@ -3483,6 +3483,7 @@ back out of the ledger**. A developed, departed or terminated mesh is barred fro
 - ``MeshRoutedShareSkip``
 - ``MeshRoutedShareRefusal``
 - ``MeshSessionProblem``
+- ``MeshRoutedOpaqueBody``
 - ``MeshRoutedOriginationOutcome``
 - ``MeshRoutedDeliveryError``
 - ``MeshRoutedOriginQuotaKey``

@@ -183,6 +183,12 @@ public nonisolated enum MeshRoutedContentScope: String, CaseIterable, Equatable,
 /// door that reads one, are the engine's.
 public nonisolated struct MeshRoutedTypeEntry: Equatable, Sendable {
 
+    /// The most sealed bytes a **small item** may be: one whose ``finalAck`` is
+    /// ``MeshRoutedAckStage/foregroundDecryptAndLedgerCommit``, a short message or a snippet the app's
+    /// ``MeshRoutedLedgerJudge`` accepts before it counts as delivered. An app's row can only lower it: a larger
+    /// ``maxItemByteCount`` is cut to this. Fernlet's one such row asks for 553 bytes.
+    public static let smallItemCeilingBytes: UInt64 = 64 * 1024
+
     /// The frozen wire spelling this row declares for — the registry's key, from the host
     /// namespace's ``ProximityNamespace/RoutedTypes``.
     public let token: String
@@ -222,7 +228,7 @@ public nonisolated struct MeshRoutedTypeEntry: Equatable, Sendable {
     ///
     /// - Parameters:
     ///   - token: The frozen wire spelling.
-    ///   - maxItemByteCount: The type's ciphertext cap.
+    ///   - maxItemByteCount: The type's ciphertext cap, cut to ``smallItemCeilingBytes`` for a judged small item.
     ///   - destinations: The mint's destination-derivation policy.
     ///   - relayRetention: Who may hold and forward the item.
     ///   - finalAck: What makes it final at a destination.
@@ -238,7 +244,8 @@ public nonisolated struct MeshRoutedTypeEntry: Equatable, Sendable {
         contentScope: MeshRoutedContentScope
     ) {
         self.token = token
-        self.maxItemByteCount = maxItemByteCount
+        self.maxItemByteCount = finalAck == .foregroundDecryptAndLedgerCommit
+            ? min(maxItemByteCount, Self.smallItemCeilingBytes) : maxItemByteCount
         self.destinations = destinations
         self.relayRetention = relayRetention
         self.finalAck = finalAck

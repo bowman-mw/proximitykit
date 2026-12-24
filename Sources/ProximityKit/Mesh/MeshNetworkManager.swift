@@ -2826,7 +2826,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///
     /// Bounded by `MeshRoutedStoreFormat.maxItems` with the bound NAMED when reached, and cleared in
     /// ``clearRoutedDrainState()`` with the projected set.
-    @ObservationIgnored private(set) var routedHeartRefusedKeys: Set<MeshRoutedItemKey> = []
+    @ObservationIgnored private(set) var routedJudgementRefusedKeys: Set<MeshRoutedItemKey> = []
 
     /// What each re-entry retry list has already attempted this session — item 5's half of D-13.32.
     ///
@@ -4898,7 +4898,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         routedProjectedItems.removeAll()
         // The ack side's twin of the projected set, and it leaves for the same reason: every key in
         // it names an item of the mesh being left (P6 item 6).
-        routedHeartRefusedKeys.removeAll()
+        routedJudgementRefusedKeys.removeAll()
         // Both retry rotations go with the projected set, and for the same reason: every key in
         // them names an item of the mesh being left. Dropping them re-arms the carried-over cut at
         // the next pass, which is the correct answer for a list that is about to be a different
@@ -6786,7 +6786,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         let committed = reentryRecoverCustody(edge, now: now)
         let swept = reentrySweep(edge, now: now)
         let index = routedIndexForReading(reason: .commit)
-        let acks = index.map { reentryFinishLocalAcks(now: now, index: $0) } ?? (filed: 0, hearts: 0)
+        let acks = index.map { reentryFinishLocalAcks(now: now, index: $0) } ?? (filed: 0, waiting: 0)
         let projected = index.map { reentryProjectRoutedContent(edge, now: now, index: $0) } ?? 0
         // A hold whose condition expired during the locked window is dropped at the first edge
         // rather than surviving the session. Pure in-memory re-derivation, so calling it on every
@@ -6797,13 +6797,13 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             context: heldMeshAuditContext(
                 ["legs": edge.logToken, "restored": String(restored),
                  "committed": String(committed), "sweptPeers": String(swept),
-                 "acksFiled": String(acks.filed), "heartsPending": String(acks.hearts),
+                 "acksFiled": String(acks.filed), "heartsPending": String(acks.waiting),
                  "projected": String(projected)]
             )
         )
         return MeshRoutedReentryReport(
             legs: edge, restoredSession: restored, committedCustodyCount: committed,
-            sweptPeerCount: swept, acksFiled: acks.filed, heartsPending: acks.hearts
+            sweptPeerCount: swept, acksFiled: acks.filed, smallItemsPending: acks.waiting
         )
     }
 
@@ -6901,7 +6901,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///   `commitLocalDelivery` door 4a and 4b use, which resolves the ledger judgement as the
     ///   stage's evidence. It is no longer a branch at all: the only heart-specific code left on
     ///   this path is the FILTER above (a heart this device cannot judge right now is not given a
-    ///   slot) and the count, which is what ``MeshRoutedReentryReport/heartsPending`` reports.
+    ///   slot) and the count, which is what ``MeshRoutedReentryReport/smallItemsPending`` reports.
     ///
     /// Incomplete items are skipped **without** a line: `committingDelivery` would answer
     /// `.unsatisfied` once per item per pass, which is noise for a state a peer's next chunk fixes.
@@ -6918,14 +6918,14 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// - Returns: how many receipts were filed, and how many hearts are still pending.
     private func reentryFinishLocalAcks(
         now: Date, index: MeshRoutedIndex
-    ) -> (filed: Int, hearts: Int) {
+    ) -> (filed: Int, waiting: Int) {
         let me = identity.localFingerprint
         var filed = 0
         // NOT named `partition`: `theRoutedPathNamesNoEpochSymbol` bans that spelling inside the
         // routed-drain MARK section, and a local variable satisfies a `contains` as readily as a
         // branch view would.
         let ackable = finishableAcks(index.itemsAwaitingLocalAck(at: now, for: me), in: index)
-        var hearts = ackable.hearts
+        var waiting = ackable.waiting
         // R2: bounded by the per-answer item allowance, over a list bounded by the store's item cap.
         for ref in routedRetryAllowance(.localAck, over: ackable.refs, now: now) {
             guard let record = index.record(for: ref.key), let manifest = record.manifest else {
@@ -6942,31 +6942,31 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             // the filter — the filter counts the hearts it refused a slot to.
             if record.deliveredAt == nil, routedTypes.entry(for: manifest.typeToken)?
                 .requiresForegroundDecryptBeforeFinal == true {
-                hearts += 1
+                waiting += 1
             }
         }
-        reentryHeartStage(count: hearts)
-        return (filed, hearts)
+        reentryJudgementStage(count: waiting)
+        return (filed, waiting)
     }
 
     /// What one enumerated ack item is worth to THIS pass — R-19's rule on job 4's list, and the
-    /// channel `MeshRoutedReentryReport.heartsPending` is reported through (P6 items 5 and 6).
+    /// channel `MeshRoutedReentryReport.smallItemsPending` is reported through (P6 items 5 and 6).
     ///
     /// Three answers rather than a `Bool`, and the third is the reason: the moment item 6 makes a
     /// heart answer "do not spend a slot", a `Bool` would take that heart out of the loop that
-    /// counts it and `heartsPending` would silently become 0 — an absence indistinguishable from
+    /// counts it and `smallItemsPending` would silently become 0 — an absence indistinguishable from
     /// "nothing is waiting" (item 5 review). So a filtered heart is filtered *and named*.
     private enum RoutedAckability: Equatable {
         /// Spend an allowance slot on it.
         case finishable
         /// Filter it out. There is nothing this build and this device can do with it at all — no
         /// registry row, its bytes are not all here, or (since the item 6 fix review) it is a heart
-        /// already marked FINAL in ``routedHeartRefusedKeys`` — so a slot could only refuse.
+        /// already marked FINAL in ``routedJudgementRefusedKeys`` — so a slot could only refuse.
         case unfinishable
         /// Filter it out **and count it**: a heart-stage item whose judgement this pass cannot make
         /// *yet*. Every leg behind it is reversible, which is what makes the count a backlog rather
         /// than a tally of refusals.
-        case heartDeferred
+        case judgementDeferred
     }
 
     /// Splits an enumerated ack list into what this pass will attempt and how many hearts it could
@@ -6978,24 +6978,24 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// - Returns: the refs to plan over, and the deferred heart count.
     private func finishableAcks(
         _ refs: [MeshRoutedItemRef], in index: MeshRoutedIndex
-    ) -> (refs: [MeshRoutedItemRef], hearts: Int) {
+    ) -> (refs: [MeshRoutedItemRef], waiting: Int) {
         // Hoisted out of the predicate: the three device-wide reads a heart's answer turns on are
         // the same for every item on the list, and the list is bounded by the store's item cap
         // (1024), so reading them per item would ask the settings store and the ledger a thousand
         // times per pass for one answer (item 5 review). One read per registered judge, keyed by its
         // token since plan step A0.5.3 — one for Fernlet. R2: bounded by the registry's rows.
-        let judgement = routedJudges.mapValues { routedHeartJudgementReadiness($0) }
+        let judgement = routedJudges.mapValues { routedJudgementReadiness($0) }
         var finishable: [MeshRoutedItemRef] = []
-        var hearts = 0
+        var waiting = 0
         // R2: bounded by the store's item cap.
         for ref in refs {
             switch ackableNow(ref, in: index, judgement: judgement) {
             case .finishable: finishable.append(ref)
-            case .heartDeferred: hearts += 1
+            case .judgementDeferred: waiting += 1
             case .unfinishable: continue
             }
         }
-        return (finishable, hearts)
+        return (finishable, waiting)
     }
 
     /// Whether this device can finish an ack for `ref` on THIS pass — R-19's rule on job 4's list,
@@ -7010,9 +7010,9 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// **The heart leg is a FILTER, not a mark** (P6 item 6), and that is deliberate on both halves:
     /// an `allowNearbyHearts` flip on, a foreground return or a ledger that finishes loading
     /// re-enumerates the whole population for free, with nothing to un-mark. What IS marked is the
-    /// other kind of refusal — ``routedHeartRefusedKeys``, for a judgement that cannot change — and
-    /// a marked key answers `.unfinishable`, never `.heartDeferred`: it is filtered either way, but
-    /// only the first answer keeps `heartsPending` meaning "waiting" (fix review P3-3).
+    /// other kind of refusal — ``routedJudgementRefusedKeys``, for a judgement that cannot change — and
+    /// a marked key answers `.unfinishable`, never `.judgementDeferred`: it is filtered either way, but
+    /// only the first answer keeps `smallItemsPending` meaning "waiting" (fix review P3-3).
     ///
     /// - Parameters:
     ///   - ref: The item, from the list the pass already read.
@@ -7034,12 +7034,12 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         }
         // A key already marked FINAL is UNFINISHABLE, not deferred (fix review P3-3). Both answers
         // filter it out of the allowance, so R-19's bound is the same either way — but only one of
-        // them is honest about `heartsPending`, which is reported to the app and which item 9 writes
+        // them is honest about `smallItemsPending`, which is reported to the app and which item 9 writes
         // invariants over: a blocked origin's sixteen hearts are refused for good, and counting them
         // as "waiting" would leave the number climbing for a session that will never move it.
-        guard !routedHeartRefusedKeys.contains(ref.key) else { return .unfinishable }
-        guard judgement[manifest.typeToken] == true else { return .heartDeferred }
-        return record.isComplete ? .finishable : .heartDeferred
+        guard !routedJudgementRefusedKeys.contains(ref.key) else { return .unfinishable }
+        guard judgement[manifest.typeToken] == true else { return .judgementDeferred }
+        return record.isComplete ? .finishable : .judgementDeferred
     }
 
     /// Which of an enumerated retry list's items this pass attempts — item 5's allowance discipline,
@@ -7220,19 +7220,19 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         }
     }
 
-    /// Job 4c — says whether the heart stage is evaluable right now, and counts what is waiting.
+    /// Job 4c — says whether the judgement stage is evaluable right now, and counts what is waiting.
     ///
     /// **A counter, and it stays one** (the doc said "until P6" until the item 6 fix review, which
     /// was then false). P6 item 6 did not move the ceremony here: the unwrap → the judge's ledger
     /// commit → ``MeshRoutedAckEvidence/ledgerCommit(_:)`` runs at `commitLocalDelivery`, the ONE
     /// ack door, so this site judges nothing and only names what the pass could not judge. The
-    /// count it is handed excludes hearts already marked FINAL in ``routedHeartRefusedKeys`` — see
+    /// count it is handed excludes hearts already marked FINAL in ``routedJudgementRefusedKeys`` — see
     /// ``ackableNow(_:in:judgement:)`` — so "pending" means pending, not "refused for good".
     ///
-    /// - Parameter count: How many unstamped heart-stage items the retry list named.
-    private func reentryHeartStage(count: Int) {
+    /// - Parameter count: How many unstamped judgement-stage items the retry list named.
+    private func reentryJudgementStage(count: Int) {
         guard count > 0 else { return }
-        let event = mayCommitRoutedHeartLedgerJudgement
+        let event = mayCommitRoutedLedgerJudgement
             ? "mesh.routedAccess.heartStageEvaluable"
             : "mesh.routedAccess.heartStageDeferred"
         ProximityAudit.log(event, context: heldMeshAuditContext(["items": String(count)]))
@@ -7598,7 +7598,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// come through here — the live door (`finishLocalRungs`) and the re-entry pass's job 4 — so
     /// resolving the ledger judgement *inside* this door is what makes the ceremony exist once
     /// rather than twice, which is the whole reason
-    /// ``mayCommitRoutedHeartLedgerJudgement`` is grep-walled to one definition. It also buys the
+    /// ``mayCommitRoutedLedgerJudgement`` is grep-walled to one definition. It also buys the
     /// live door for free: without it an in-person heart between two foreground, linked devices
     /// would wait for the next rising access-gate edge, which the app pushes on scene-phase and
     /// lock changes and which may be minutes away.
@@ -7682,7 +7682,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         }
     }
 
-    // MARK: Routed heart ceremony (P6 item 6, plan §12, D-4.16/D-10.12)
+    // MARK: Judged small items (P6 item 6, plan §12, D-4.16/D-10.12)
 
     /// Registers the ledger judge for one routed type: from here on the ack ceremony of an item of
     /// `token` asks `judge` (plan step A0.5.3, S10).
@@ -7753,7 +7753,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         return ledgerJudgement(for: key, manifest: manifest, judge: judge)
     }
 
-    /// Whether the heart stage's **device-wide** preconditions hold right now for one judge's row —
+    /// Whether the judgement stage's **device-wide** preconditions hold right now for one judge's row —
     /// one read, shared by the enumeration filter (once per pass) and the ceremony.
     ///
     /// The stage's own predicate first, then the judge's own legs (plan step A0.5.3), short-circuiting
@@ -7764,15 +7764,15 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///
     /// - Parameter judge: The judge registered for the row.
     /// - Returns: whether the row's items may be judged right now.
-    private func routedHeartJudgementReadiness(_ judge: RoutedJudge) -> Bool {
-        mayCommitRoutedHeartLedgerJudgement && judge.isReadyToJudge()
+    private func routedJudgementReadiness(_ judge: RoutedJudge) -> Bool {
+        mayCommitRoutedLedgerJudgement && judge.isReadyToJudge()
     }
 
     /// The ledger stage's judgement over the row's registered judge: re-apply the gates, open the
     /// item as the judge's body, ask the judge, and mint the evidence from its answer (P6 item 6's
     /// heart ceremony, generic over a ``MeshRoutedLedgerJudge`` since plan step A0.5.3).
     ///
-    /// Behind ``mayCommitRoutedHeartLedgerJudgement`` and nothing weaker — the only routed stage
+    /// Behind ``mayCommitRoutedLedgerJudgement`` and nothing weaker — the only routed stage
     /// whose own source demands a live foreground session, because a ledger judgement is a durable
     /// act on the user's own closeness state rather than a receipt about ciphertext.
     ///
@@ -7792,7 +7792,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// answers "not yet" rather than "no": the gift is refused, nothing is stored, `commitProof`
     /// therefore answers nil, the judge answers `.notYet`, the stage reports
     /// `.ledgerJudgementMissing` and the same gift is accepted inside five minutes. FINAL (marked in
-    /// ``routedHeartRefusedKeys``): a removed or locally **blocked** origin, a sender the judge does
+    /// ``routedJudgementRefusedKeys``): a removed or locally **blocked** origin, a sender the judge does
     /// not admit (for hearts, one who is not a vault friend), and a malformed body.
     ///
     /// **Not-a-friend is FINAL, and the two-session reality is the argument.** A mesh heart needs
@@ -7812,13 +7812,13 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     private func ledgerJudgement(
         for key: MeshRoutedItemKey, manifest: MeshRoutedManifest, judge: RoutedJudge
     ) -> MeshRoutedAckEvidence {
-        guard routedHeartJudgementReadiness(judge) else { return .none }
-        guard let author = eligibleHeartAuthor(key, manifest, judge: judge) else { return .none }
+        guard routedJudgementReadiness(judge) else { return .none }
+        guard let author = admittedItemAuthor(key, manifest, judge: judge) else { return .none }
         guard let blob = routedProjectionBlob(key: key, manifest: manifest) else { return .none }
         let judgement: MeshRoutedJudgement
         do {
             judgement = try judge.openThenJudge(
-                blob, manifest, identity, routedResidentBlobBound, mayDecryptRoutedContent
+                blob, manifest, identity, smallItemBlobBound(manifest.typeToken), mayDecryptRoutedContent
             ) {
                 self.ledgerJudgementDelivery(key: key, manifest: manifest, author: author)
             }
@@ -7827,13 +7827,21 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
                 "mesh.routedHeart.openFailed",
                 context: ["type": manifest.typeToken, "error": String(describing: error)]
             )
-            return refusedHeart(key, reason: "malformed")
+            return refusedSmallItem(key, reason: "malformed")
         }
         guard judgement == .committed else {
             ProximityAudit.log("mesh.routedHeart.noJudgement")
             return .none
         }
         return .ledgerCommit(MeshRoutedLedgerCommit(itemID: manifest.itemID))
+    }
+
+    /// The largest blob a judge row's item is opened from: its row's cap, itself at most
+    /// ``MeshRoutedTypeEntry/smallItemCeilingBytes``, inside the resident bound. The manifest door refused a larger one
+    /// already; this holds for an item a build with a wider row kept.
+    private func smallItemBlobBound(_ token: String) -> Int {
+        let row = routedTypes.entry(for: token)?.maxItemByteCount ?? 0
+        return min(routedResidentBlobBound, Int(clamping: row))
     }
 
     /// The delivery a ledger judge is handed for one opened item, built only once the open has
@@ -7863,7 +7871,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         )
     }
 
-    /// The heart's author, when the ledger resolves it AND the row's judge admits it — with the
+    /// The item's author, when the ledger resolves it AND the row's judge admits it — with the
     /// FINAL legs marked so they leave job 4's list (P6 item 6; the judge's admission since plan
     /// step A0.5.3).
     ///
@@ -7875,7 +7883,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// Inherited residual, unchanged and named: FernletSocial's `ModerationBanStore.isPeerBanned` is
     /// not consulted on the routed path (only `isBlockedFingerprint`), where its
     /// `MeshContentGates.folding` folds both. The same gap item 4 names; it is not closed here.
-    private func eligibleHeartAuthor(
+    private func admittedItemAuthor(
         _ key: MeshRoutedItemKey, _ manifest: MeshRoutedManifest, judge: RoutedJudge
     ) -> MeshRoutedAuthor? {
         let resolved = routedProjectionAuthor(for: manifest)
@@ -7883,7 +7891,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         case .notYet:
             return nil
         case .refusedForGood:
-            _ = refusedHeart(key, reason: "originRefused")
+            _ = refusedSmallItem(key, reason: "originRefused")
             return nil
         case .resolved(let member):
             let author = MeshRoutedAuthor(
@@ -7893,28 +7901,28 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             case .admitted:
                 return author
             case .refusedForGood(let reason):
-                _ = refusedHeart(key, reason: reason)
+                _ = refusedSmallItem(key, reason: reason)
                 return nil
             }
         }
     }
 
-    /// Marks one heart's judgement as refused for good, names the reason, and answers `.none`.
+    /// Marks one item's judgement as refused for good, names the reason, and answers `.none`.
     ///
     /// - Parameters:
     ///   - key: The item.
     ///   - reason: The frozen English reason token.
-    /// - Returns: `.none`, so a caller can `return refusedHeart(…)`.
+    /// - Returns: `.none`, so a caller can `return refusedSmallItem(…)`.
     @discardableResult
-    private func refusedHeart(
+    private func refusedSmallItem(
         _ key: MeshRoutedItemKey, reason: String
     ) -> MeshRoutedAckEvidence {
         ProximityAudit.log("mesh.routedHeart.refused", context: ["reason": reason])
-        guard routedHeartRefusedKeys.count < MeshRoutedStoreFormat.maxItems else {
+        guard routedJudgementRefusedKeys.count < MeshRoutedStoreFormat.maxItems else {
             ProximityAudit.log("mesh.routedHeart.refusedSetFull")
             return .none
         }
-        routedHeartRefusedKeys.insert(key)                            // R3: bounded set
+        routedJudgementRefusedKeys.insert(key)                            // R3: bounded set
         return .none
     }
 
@@ -8246,7 +8254,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///
     /// **Three answers since P6 item 6, not two.** The projection maps both refusals to
     /// `refusedForGood` and is byte-identical to what item 4 shipped; the heart ceremony needs them
-    /// apart, because it marks its FINAL refusals (`routedHeartRefusedKeys`) and a mark on the
+    /// apart, because it marks its FINAL refusals (`routedJudgementRefusedKeys`) and a mark on the
     /// wrong leg is either a lost heart or a starved allowance. "The ledger cannot resolve this
     /// origin **yet**" is retryable — a relayed admission can still arrive — while a removal and a
     /// local **block** are durable local facts. The block leg is the live one and not a
@@ -9017,7 +9025,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         routedAccessGate.permits(.mutateCanonicalStore)
     }
 
-    /// The heart stage's stronger leg (D-4.16, D-10.4): the two plaintext predicates **and** a live
+    /// The judgement stage's stronger leg (D-4.16, D-10.4): the two plaintext predicates **and** a live
     /// foreground mesh session, which is what `MeshRoutedHeartAck`'s own doc demands of its caller.
     ///
     /// **The `sessionState` leg is NOT inert** (corrected at P6 item 6; the sentence it replaced
@@ -9034,7 +9042,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///
     /// Named residual (D-4.5's documented shape): a heart awaiting its ledger judgement when the
     /// mesh ends cannot reach `delivered`, and the item expires at `hardDeadline + 20 min`.
-    var mayCommitRoutedHeartLedgerJudgement: Bool {
+    var mayCommitRoutedLedgerJudgement: Bool {
         mayDecryptRoutedContent && mayMutateCanonicalStoreWithRoutedContent
             && sessionState == .activeForeground
     }
@@ -9173,7 +9181,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///
     /// **The disagreement it produces is the point, not a side effect** (plan §24.1, §25.1). The
     /// state leaves ``MeshSessionState/activeForeground``, which CLOSES
-    /// ``mayCommitRoutedHeartLedgerJudgement`` — a continued mesh custodies ciphertext and judges no
+    /// ``mayCommitRoutedLedgerJudgement`` — a continued mesh custodies ciphertext and judges no
     /// heart — while the routed access gate's own foreground leg is pushed separately, by the run
     /// policy, from `ScenePhase`. The two legs never read each other: this door reads no gate, and
     /// the gate's writer reads no session state.
@@ -9192,7 +9200,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// session's own end, or the person returning). An ending of nothing completes nothing and
     /// therefore raises nothing, so it can never tell a live foreground mesh it has just come back.
     ///
-    /// It reopens ``mayCommitRoutedHeartLedgerJudgement``'s third leg and nothing else: the hearts a
+    /// It reopens ``mayCommitRoutedLedgerJudgement``'s third leg and nothing else: the hearts a
     /// continued mesh deferred are judged by the re-entry pass the RISING routed-access-gate leg
     /// runs, which is the other half of the same foreground and is pushed by the run policy.
     public func endBackgroundContinuation() {
@@ -9448,7 +9456,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// hears it — and `.peerCommitted` is `.joining`'s **only** edge out
     /// (``MeshSessionStateMachine``), so the device sits at `.joining` until some later commit. A
     /// steady two-device session has no later commit, and the one routed predicate that reads the
-    /// session — the heart stage's ``mayCommitRoutedHeartLedgerJudgement`` — is therefore false for
+    /// session — the heart stage's ``mayCommitRoutedLedgerJudgement`` — is therefore false for
     /// the whole session: a heart addressed to that device expires custodied while its sender saw
     /// "Sent" and spent five minutes of cooldown. Before this, the only thing that supplied the
     /// missing commit was a test rig.
@@ -10708,11 +10716,11 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         slots.filter { $0.kind == .active }
     }
 
-    /// Away-hearts gossip seams (bitchat adoptions Increment 3), wired by FernletStore: the local
-    /// prekey bundle to ride our intros (nil = consent off or feature absent), and the sink for
+    /// Prekey gossip seams, wired by the host: the local
+    /// prekey bundle to ride our intros (nil = none to give; Fernlet's is its away hearts'), and the sink for
     /// friends' verified bundles. The consent flag gating the `heartsAway` advertisement is the
     /// host's capability list's (``localCapabilitiesProvider``).
-    public var heartDropBundleProvider: (() -> ProximityPrekeyBundle?)?
+    public var prekeyBundleProvider: (() -> ProximityPrekeyBundle?)?
     public var onPeerPrekeyBundle: ((Data, ProximityPrekeyBundle) -> Void)?
 
     /// The host's capability list (plan step A0.5.5, S13): the whole ordered list of capability
@@ -11197,7 +11205,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             self?.renameSessionParticipant(fingerprint: identity.fingerprint, to: identity.displayNameOrFingerprint)
         }
         // Away-hearts prekey gossip (Increment 3): ride our intro, ingest verified peers'.
-        coordinator.introductionPrekeyBundleProvider = { [weak self] in self?.heartDropBundleProvider?() }
+        coordinator.introductionPrekeyBundleProvider = { [weak self] in self?.prekeyBundleProvider?() }
         coordinator.onIntroductionPrekeyBundle = { [weak self] key, bundle in self?.onPeerPrekeyBundle?(key, bundle) }
 
         let slot = PeerSlot(

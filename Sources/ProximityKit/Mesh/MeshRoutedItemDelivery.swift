@@ -127,7 +127,7 @@ nonisolated enum MeshRoutedItemDelivery {
     ///     that exact spelling and guarded on as the first line of
     ///     ``openPlaintext(_:manifest:identity:maxBlobByteCount:mayDecryptRoutedContent:)``, the one
     ///     choke point every body family reaches the ciphertext through. Never defaulted. A judge
-    ///     row's stronger predicate (`mayCommitRoutedHeartLedgerJudgement`) is the manager's and is
+    ///     row's stronger predicate (`mayCommitRoutedLedgerJudgement`) is the manager's and is
     ///     consulted before this door is reached — a decrypt is not a ledger judgement.
     /// - Returns: the decoded body.
     /// - Throws: ``MeshRoutedDeliveryError``, ``MeshRoutedKeyWrapError`` or

@@ -192,9 +192,9 @@ nonisolated enum MeshRoutedAckShortfall: Equatable, Sendable {
     case itemIncomplete(received: Int, expected: Int)
     /// Complete, but no durable custody commit stands — including one a repair undid.
     case custodyNotCommitted
-    /// A heart with no ledger judgement: no evidence was offered, or its legs did not hold.
+    /// A judged item with no judgement: no evidence was offered, or its legs did not hold.
     case ledgerJudgementMissing
-    /// The heart evidence names a different gift than this item.
+    /// The evidence names a different item than this one.
     case evidenceForAnotherItem
 
     /// Frozen English for the diagnostic surface. Never shown as user copy.
@@ -205,9 +205,9 @@ nonisolated enum MeshRoutedAckShortfall: Equatable, Sendable {
         case .custodyNotCommitted:
             return "No durable custody commit stands for the item."
         case .ledgerJudgementMissing:
-            return "The heart ledger has no durable judgement for this gift."
+            return "The judge has no durable judgement for this item."
         case .evidenceForAnotherItem:
-            return "The heart evidence names a different gift than this item."
+            return "The evidence names a different item than this one."
         }
     }
 }

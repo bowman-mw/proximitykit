@@ -50,6 +50,9 @@ change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, s
   gains `questionSeconds` (15 to 300; it was 120) and `closeDistanceMeters` (1 to 10; it was 3).
 - **`CoachVerificationCeremony` is `ProximityPeerVerificationCeremony`**, the QR ceremony of any session with one peer,
   every rule and audit event as it was. The pair radio's error and log sentences say "pair", not "recipe".
+- **Heart words leave the API**: `MeshRoutedReentryReport.heartsPending` is `smallItemsPending`, and
+  `MeshNetworkManager.heartDropBundleProvider` is `prekeyBundleProvider`. The introduction's JSON key
+  `heartDropPrekeyBundle` and every audit event and key stay as they were.
 - `ProximityCommitDetector`'s initializer is `init(hold:)`.
 - **What goes wrong inside a mesh is a reason, not an English sentence.** `MeshNetworkManager.meshProblem`, a
   `MeshSessionProblem`, replaces `meshError`; `clearMeshProblem()` dismisses it. An app that wrote its own sentences into
@@ -57,6 +60,10 @@ change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, s
 
 ### Added
 
+- **Small items are any app's**, a short message or a snippet such as JSON, sent to a mesh and delivered only when the
+  app's `MeshRoutedLedgerJudge` accepts it. Its row says how large one may be, at most
+  `MeshRoutedTypeEntry.smallItemCeilingBytes` (64 KiB); a larger row is cut to it. `MeshRoutedOpaqueBody` is a ready body
+  of plain bytes. ProximityKit never reads or runs one, and a snippet is data an app must never execute.
 - `ProximityPairSession.answerPairing(_:)`, for a pair profile whose policy waits for closeness or a person. Such a
   profile's person has five minutes; one that measures closeness ranges with the host's provider.
 - `MeshNetworkManager.pendingManualCommits` and `commitManualProximity(slotID:)` also serve a policy that asks a person.
