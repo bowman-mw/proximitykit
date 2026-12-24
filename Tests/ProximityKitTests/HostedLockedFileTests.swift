@@ -60,7 +60,7 @@ final class LockingDisk: Sendable {
                 state.failures += 1
                 throw state.error
             }
-        }, protection: { [protection] _ in protection }, enforcesProtection: true)
+        }, protection: { [protection] _ in protection })
     }
 }
 
@@ -310,6 +310,8 @@ final class LockingDisk: Sendable {
             let other = ProximityFileDestination(url: folder.appendingPathComponent("other"), protection: .complete)
             #expect(throws: HostedFileError.locked) { try HostedPartialFile(for: other, byteCount: 3, on: less) }
             #expect(try HostedTestSupport.contents(of: folder) == ["clip"])
+            // Where files have no protection at all there is no less: it is made.
+            #expect(throws: Never.self) { try HostedPartialFile(for: other, byteCount: 3, on: LockingDisk(nil).disk) }
         }
     }
 }

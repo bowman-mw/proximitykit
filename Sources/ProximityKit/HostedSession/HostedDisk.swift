@@ -23,10 +23,6 @@ nonisolated struct HostedDisk: Sendable {
     var before: @Sendable (Step, URL) throws -> Void
     /// The protection a file or folder has; nil when there is none to know.
     var protection: @Sendable (URL) -> FileProtectionType?
-    /// Whether a file that was made with less protection than it asked for is treated as locked. Making
-    /// one while the device is locked can do that without a word, as was seen on a Mac. Not asked on a
-    /// Mac or the simulator, where complete protection may never be had at all.
-    var enforcesProtection: Bool
 
     /// The real one.
     static let system = HostedDisk(before: { _, _ in }, protection: { url in
@@ -35,13 +31,7 @@ nonisolated struct HostedDisk: Sendable {
         } catch {
             return nil
         }
-    }, enforcesProtection: isDevice)
-
-    #if os(macOS) || targetEnvironment(simulator)
-    private static let isDevice = false
-    #else
-    private static let isDevice = true
-    #endif
+    })
 
     /// Whether a file under `protection` can become unusable while the app runs. One that only waits for
     /// the first unlock after a restart cannot.
@@ -116,8 +106,9 @@ nonisolated struct HostedFilePlace: Sendable {
                 try files.removeItem(at: url)
                 throw POSIXError(.EPERM)
             }
-            // Not one byte may be kept under less protection than the app asked for.
-            guard disk.enforcesProtection, HostedDisk.locks(protection), !HostedDisk.locks(disk.protection(url)) else { return }
+            // Not one byte may be kept under less protection than the app asked for, and a file made while
+            // the device is locked can get less without a word. Where files have none, there is none to ask.
+            guard HostedDisk.locks(protection), let got = disk.protection(url), !HostedDisk.locks(got) else { return }
             try files.removeItem(at: url)
             throw POSIXError(.EPERM)
         }
