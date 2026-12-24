@@ -24,7 +24,8 @@ private func rendezvousProfile(_ policy: ProximityConnectionPolicy) -> Proximity
             auditArea: "tapTest", radio: ProximityNamespace.packageTest.family.radios.pair, advertisementMode: "tap",
             policy: policy),
         cardSignature: .featureSignature("pktest.feature.tap-card.v1", framing: .lengthPrefixed),
-        sealSalt: .featureKeyDerivationSalt("pktest.feature.tap-seal.v1"))
+        sealSalt: .featureKeyDerivationSalt("pktest.feature.tap-seal.v1"),
+        questionSeconds: 120, closeDistanceMeters: 3)
 }
 
 /// The connect hold every link here taps on, unless its cell hands it another.
@@ -373,8 +374,15 @@ struct TapRendezvousRotationTests {
 
     @Test func theRotationIsAtMostPresencesEpochAndASlowQuestionCannotHoldItForever() {
         #expect(TapRendezvousFormat.rotationInterval <= 900)
-        #expect(ProximityTapRendezvous.questionTimeout < TapRendezvousFormat.rotationInterval)
-        #expect(TapRendezvousFormat.closeDistanceMeters == 3.0)
+        #expect(ProximityTapRendezvousProfile.questionSecondsRange.upperBound < TapRendezvousFormat.rotationInterval)
+        #expect(ProximityTapRendezvousProfile.closeDistanceRange.lowerBound >= ProximityTapHold.maximumDistanceMeters)
+        func kept(_ seconds: TimeInterval, _ meters: Double) -> [Double] {
+            let profile = ProximityTapRendezvousProfile(
+                pair: tapProfile.pair, cardSignature: tapProfile.cardSignature, sealSalt: tapProfile.sealSalt,
+                questionSeconds: seconds, closeDistanceMeters: meters)
+            return [profile.questionSeconds, profile.closeDistanceMeters]
+        }
+        #expect(kept(120, 3) == [120, 3] && kept(1, 0.2) == [15, 1] && kept(900, 50) == [300, 10] && kept(.nan, .nan) == [15, 1])
     }
 
     @Test func aStoppedRendezvousForgetsEverything() {
@@ -662,7 +670,7 @@ struct TapRendezvousStepAuditTests {
         func read(_ meters: Double, after seconds: Double) async throws {
             bench.date = bench.date.addingTimeInterval(seconds)
             bench.ranging.simulateDistance(meters)
-            let strength = 1 - meters / TapRendezvousFormat.closeDistanceMeters
+            let strength = 1 - meters / tapProfile.closeDistanceMeters
             for _ in 0..<400 where bench.engine.closeness != strength { try await Task.sleep(for: .milliseconds(5)) }
             try #require(bench.engine.closeness == strength, "the reading at \(meters) m was not taken")
         }
@@ -849,7 +857,7 @@ struct TapRendezvousWaitingTests {
         engine.withdraw()
         engine.sweep()
         #expect(engine.isRunning && engine.question == nil && !engine.isWaitingForPeer)
-        #expect(ProximityTapRendezvous.questionTimeout <= 120)
+        #expect(tapProfile.questionSeconds <= 120)
         engine.stop()
     }
 }

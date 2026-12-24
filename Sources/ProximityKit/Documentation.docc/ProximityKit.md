@@ -661,8 +661,8 @@ protocol extension, as are the display name, `isBlockedFingerprint(_:)`,
 `blockProximityPeer(signingPublicKey:)`, the name an unnamed device goes by,
 ``ProximityHost/proximityFallbackDisplayName``, the per-connection trust policy,
 ``ProximityHost/makeProximityTrustPolicy()``, the per-connection ranging provider,
-``ProximityHost/makeProximityRangingProvider()``, how the mesh's connections behave,
-``ProximityHost/proximityMeshPolicy``, the identity a manager builds when it is handed none,
+``ProximityHost/makeProximityRangingProvider()``, what it decides about its mesh,
+``ProximityHost/proximityMesh``, the identity a manager builds when it is handed none,
 ``ProximityHost/makeProximityIdentity()``, the routed-type rows the mesh registers,
 ``ProximityHost/meshRoutedTypeEntries``, and the root of the installation's files,
 ``ProximityHost/proximitySupportDirectory``. Both are among those it will never default, because each
@@ -1518,6 +1518,7 @@ the role and ranging mode, and reads FernletDomainModel's `ProximityMode` from t
 - ``ProximityCoordinator``
 - ``ProximityConnectionPolicy``
 - ``ProximityTapHold``
+- ``ProximityMeshSettings``
 - ``ProximityCommitDetector``
 - ``ProximityPayloadHandling``
 - ``ObservationLoop``
@@ -3643,7 +3644,7 @@ presence tags are `FernletSocial`'s.
 **A connection has no kinds, only a policy.** ``ProximityConnectionPolicy`` is what the app says about one
 connection: its own word for it, what lets a verified peer in (closeness, a person's yes, or nothing more),
 whether a lost link comes back, and how large a message it takes, up to 16 MiB. No field has a default. A mesh
-takes its host's (``ProximityHost/proximityMeshPolicy``), a pair session and a tap rendezvous their profile's
+takes its host's (``ProximityMeshSettings/policy``), a pair session and a tap rendezvous their profile's
 (``ProximityPairProfile/policy``). It is never sent, and each side runs under its own.
 
 **How near is near enough** is the app's: a ``ProximityTapHold``, with no default and never sent.

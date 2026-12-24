@@ -5,7 +5,7 @@ import Foundation
 ///
 /// ProximityKit has no kinds of connection of its own. An app that wants several (a hangout, a share, a coach)
 /// builds one policy for each and hands it over with the connection: a mesh takes its host's
-/// (``ProximityHost/proximityMeshPolicy``), a ``ProximityPairSession`` and a ``ProximityTapRendezvous`` take their
+/// (``ProximityMeshSettings/policy``), a ``ProximityPairSession`` and a ``ProximityTapRendezvous`` take their
 /// profile's (``ProximityPairProfile/policy``), and an app that runs a ``ProximityCoordinator`` itself passes one
 /// to ``ProximityCoordinator/begin(role:policy:)``.
 ///

@@ -34,7 +34,7 @@ public nonisolated enum ProximityTapRendezvousEnd: Equatable, Sendable {
 /// engine mints fresh X25519 secrets with them, so every rotation is a new stranger to anyone
 /// listening. It rotates at every start (a Home visit) and at least every
 /// ``TapRendezvousFormat/rotationInterval`` while running; a rotation waits only while a question is
-/// up, at most ``questionTimeout``.
+/// up, at most ``ProximityTapRendezvousProfile/questionSeconds``.
 ///
 /// **What crosses, and when** (``TapRendezvousLink``): ephemeral hellos; a sealed, fresh Nearby
 /// Interaction token per link; at the tap, the name and companion; and only after both people said
@@ -42,13 +42,13 @@ public nonisolated enum ProximityTapRendezvousEnd: Equatable, Sendable {
 /// rendezvous transcript. ``onMatched`` then hands the host the peer it may admit.
 ///
 /// **One link at a time** (the pair radio's single tunnel). The side with the lower `sid` dials;
-/// a link that never comes within 3 m gives up after ``idleLinkTimeout`` and lets the next nearby phone
+/// a link that never comes within the profile's near distance gives up after ``idleLinkTimeout`` and lets the next nearby phone
 /// go first for ``coolingSeconds``; with nobody else around the same phone is tried again after
 /// ``retrySeconds``. A link that drops never forgets its peer: the radio reports an advertisement once,
 /// so a forgotten peer would stay a stranger until one side rotated. Only the browser losing it does.
 ///
 /// **Measuring that stops** (before a tap) is tried again, not waited out: the provider runs again each time the
-/// peer times out, and a link whose session ended, or that went silent with the peer within 3 m, ends at once so
+/// peer times out, and a link whose session ended, or that went silent with the peer near, ends at once so
 /// the next one measures with fresh tokens. After ``maxQuickEnds`` such links in a row with no distance, a link
 /// waits out ``idleLinkTimeout`` again, so a phone that may not measure does not dial without pause.
 ///
@@ -62,7 +62,7 @@ public final class ProximityTapRendezvous {
 
     /// Whether the radio is up.
     public private(set) var isRunning = false
-    /// Strength (0 far … 1 touching) of a Fernlet within 3 m, or `nil` when none is: the rings.
+    /// Strength (0 far … 1 touching) of a phone within ``ProximityTapRendezvousProfile/closeDistanceMeters``, or `nil` when none is: the rings.
     public private(set) var closeness: Double?
     /// The question, once both phones tapped and revealed.
     public private(set) var question: ProximityTapRendezvousQuestion?
@@ -81,9 +81,9 @@ public final class ProximityTapRendezvous {
     /// ``ProximityHost/proximityDisplayName``.
     @ObservationIgnored public var revealedName: (() -> String)?
 
-    /// A link with no reading within 3 m for this long gives up.
+    /// A link with no reading near for this long gives up.
     static let idleLinkTimeout: TimeInterval = 30
-    /// A link whose peer was last read within 3 m, with no reading at all for this long, has stopped measuring.
+    /// A link whose peer was last read near, with no reading at all for this long, has stopped measuring.
     /// The rings go after as long with no distance.
     static let silenceTimeout: TimeInterval = 8
     /// How many links in a row may end early for lost measuring before one reads a distance.
@@ -96,8 +96,6 @@ public final class ProximityTapRendezvous {
     /// A dial that has not connected for this long is given up, so a phone that left without a goodbye
     /// cannot hold the one tunnel.
     static let dialTimeout: TimeInterval = 10
-    /// An unanswered question counts as Not now, and a yes the other never answered ends, after this long.
-    static let questionTimeout: TimeInterval = 120
     /// Cap on browsed advertisements and cooling entries (Power of 10 rule 3).
     static let maxTracked = 32
 
@@ -206,7 +204,7 @@ public final class ProximityTapRendezvous {
     /// Drops this rotation's posture, secrets and peers and comes back up as a stranger.
     func rotate() {
         guard isRunning else { return }
-        if let active, active.link.isInConversation, now().timeIntervalSince(active.tappedAt ?? now()) < Self.questionTimeout {
+        if let active, active.link.isInConversation, now().timeIntervalSince(active.tappedAt ?? now()) < profile.questionSeconds {
             armRotation(after: 5)
             return
         }
@@ -282,7 +280,7 @@ public final class ProximityTapRendezvous {
             audit("dial.timedOut")
         }
         if let active {
-            if let tappedAt = active.tappedAt, date.timeIntervalSince(tappedAt) >= Self.questionTimeout {
+            if let tappedAt = active.tappedAt, date.timeIntervalSince(tappedAt) >= profile.questionSeconds {
                 // An unanswered question is Not now; a yes the other never answered ends the link.
                 if question != nil {
                     active.questionTimedOut = true
@@ -299,7 +297,7 @@ public final class ProximityTapRendezvous {
         dialNextIfIdle()
     }
 
-    /// Clears rings no distance backs any more, and ends a link that went silent with the peer within 3 m. A
+    /// Clears rings no distance backs any more, and ends a link that went silent with the peer near. A
     /// suspended session is left to resume.
     private func checkSilence(of entry: ActiveLink, at date: Date) {
         guard let distanceAt = entry.lastDistanceAt, date.timeIntervalSince(distanceAt) >= Self.silenceTimeout else { return }
@@ -556,7 +554,7 @@ public final class ProximityTapRendezvous {
 
     private func handleDistance(_ meters: Double, on entry: ActiveLink) {
         let date = now()
-        let isClose = meters <= TapRendezvousFormat.closeDistanceMeters
+        let isClose = meters <= profile.closeDistanceMeters
         if !entry.hasDistance {
             entry.hasDistance = true
             quickEnds = 0
@@ -658,7 +656,7 @@ public final class ProximityTapRendezvous {
     /// Ends `entry`: stops its ranging, ends its tunnel and clears what it drew. `cools` leaves the peer
     /// alone for ``coolingSeconds`` (a Not now, a match, a broken protocol); otherwise the link only
     /// dropped or idled out, and the peer may be tried again soon. `why` is the `reason` of the
-    /// `<auditArea>.link.ended` line: `idle` (no reading within 3 m for ``idleLinkTimeout``),
+    /// `<auditArea>.link.ended` line: `idle` (no reading near for ``idleLinkTimeout``),
     /// `measuringEnded`, `peerStoppedMeasuring`, `silent` (``silenceTimeout``),
     /// `disconnected`, `leftTheAir`, `sendFailed`, `declinedHere`, `declinedThere`, `questionTimedOut`,
     /// `peerAnswerTimedOut`, `withdrawn`, `refused` (with `detail`, the rule that broke), `matched`, `rotated` or
@@ -729,10 +727,10 @@ private final class ActiveLink {
     var tappedAt: Date?
     /// When the link opened, for the seconds its audit lines carry.
     let openedAt: Date
-    /// Whether ranging has read any distance on this link, and one within 3 m.
+    /// Whether ranging has read any distance on this link, and one near.
     var hasDistance = false
     var wasClose = false
-    /// When ranging last read the peer at all, and last read a distance, and whether that one was within 3 m.
+    /// When ranging last read the peer at all, and last read a distance, and whether that one was near.
     var lastReadingAt: Date?
     var lastDistanceAt: Date?
     var lastDistanceWasClose = false

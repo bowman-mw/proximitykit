@@ -2178,8 +2178,10 @@ import Testing
     /// MeshDistanceCostTests (9 -> 8), TapRendezvousStepAuditTests (8 -> 9), ConnectionPolicyTests (0 -> 9).
     /// MOVED at 0.5.0's typed session problems (2026-12-24): tests 1103 -> 1104, suites 155 -> 155, for
     /// MeshSessionFollowupsTests (6 -> 7).
+    /// MOVED at 0.5.0's app-set waits (2026-12-24): tests 1104 -> 1105, suites 155 -> 155, for
+    /// MeshSessionFollowupsTests (7 -> 8).
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1104
+    static let measuredDeclaredTests = 1105
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three

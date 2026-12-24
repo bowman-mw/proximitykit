@@ -268,13 +268,13 @@ struct TapRendezvousLink {
     // MARK: State
 
     private mutating func closeness(_ meters: Double) -> [TapRendezvousLinkOutput] {
-        guard meters.isFinite, meters >= 0, meters <= TapRendezvousFormat.closeDistanceMeters else {
+        guard meters.isFinite, meters >= 0, meters <= profile.closeDistanceMeters else {
             guard isClose else { return [] }
             isClose = false
             return [.notClose]
         }
         isClose = true
-        return [.close(strength: 1 - meters / TapRendezvousFormat.closeDistanceMeters)]
+        return [.close(strength: 1 - meters / profile.closeDistanceMeters)]
     }
 
     private mutating func askIfReady() -> [TapRendezvousLinkOutput] {

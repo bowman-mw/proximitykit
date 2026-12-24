@@ -27,7 +27,7 @@ change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, s
   `maximumInboundBytes`, at most 16 MiB. No field has a default.
   - `ProximityCoordinator.begin(role:policy:)` replaces `begin(role:mode:)`, `beginJoin(policy:)` replaces
     `beginFriendJoin()`, and an inspector's `beginSession` is handed the policy.
-  - `ProximityHost` gains `proximityMeshPolicy`, with no default. `ProximityPairProfile` gains `policy`, with none.
+  - `ProximityHost` gains `proximityMesh`, a `ProximityMeshSettings` with the policy, with no default. `ProximityPairProfile` gains `policy`, with none.
   - To stay as 0.4.x was: friend mode is `whenClose` 0.25 m for 1 s, reconnecting, at `inboundCeilingBytes`; the pair
     session is the same with `onceVerified`; trainer mode is `byPerson(rememberedPeersSkip: true)`, not
     reconnecting, at 4 MiB.
@@ -40,6 +40,12 @@ change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, s
   tap rendezvous; in the mesh each phone's own distance, where the first hold to complete carries both, as before.
 - A tap rendezvous taps on the hold of its pair profile's policy, and one without a hold never starts
   (`<auditArea>.profile.hasNoHold`).
+- **How long a mesh waits is the app's, within limits.** `ProximityMeshSettings.searchGiveUpSeconds` and
+  `.joinRequestSeconds`, each kept between half a minute and an hour, replace
+  `MeshNetworkManager.discoveryGiveUpInterval` and `.admissionRequestLifetime` (five minutes each). A manager reads them
+  once, when it is built, and shows them as `settings`.
+- **How long a tap's question waits and how near shows are the app's, within limits**: `ProximityTapRendezvousProfile`
+  gains `questionSeconds` (15 to 300; it was 120) and `closeDistanceMeters` (1 to 10; it was 3).
 - `ProximityCommitDetector`'s initializer is `init(hold:)`.
 - **What goes wrong inside a mesh is a reason, not an English sentence.** `MeshNetworkManager.meshProblem`, a
   `MeshSessionProblem`, replaces `meshError`; `clearMeshProblem()` dismisses it. An app that wrote its own sentences into

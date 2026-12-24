@@ -330,8 +330,10 @@ jobs:
     # MeshDistanceCostTests (9 -> 8), TapRendezvousStepAuditTests (8 -> 9), ConnectionPolicyTests (0 -> 9).
     # MOVED at 0.5.0's typed session problems (2026-12-24): tests 1103 -> 1104, suites 155 -> 155, for
     # MeshSessionFollowupsTests (6 -> 7).
+    # MOVED at 0.5.0's app-set waits (2026-12-24): tests 1104 -> 1105, suites 155 -> 155, for
+    # MeshSessionFollowupsTests (7 -> 8).
     env:
-      MIN_TESTS: 1104
+      MIN_TESTS: 1105
       MIN_SUITES: 155
     steps:
       - uses: actions/checkout@v4

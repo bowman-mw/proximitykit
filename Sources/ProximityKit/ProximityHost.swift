@@ -14,8 +14,8 @@ import Foundation
 /// fact, not the mechanism's: the host's protocol identity, ``proximityNamespace``, its install
 /// binding, ``proximityInstallBinding``, the session trust policy every connection's coordinator
 /// consults, ``makeProximityTrustPolicy()``, the ranging provider each connection's coordinator
-/// measures distance with, ``makeProximityRangingProvider()``, how near and how long stands for a yes,
-/// ``proximityMeshPolicy``, the device identity a manager holds,
+/// measures distance with, ``makeProximityRangingProvider()``, what the app decides about its
+/// mesh, ``proximityMesh``, the device identity a manager holds,
 /// ``makeProximityIdentity()``, the routed types its features carry, ``meshRoutedTypeEntries``, the
 /// name this device goes by when its user set none, ``proximityFallbackDisplayName``, and where its
 /// installation keeps its files, ``proximitySupportDirectory``. The
@@ -204,19 +204,17 @@ public protocol ProximityHost: AnyObject {
     /// would let one session's end stop the other's ranging.
     func makeProximityRangingProvider() -> any RangingProvider
 
-    /// How the mesh's connections behave: what lets a peer in, how near and for how long where that is
-    /// closeness, whether a lost link comes back, and how large a message it takes.
+    /// What the app decides about its mesh: how its connections behave (how near two phones must come, and for how
+    /// long, among it) and how long it waits for people.
     ///
-    /// **No default, because it is consent** and belongs to the app: a host that supplies none fails to
-    /// compile. ProximityKit only bounds it (``ProximityTapHold``, ``ProximityConnectionPolicy``). Read once per
-    /// connection, as the connection is built, and never sent. Each phone judges by its own app's; see
-    /// ``ProximityTapHold`` for two whose holds differ. A host that draws "close enough" asks its own hold's
-    /// ``ProximityTapHold/contains(_:)`` about ``ProximityCoordinator/lastKnownDistance``.
+    /// **No default, because it is consent** and belongs to the app: a host that supplies none fails to compile. Read
+    /// once, as a ``MeshNetworkManager`` is built, and never sent. ProximityKit only bounds it
+    /// (``ProximityMeshSettings``, ``ProximityConnectionPolicy``, ``ProximityTapHold``). A host that draws "close enough"
+    /// asks its own hold's ``ProximityTapHold/contains(_:)`` about ``ProximityCoordinator/lastKnownDistance``.
     ///
-    /// Under ``ProximityConnectionPolicy/Confirmation/onceVerified`` a mesh links every phone of the
-    /// namespace in radio range with nobody's say; that is rarely what a mesh wants. A pair session and a tap
-    /// rendezvous take their profile's policy, not this one, so a host that runs no mesh may answer any.
-    var proximityMeshPolicy: ProximityConnectionPolicy { get }
+    /// A pair session and a tap rendezvous take their profile's policy, not this one, so nothing reads it on a host
+    /// that runs no mesh.
+    var proximityMesh: ProximityMeshSettings { get }
 
     /// A fresh device identity for a manager that was handed none: the identity
     /// ``MeshNetworkManager``, ``ProximityPairSession`` and FernletSocial's `PresenceManager`

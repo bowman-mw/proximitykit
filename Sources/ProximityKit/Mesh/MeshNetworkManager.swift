@@ -67,7 +67,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///
     /// **Each one expires (0.2.1).** The moment a request is queued is kept beside it
     /// (``admissionRequestQueuedAt(_:)``), and a request nobody answers within
-    /// ``admissionRequestLifetime`` is declined by the manager itself, with the radios up or down,
+    /// ``ProximityMeshSettings/joinRequestSeconds`` is declined by the manager itself, with the radios up or down,
     /// so a stale question never pops up much later. Every writer is covered, the host's included:
     /// the observer below stamps a request the first time it appears in the list, forgets one that
     /// left it (answered, declined or the mesh left), and re-arms the one expiry clock.
@@ -421,9 +421,6 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     public static let maxSessionRosterEntries = 32
     /// R3 cap on the observed pending-admission queue (wire input, rendered by the UI).
     private static let maxPendingAdmissionRequests = 8
-    /// How long a join request waits for this device's answer before the manager declines it
-    /// (0.2.1): five minutes, the same span as ``discoveryGiveUpInterval``.
-    public static let admissionRequestLifetime: TimeInterval = 5 * 60
     /// R3 cap on the session-scoped set of signing keys ``removeLocally(_:)`` barred: one per
     /// roster seat with headroom, and every entry is a key this device already held.
     private static let maxLocallyRemovedMembers = 16
@@ -517,6 +514,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ) {
         self.store = store
         self.envelopeClock = envelopeClock
+        self.settings = store.proximityMesh
         let namespace = store.proximityNamespace
         self.namespace = namespace
         let hostRoutedTypeRegistry = MeshRoutedTypeRegistry(entries: store.meshRoutedTypeEntries)
@@ -643,11 +641,10 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// without a mesh held. Observable.
     public private(set) var sessionSearchGaveUp = false
 
-    /// How long a session with **no committed peer** keeps searching before door 3 declares it over
-    /// (P6 item 2 fix review, finding P2-1). One number, read by this manager's own clock and by
-    /// the app's `armDiscoveryTimeout()` (its proximity run seams'), which arms the same interval
-    /// for a fresh search.
-    public static let discoveryGiveUpInterval: TimeInterval = 5 * 60
+    /// What the app decided about its mesh, read from its host once, at construction: the policy every connection
+    /// runs under, and the two waits. The manager's own give-up clock and an app's for a fresh search
+    /// (Fernlet's `armDiscoveryTimeout()`) read one number here.
+    public let settings: ProximityMeshSettings
 
     /// When door 3's clock, armed at the moment the last committed peer went away, comes due.
     ///
@@ -1646,7 +1643,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
 
     /// Entry point for the Connect-tab proximity-join flow.
     /// Advertises + browses `fernlet-friend`, auto-invites every discovered peer,
-    /// and lets each peer in as the host's policy says (``ProximityHost/proximityMeshPolicy``).
+    /// and lets each peer in as the host's policy says (``ProximityMeshSettings/policy``).
     public func startJoin() {
         isProximityJoin = true
         sessionEnteredByProximityJoin = true
@@ -1857,12 +1854,13 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             return
         }
         sessionGiveUpTask?.cancel()
-        sessionGiveUpDeadline = now.addingTimeInterval(Self.discoveryGiveUpInterval)
+        sessionGiveUpDeadline = now.addingTimeInterval(settings.searchGiveUpSeconds)
         ProximityAudit.log("mesh.session.giveUpClockArmed")
+        let wait = settings.searchGiveUpSeconds
         // host-pin: timer — stored handle, synchronous main-actor body (`evaluateSessionGiveUp`) (HP2)
         sessionGiveUpTask = Task { @MainActor [weak self] in
             do {
-                try await Task.sleep(for: .seconds(Self.discoveryGiveUpInterval))
+                try await Task.sleep(for: .seconds(wait))
             } catch {
                 // Cancelled: a peer came back, or the session ended by another door (R7).
                 return
@@ -2236,9 +2234,9 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// When `request` will be declined unanswered, or nil when it is not pending.
     ///
     /// - Parameter request: A pending request; matched on its requester signing key.
-    /// - Returns: Its queue time plus ``admissionRequestLifetime``.
+    /// - Returns: Its queue time plus ``ProximityMeshSettings/joinRequestSeconds``.
     public func admissionRequestExpiresAt(_ request: MeshAdmissionRequestPayload) -> Date? {
-        admissionRequestQueuedAt(request)?.addingTimeInterval(Self.admissionRequestLifetime)
+        admissionRequestQueuedAt(request)?.addingTimeInterval(settings.joinRequestSeconds)
     }
 
     /// Keeps ``admissionRequestTimes`` equal to the queue: a new key starts its clock at `now`, a key
@@ -2255,7 +2253,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         armAdmissionExpiry()
     }
 
-    /// Declines every pending join request that has waited ``admissionRequestLifetime`` by `now`.
+    /// Declines every pending join request that has waited ``ProximityMeshSettings/joinRequestSeconds`` by `now`.
     ///
     /// Internal and clock-injected so a cell drives the rule with no sleep; the wake calls it with
     /// the wall clock. A wake that arrives early declines nothing, a late one still declines.
@@ -2263,7 +2261,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// - Parameter now: The instant judged.
     func expireAdmissionRequests(now: Date) {
         let expired = Set(admissionRequestTimes.filter {
-            now.timeIntervalSince($0.value) >= Self.admissionRequestLifetime
+            now.timeIntervalSince($0.value) >= settings.joinRequestSeconds
         }.map(\.key))
         guard !expired.isEmpty else {
             armAdmissionExpiry()
@@ -2278,7 +2276,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         admissionExpiryTask?.cancel()
         admissionExpiryTask = nil
         guard let soonest = admissionRequestTimes.values.min() else { return }
-        let delay = max(0, soonest.addingTimeInterval(Self.admissionRequestLifetime).timeIntervalSinceNow)
+        let delay = max(0, soonest.addingTimeInterval(settings.joinRequestSeconds).timeIntervalSinceNow)
         // host-pin: timer — stored handle, synchronous main-actor body (`expireAdmissionRequests`) (HP2)
         admissionExpiryTask = Task { @MainActor [weak self] in
             do {
@@ -11166,8 +11164,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         let isOverflowCandidate = slots.count >= Self.maxTotalSlots
         let kind: SlotKind = activeSlots.count < Self.maxActiveSlots ? .active : .lightweight
         let trustPolicy = store.makeProximityTrustPolicy()
-        // Read once, here: the slot keeps this policy for its life.
-        let policy = store.proximityMeshPolicy
+        let policy = settings.policy
 
         let coordinator = ProximityCoordinator(
             identity: identity,

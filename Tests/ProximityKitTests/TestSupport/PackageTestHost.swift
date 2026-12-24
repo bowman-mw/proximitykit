@@ -85,8 +85,9 @@ final class PackageTestHost: ProximityHost {
     /// `org.example.pktest.identity.test.<UUID>`.
     let identityService: String
 
-    /// The policy this host's mesh connections run under.
-    var proximityMeshPolicy = ProximityConnectionPolicy.packageMesh
+    /// What this host decides about its mesh: 0.4.x's policy and its two five-minute waits, unless a cell sets
+    /// another before it builds a manager.
+    var proximityMesh = ProximityMeshSettings(policy: .packageMesh, searchGiveUpSeconds: 300, joinRequestSeconds: 300)
 
     /// The fingerprints this host has blocked.
     var blockedFingerprints: Set<String> = []

@@ -281,7 +281,7 @@ import Testing
     static let hostFacts: Set<String> = [
         "proximityNamespace", "proximityInstallBinding", "makeProximityTrustPolicy", "makeProximityIdentity",
         "meshRoutedTypeEntries", "proximityFallbackDisplayName", "makeProximityRangingProvider",
-        "proximitySupportDirectory", "proximityMeshPolicy"
+        "proximitySupportDirectory", "proximityMesh"
     ]
 
     /// Every host fact ProximityKit still defaults, exactly: none since plan step A0.6.6, when the
@@ -672,7 +672,7 @@ import Testing
     static let hostRangingArgument = "ranging: store.makeProximityRangingProvider()"
 
     /// The one policy each door may begin its coordinator under: the host's for the mesh, the profile's for a pair.
-    static let policySources = ["let policy = store.proximityMeshPolicy", "let policy = profile.policy"]
+    static let policySources = ["let policy = settings.policy", "let policy = profile.policy"]
 
     /// The providers no door may name: a door that builds one has made its host's decision for it.
     static let doorProviderNeedles: [Needle] = [

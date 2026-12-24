@@ -9,7 +9,7 @@
 // 2. **Ended session, public.** `endedSessionState` mirrors the machine's terminal states, so a host
 //    can tell a mesh a record ended (leave quietly) from one whose search gave up (leave signed).
 // 3. **Join requests expire in the package.** Each pending request keeps its queue time and is
-//    declined unanswered after `admissionRequestLifetime`, whoever wrote the queue.
+//    declined unanswered after its host's `joinRequestSeconds`, whoever wrote the queue.
 // 4. **Local removal.** `removeLocally(_:)` cuts the live link and bars the person's next
 //    introduction here, with no second member's vote; `barredSigningPublicKeys` bars a host-blocked
 //    member at the introduction.
@@ -88,6 +88,26 @@ struct MeshSessionFollowupsTests {
         manager.leaveMesh()
     }
 
+    /// The two waits are the app's, inside half a minute to an hour, and the manager keeps to them.
+    @Test func theAppSetsHowLongASessionAndARequestWait() throws {
+        func waits(_ search: TimeInterval, _ join: TimeInterval) -> [TimeInterval] {
+            let settings = ProximityMeshSettings(policy: .packageMesh, searchGiveUpSeconds: search, joinRequestSeconds: join)
+            return [settings.searchGiveUpSeconds, settings.joinRequestSeconds]
+        }
+        #expect(waits(29, 3_601) == [30, 3_600] && waits(.nan, .infinity) == [30, 3_600] && waits(-1, 45) == [30, 45])
+
+        store.proximityMesh = ProximityMeshSettings(policy: .packageMesh, searchGiveUpSeconds: 60, joinRequestSeconds: 40)
+        let manager = MeshNetworkManager(store: store, transport: FakeMeshTransportSession())
+        let mesh = makeMesh(manager, others: [])
+        manager.currentMesh = mesh
+        manager.pendingAdmissionRequests = [request(meshID: mesh.meshID, key: 0x01)]
+        let queued = try #require(manager.admissionRequestQueuedAt(request(meshID: mesh.meshID, key: 0x01)))
+        manager.expireAdmissionRequests(now: queued.addingTimeInterval(39))
+        #expect(manager.pendingAdmissionRequests.count == 1)
+        manager.expireAdmissionRequests(now: queued.addingTimeInterval(40))
+        #expect(manager.pendingAdmissionRequests.isEmpty, "the app's own 40 seconds were not kept")
+    }
+
     // MARK: 2b. A problem is a reason
 
     /// A joiner whose admission does not stand is not let in, and the app is handed the reason to word.
@@ -123,7 +143,6 @@ struct MeshSessionFollowupsTests {
         let queuedAt = try #require(manager.admissionRequestQueuedAt(first))
         #expect(queuedAt >= before, "stamped when it appeared")
         #expect(manager.admissionRequestExpiresAt(first) == queuedAt.addingTimeInterval(300))
-        #expect(MeshNetworkManager.admissionRequestLifetime == 300)
         #expect(manager.admissionRequestQueuedAt(second) == nil, "a request not in the queue has no time")
 
         manager.pendingAdmissionRequests.append(second)
