@@ -530,7 +530,7 @@ import Testing
         func routed(_ heart: String) -> ProximityNamespace.Family {
             AlphaApp.family(vocabulary: AlphaApp.vocabulary(routedTypes: AlphaApp.routedTypes(heart: heart)))
         }
-        expectOnly([.malformedToken(field: "family.vocabulary.routedTypes.heart")],
+        expectOnly([.malformedToken(field: "family.vocabulary.routedTypes.tokens[2]")],
                    family: routed(String(repeating: "r", count: 65)), note: "65 bytes")
         expectSound(family: routed(String(repeating: "r", count: 64)), note: "64 bytes")
 
@@ -606,10 +606,16 @@ import Testing
                                     otherField: "family.vocabulary.membershipRecordKinds.departure")],
                    family: AlphaApp.family(vocabulary: AlphaApp.vocabulary(
                        membershipRecordKinds: AlphaApp.recordKinds(departure: "alpha.member.joined.v1"))))
-        expectOnly([.duplicateToken(field: "family.vocabulary.routedTypes.photo",
-                                    otherField: "family.vocabulary.routedTypes.heart")],
+        expectOnly([.duplicateToken(field: "family.vocabulary.routedTypes.tokens[0]",
+                                    otherField: "family.vocabulary.routedTypes.tokens[2]")],
                    family: AlphaApp.family(vocabulary: AlphaApp.vocabulary(
                        routedTypes: AlphaApp.routedTypes(heart: "alpha.routed.picture.v1"))))
+        expectOnly([.duplicateToken(field: "family.vocabulary.routedTypes.tokens[0]",
+                                    otherField: "family.vocabulary.routedTypes.reserved[0]")],
+                   family: AlphaApp.family(vocabulary: AlphaApp.vocabulary(
+                       routedTypes: AlphaApp.routedTypes(photo: "alpha.routed.control.v1"))), note: "listed and reserved")
+        expectSound(family: AlphaApp.family(vocabulary: AlphaApp.vocabulary(
+            routedTypes: .init(tokens: [], reserved: []))), note: "no routed type at all")
         let mesh = "family.vocabulary.mesh."
         expectOnly([.duplicateToken(field: mesh + "keyRotation", otherField: mesh + "keyAck")],
                    family: AlphaApp.family(vocabulary: AlphaApp.vocabulary(
@@ -791,8 +797,7 @@ import Testing
             capabilities: .init(known: [token("c", 32), token("d", 32)], wire2: token("d", 32), assumedForLegacyPeers: []),
             membershipRecordKinds: .init(admission: token("j", 255), departure: token("l", 255),
                                          removal: token("r", 255), termination: token("e", 255)),
-            routedTypes: .init(photo: token("p", 64), tempMessage: token("m", 64), heart: token("h", 64),
-                               control: token("c", 64)),
+            routedTypes: .init(tokens: [token("p", 64), token("m", 64), token("h", 64)], reserved: [token("c", 64)]),
             mesh: .spelled(meshToken))
         let radios = AlphaApp.radios(meshInstanceNamePrefix: String(repeating: "m", count: 51),
                                      presenceInstanceNamePrefix: String(repeating: "p", count: 47),
@@ -804,13 +809,13 @@ import Testing
         #expect(namespace.family.radios == radios, "the family carries other radios")
     }
 
-    /// The spelling rule the fixtures build their mesh messages with names the thirty fields once
+    /// The spelling rule the fixtures build their mesh messages with names the twenty-nine fields once
     /// each, in declaration order, and hands each field its own name's token: what reflection reads
     /// off a value it builds is exactly the field-name list and those tokens.
     @Test func theMeshGroupsFieldNamesAreItsFieldsInOrder() {
         let names = ProximityNamespace.MeshMessages.fieldNames
         let children = Mirror(reflecting: ProximityNamespace.MeshMessages.spelled { "probe.\($0)" }).children
-        #expect(names.count == 30 && Set(names).count == 30, "\(names.count) names, \(Set(names).count) distinct")
+        #expect(names.count == 29 && Set(names).count == 29, "\(names.count) names, \(Set(names).count) distinct")
         #expect(children.compactMap(\.label) == names, "the stored fields are \(children.compactMap(\.label))")
         #expect(children.map { $0.value as? String } == names.map { "probe.\($0)" },
                 "a field was handed another field's token")
@@ -847,7 +852,7 @@ import Testing
             .malformedPathComponent(field: "installation.storage.directoryName"),
             .emptyLogSubsystem,
             .malformedToken(field: "family.vocabulary.membershipRecordKinds.departure"),
-            .duplicateToken(field: "family.vocabulary.routedTypes.photo", otherField: "family.vocabulary.routedTypes.heart"),
+            .duplicateToken(field: "family.vocabulary.routedTypes.tokens[0]", otherField: "family.vocabulary.routedTypes.tokens[2]"),
             .unknownToken(field: "family.vocabulary.capabilities.wire2"),
             .unknownToken(field: "family.vocabulary.mesh.keyAck"),
             .malformedSummaryTitle(field: "family.vocabulary.session.heartbeat.pingTitle"),
@@ -1170,7 +1175,7 @@ private enum AlphaApp {
     static func meshToken(_ name: String) -> String { "alpha.mesh.\(name).v1" }
 
     /// Every payload token alpha dispatches: the session's three, three of its features' and its
-    /// thirty mesh messages.
+    /// twenty-nine mesh messages.
     static let payloadTokens = Set(sessionTokens + ["alpha.note.v1", "alpha.sketch.v1", "alpha.wave.v1"]
                                    + ProximityNamespace.MeshMessages.tokens(AlphaApp.meshToken))
 
@@ -1190,7 +1195,7 @@ private enum AlphaApp {
                                       mesh: mesh)
     }
 
-    /// Alpha's thirty mesh messages, each ``meshToken(_:)`` of its field's name, but for the fields
+    /// Alpha's twenty-nine mesh messages, each ``meshToken(_:)`` of its field's name, but for the fields
     /// `replacing` names, which carry the token it gives them.
     static func meshMessages(replacing: [String: String] = [:]) -> ProximityNamespace.MeshMessages {
         .spelled { replacing[$0] ?? meshToken($0) }
@@ -1242,7 +1247,7 @@ private enum AlphaApp {
         heart: String = "alpha.routed.wave.v1"
     ) -> ProximityNamespace.RoutedTypes {
         ProximityNamespace.RoutedTypes(
-            photo: photo, tempMessage: "alpha.routed.note.v1", heart: heart, control: "alpha.routed.control.v1"
+            tokens: [photo, "alpha.routed.note.v1", heart], reserved: ["alpha.routed.control.v1"]
         )
     }
 
@@ -1343,8 +1348,8 @@ private enum BravoApp {
                 removal: "bravo.member.removed.v1", termination: "bravo.group.ended.v1"
             ),
             routedTypes: ProximityNamespace.RoutedTypes(
-                photo: "bravo.routed.picture.v1", tempMessage: "bravo.routed.note.v1",
-                heart: "bravo.routed.wave.v1", control: "bravo.routed.control.v1"
+                tokens: ["bravo.routed.picture.v1", "bravo.routed.note.v1", "bravo.routed.wave.v1"],
+                reserved: ["bravo.routed.control.v1"]
             ),
             mesh: .spelled(meshToken)
         )

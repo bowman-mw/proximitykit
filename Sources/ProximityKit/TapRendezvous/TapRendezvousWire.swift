@@ -9,12 +9,14 @@ import Foundation
 /// ProximityKit mints no label of its own (the namespace wall), so both labels are the host's:
 /// ``cardSignature`` from ``ProximityCryptographicPurpose/featureSignature(_:framing:)`` and
 /// ``sealSalt`` from ``ProximityCryptographicPurpose/featureKeyDerivationSalt(_:)``. The pair profile's
-/// advertisement mode must be the rendezvous's own, so the recipe radio sharing the namespace's pair
-/// row never dials a rendezvous and a rendezvous never dials the recipe radio (each owner keeps only
+/// advertisement mode must be the rendezvous's own, so the pair radio sharing the namespace's pair
+/// row never dials a rendezvous and a rendezvous never dials the pair radio (each owner keeps only
 /// advertisements of its own mode).
 public nonisolated struct ProximityTapRendezvousProfile: Hashable, Sendable {
 
-    /// The pair-radio row and TXT mode the rendezvous advertises and browses under.
+    /// The pair-radio row and TXT mode the rendezvous advertises and browses under, with the policy whose
+    /// hold is the tap. The policy's other fields decide nothing here: a rendezvous frame has a bound of its
+    /// own, and its links never reconnect.
     public let pair: ProximityPairProfile
 
     /// The host's label for the card signature — the one place a long-term key signs anything here.
@@ -23,26 +25,55 @@ public nonisolated struct ProximityTapRendezvousProfile: Hashable, Sendable {
     /// The host's HKDF salt label for the sealing key two ephemeral keys agree.
     public let sealSalt: ProximityCryptographicPurpose
 
+    /// The range ``questionSeconds`` is kept in: long enough to read a name, and well under the
+    /// ``TapRendezvousFormat/rotationInterval`` an open question holds back.
+    public static let questionSecondsRange: ClosedRange<TimeInterval> = 15...300
+
+    /// The range ``closeDistanceMeters`` is kept in: never under the farthest a tap may be, and no farther than Ultra
+    /// Wideband reads.
+    public static let closeDistanceRange: ClosedRange<Double> = ProximityTapHold.maximumDistanceMeters...10
+
+    /// How long the question waits for this person, and a yes for the other's, in seconds. An unanswered question
+    /// counts as Not now.
+    public let questionSeconds: TimeInterval
+
+    /// Within this distance somebody is near enough to show (``ProximityTapRendezvous/closeness``), in metres, and a
+    /// link is worth keeping up.
+    public let closeDistanceMeters: Double
+
     /// A profile.
     ///
     /// - Parameters:
     ///   - pair: The pair-radio row and the rendezvous's own TXT mode.
     ///   - cardSignature: A `.signature` label the host minted.
     ///   - sealSalt: A `.keyDerivationSalt` label the host minted.
+    ///   - questionSeconds: How long the question waits, kept inside ``questionSecondsRange``.
+    ///   - closeDistanceMeters: How near shows, kept inside ``closeDistanceRange``.
     public init(
         pair: ProximityPairProfile,
         cardSignature: ProximityCryptographicPurpose,
-        sealSalt: ProximityCryptographicPurpose
+        sealSalt: ProximityCryptographicPurpose,
+        questionSeconds: TimeInterval,
+        closeDistanceMeters: Double
     ) {
         self.pair = pair
         self.cardSignature = cardSignature
         self.sealSalt = sealSalt
+        self.questionSeconds = Self.bounded(questionSeconds, in: Self.questionSecondsRange)
+        self.closeDistanceMeters = Self.bounded(closeDistanceMeters, in: Self.closeDistanceRange)
+    }
+
+    /// `value` inside `range`; a value that is no number is the range's start.
+    private static func bounded(_ value: Double, in range: ClosedRange<Double>) -> Double {
+        value.isNaN ? range.lowerBound : min(max(value, range.lowerBound), range.upperBound)
     }
 }
 
 // MARK: - TapRendezvousFormat
 
-/// The frozen shape of the tap rendezvous: field widths, caps and the distances it acts on.
+/// The frozen shape of the tap rendezvous: field widths and caps. The tap's distance and
+/// hold, the question's time and the distance the rings show at are the app's
+/// (``ProximityTapRendezvousProfile``) and never cross the wire.
 ///
 /// Every constant is wire format or a bound on untrusted input, never display text. A frame whose
 /// fields miss these widths is refused before anything in it is used.
@@ -76,14 +107,6 @@ nonisolated enum TapRendezvousFormat {
     /// Sealed messages one side may send on one link: a range, a reveal, an answer and a card, with
     /// room to spare. A peer that sends more is refused (Power of 10 rule 3).
     static let maxMessagesPerLink = 8
-
-    /// Within this distance the rings show ("Someone with Fernlet is close").
-    static let closeDistanceMeters = 3.0
-
-    /// The tap: the same 25 cm, one-second, three-reading dwell the friend mesh's commit uses.
-    static let tapDistanceMeters = ProximityCommitDetector.commitDistanceMeters
-    static let tapDwellSeconds = ProximityCommitDetector.commitDwellSeconds
-    static let tapMinimumSamples = 3
 
     /// The longest one ephemeral identity is worn while running: presence's epoch.
     static let rotationInterval: TimeInterval = 900

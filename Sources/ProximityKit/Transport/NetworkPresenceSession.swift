@@ -206,7 +206,7 @@ final class NetworkPresenceSession: PresenceRadioSession, NetworkChannelHost {
     /// **Why five.** A dialer writes its hello in the first flight on its control stream, straight
     /// after the QUIC handshake (`runInitiator`: open the stream, send one frame of at most
     /// ``PresenceDialHello/maxEncodedBytes``), so over a link-local radio a live dialer's hello lands
-    /// milliseconds after its connection. Five seconds is the recipe radio's
+    /// milliseconds after its connection. Five seconds is the pair radio's
     /// ``NetworkPairSession/helloDeadlineSeconds``, set by the same reasoning, and half the mesh's
     /// ``NetworkMeshSession/introductionDeadlineSeconds``, which allows two signed round trips where
     /// this is one frame.

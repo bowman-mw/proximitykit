@@ -110,8 +110,7 @@ nonisolated enum MeshRoutedItemDelivery {
     /// FernletSocial's `ProximityHeartLedger` dedups on and its `MeshRoutedHeartAck` proves, so a body
     /// carrying another member's gift id would
     /// offer the ledger a judgement about someone else's heart under this origin's signature — the
-    /// enforcement half of ``ProximityNamespace/RoutedTypes/heart``'s frozen `itemID == giftID`
-    /// contract.
+    /// enforcement half of a judged item's frozen rule, that its item id is its body's own id.
     ///
     /// - Parameters:
     ///   - bodyType: The body family to decode — the handler's ``MeshRoutedProjectionHandler/Body``
@@ -127,7 +126,7 @@ nonisolated enum MeshRoutedItemDelivery {
     ///     that exact spelling and guarded on as the first line of
     ///     ``openPlaintext(_:manifest:identity:maxBlobByteCount:mayDecryptRoutedContent:)``, the one
     ///     choke point every body family reaches the ciphertext through. Never defaulted. A judge
-    ///     row's stronger predicate (`mayCommitRoutedHeartLedgerJudgement`) is the manager's and is
+    ///     row's stronger predicate (`mayCommitRoutedLedgerJudgement`) is the manager's and is
     ///     consulted before this door is reached — a decrypt is not a ledger judgement.
     /// - Returns: the decoded body.
     /// - Throws: ``MeshRoutedDeliveryError``, ``MeshRoutedKeyWrapError`` or

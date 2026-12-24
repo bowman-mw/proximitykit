@@ -11,7 +11,7 @@
 // byte (the sealed payload's raw frame, the wire headers, the pair dial hello, the TXT fields, every
 // label's prefix and the verification ceremony's two transcripts), and for the verification ceremony
 // through the code that writes and answers it: today's `ProximityVerifyQR.makeURL` writes the QR a
-// 0.1.0 scanner reads, and today's `CoachVerificationCeremony`, as the scanner, challenges 0.1.0's QR
+// 0.1.0 scanner reads, and today's `ProximityPeerVerificationCeremony`, as the scanner, challenges 0.1.0's QR
 // and accepts a response signed over 0.1.0's response transcript and, as the displayer, signs that
 // transcript, its layout taken from the fixture rather than from today's transcript builder. Each of
 // the ceremony's three JSON payloads, as today's writer or the payload's own `Codable` encoding writes
@@ -671,8 +671,8 @@ import Testing
         let issued = base.addingTimeInterval(1_000)
         let tagged = try decode(VerifyChallengePayload.self, "0.1.0/verify-challenge.json")
         let alice = cast.alice.localSigningPublicKey
-        let scan = { () throws -> (CoachVerificationCeremony, VerifyChallengePayload) in
-            let scanner = CoachVerificationCeremony(identity: cast.bob, now: { issued })
+        let scan = { () throws -> (ProximityPeerVerificationCeremony, VerifyChallengePayload) in
+            let scanner = ProximityPeerVerificationCeremony(identity: cast.bob, now: { issued })
             let sent = try #require(scanner.beginVerification(scannedURL: try self.verificationQRURL(), expectedPeerSigningKey: alice),
                                     "today's scanner sent no challenge for 0.1.0's QR")
             return (scanner, sent)
@@ -704,7 +704,7 @@ import Testing
         let cast = try provisionedCast()
         let issued = base.addingTimeInterval(1_000)
         let tagged = try decode(VerifyChallengePayload.self, "0.1.0/verify-challenge.json")
-        let displayer = CoachVerificationCeremony(identity: cast.alice, now: { issued })
+        let displayer = ProximityPeerVerificationCeremony(identity: cast.alice, now: { issued })
         let shown = try #require(displayer.makeDisplayURL(forPeerSigningKey: cast.bob.localSigningPublicKey))
         let qr = try #require(ProximityVerifyQR.parse(shown, in: .packageTest), "today's displayer showed no QR: \(shown)")
         let verdict = displayer.handleChallenge(
@@ -941,18 +941,6 @@ import Testing
             #expect(ProximityColumnCrypto.StoredFormat.classify(bytes) == format, "\(path) does not read as \(format)")
             #expect(try loadedSession(replacingFileWith: bytes) == retired, "\(path) was not refused as a retired format")
         }
-    }
-
-    /// **The protected sidecar reads its value.** An unsealed sidecar file 0.1.0 wrote (its value's JSON)
-    /// loads ready, with no data loss, to the value written.
-    @Test func theProtectedSidecarReadsItsValue() throws {
-        defer { removeScratch() }
-        let url = try copiedFolder(nil).appendingPathComponent("protected-sidecar.json")
-        try fixture("0.1.0/protected-sidecar.json").write(to: url)
-        let sidecar = ProtectedSidecar<[String: Int]>(
-            fileURL: url, empty: [:], auditPrefix: "pktest.fixture.sidecar", observeProtectedData: false)
-        #expect(sidecar.state == .ready && !sidecar.dataLossOccurred)
-        #expect(sidecar.read() == ["alpha": 1, "beta": 2, "gamma": 3])
     }
 
     // MARK: - Reading the folder
@@ -1243,4 +1231,14 @@ import Testing
         }
         return MeshSessionStore(scope: scope).load()
     }
+}
+
+/// The vouch list 0.1.0 to 0.4.1 sent as a message of the mesh's own, field for field: an app's join message
+/// since 0.5.0 (``MeshNetworkManager/registerJoinMessage(forToken:content:handler:)``), so its type is that
+/// app's. Kept here so the fixture is still read.
+private nonisolated struct MeshFriendVouchListPayload: Codable, Equatable, Sendable {
+    let voucherFingerprint: String
+    let voucherDisplayName: String
+    let trustedFingerprints: [String]
+    let expiresAt: Date
 }

@@ -239,7 +239,7 @@ struct MeshRoutedStoreIsolationTests {
     /// type known", and that is the one question plan §11 says must have one answer everywhere.
     ///
     /// The construction half is why `MeshNetworkManager`'s `init` spells the registry it builds out in
-    /// full (`MeshRoutedTypeRegistry(entries: store.meshRoutedTypeEntries)`, its host's rows alone): a
+    /// full (`MeshRoutedTypeRegistry(`, over its host's rows alone, less any on a reserved token): a
     /// leading-dot `.init(entries:)` is invisible to this scanner. The member half admits no member at
     /// all: the registry has no builder, only that one construction from the host's rows. The sweep
     /// reads FernletSocial too, where Fernlet's rows are declared, so the host's rows cannot become a
@@ -273,10 +273,9 @@ struct MeshRoutedStoreIsolationTests {
     /// No shipping code branches on a routed type token — the registry IS the only per-type switch.
     ///
     /// The allowlist is **per substring**, not per file, because the spelling needles have different
-    /// single-source rules. The tokens are the host's: a routed type may be read off the namespace's
-    /// routed types (`routedTypes.photo` and its three siblings) only where rows are built from them —
-    /// FernletSocial's host rows, every row the mesh registers — and in the namespace's own soundness
-    /// rules, which name each field's path. No
+    /// single-source rules. The tokens are the host's list: no shipping file here picks one off it
+    /// (`vocabulary.routedTypes?.tokens`), and the reserved ones are read only where the manager refuses
+    /// rows under them. The host's rows are built where the host is. No
     /// ProximityKit or FernletSocial file may spell one: the raw `fernlet.mesh.routed-type.` literal
     /// lives in FernletConnections, which spells Fernlet's, and the old `MeshRoutedTypeToken.`
     /// constants are gone (the test target's binding keeps that spelling for the suites), so typing a
@@ -324,27 +323,18 @@ struct MeshRoutedStoreIsolationTests {
     private static let routedTokenNeedles: [String: Set<String>] = [
         "MeshRoutedTypeToken.": [],
         "fernlet.mesh.routed-type.": [],
-        "routedTypes.photo": routedTypeFieldHomes,
-        "routedTypes.tempMessage": routedTypeFieldHomes,
-        "routedTypes.heart": routedTypeFieldHomes,
-        "routedTypes.control": routedTypeFieldHomes,
+        "vocabulary.routedTypes?.tokens": [],
+        "vocabulary.routedTypes?.reserved": routedTypeFieldHomes,
         "typeToken ==": [],
         "== manifest.typeToken": [],
         "switch manifest.typeToken": [],
         "typeToken.hasPrefix(": []
     ]
 
-    /// The two files that may read a single routed type off the namespace's routed types: the
-    /// namespace's soundness rules, whose field paths spell each one, and FernletSocial's host rows,
-    /// which build every row Fernlet declares through its host (`ProximityHost.meshRoutedTypeEntries`).
-    /// The registry builds no row of its own, so it is no home.
-    ///
-    /// **The package half** (ProximityKit plan step A1.3's batch D): the soundness rules' file, the one
-    /// home that is ProximityKit's; the host rows' file is FernletSocial's, and the Fernlet repository's
-    /// half of the wall allows it there.
-    private static let routedTypeFieldHomes: Set<String> = [
-        "ProximityNamespace+Soundness.swift"
-    ]
+    /// The one file that may read the namespace's reserved routed types: the manager's, which hands them
+    /// to the one registry it builds so that a row under one is dropped. The host rows' file is the
+    /// host's (Fernlet's: FernletSocial's), and that repository's half of the wall allows it there.
+    private static let routedTypeFieldHomes: Set<String> = ["MeshNetworkManager.swift"]
 
     /// The four bare per-type branch forms, each written so that EXACTLY ONE needle catches it.
     ///
@@ -441,8 +431,8 @@ struct MeshRoutedStoreIsolationTests {
         let registryRead = "MeshRoutedTypeRegistry(entries: store.meshRoutedTypeEntries)"
         #expect(routedTokenNeedles.keys.contains { registryRead.contains($0) } == false,
                 "the manager's registry read is being read as a per-type read")
-        let senderRead = "let token = namespace.family.vocabulary.routedTypes.heart"
-        #expect(routedTokenNeedles.keys.filter { senderRead.contains($0) } == ["routedTypes.heart"],
+        let senderRead = "let token = namespace.family.vocabulary.routedTypes?.tokens[0]"
+        #expect(routedTokenNeedles.keys.filter { senderRead.contains($0) } == ["vocabulary.routedTypes?.tokens"],
                 "the field needles no longer catch a sender reading a routed type off its namespace")
         let rawInRegistry = "let token = \"fernlet.mesh.routed-type.photo.v1\""
         #expect(routedTokenNeedles.keys.contains { rawInRegistry.contains($0) },

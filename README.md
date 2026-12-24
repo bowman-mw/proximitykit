@@ -11,20 +11,22 @@ use it too.
 ProximityKit moves data only over local radios, between devices that are physically together. Each
 device has its own Ed25519 and X25519 key pairs. Every transfer travels in a signed envelope that is
 checked (signature, expiry, recipient, replay, and sealing for sensitive payloads) before any handler
-sees it. On top of that it has:
+sees it; a hosted session, which has no identities, seals every byte under keys of its own instead. On top of that it has:
 
 - a friend mesh, with membership, epoch keys and routed delivery, whose features the host app plugs in;
 - a one-to-one pair session, for sending something to one person in the room;
+- a hosted session, where one device lists a name and a number and one other joins it, with nothing set
+  up beforehand: sealed messages and large files both ways, and a way back in after a drop;
 - a presence radio, which advertises under an unlinkable name that changes every epoch;
 - distance over NearbyInteraction (UWB) where the host provides it.
 
 The package has no dependencies. Its one seam back to the app is the `ProximityHost` protocol. The
 host supplies what only an app can decide: its protocol namespace (the labels every signature, seal and
 key derivation is bound to, so two apps' bytes can never validate as each other's), its keychain
-services and install binding, the device identity, the trust policy, the ranging provider, the routed
-types its features carry, and where its files live. ProximityKit computes no directory and reads no
-device name of its own. The DocC catalog, `Sources/ProximityKit/Documentation.docc`, describes every
-part.
+services and install binding, the device identity, the trust policy, the ranging provider, how its
+connections behave (what lets a peer in, how near and for how long, how large a message), the routed types its features carry, and where its
+files live. ProximityKit computes no directory and reads no device name of its own. The DocC catalog,
+`Sources/ProximityKit/Documentation.docc`, describes every part.
 
 It needs Swift tools 6.2 (Xcode 26 or newer) and builds for iOS 26 and macOS 26.
 
@@ -39,6 +41,11 @@ The tests build in Debug only. ProximityKit's keychain test door, the slot its t
 in-memory keychain, exists only under `#if DEBUG`, so `swift test -c release` does not compile.
 `swift build -c release` builds the library alone and works. With Xcode, the scheme is
 `ProximityKit`, on a Mac (`-destination 'platform=macOS'`) or on an iOS simulator.
+
+`HostedSessionConnectionTests` opens a real listener and connects to it on the same machine. With the
+Mac's firewall on, macOS asks once for each test runner (`swiftpm-testing-helper`, `xctest`) whether it
+may accept incoming connections; until it is allowed, that suite's six tests fail. To run the rest
+without them: `swift test --skip HostedSessionConnectionTests`.
 
 The test target is unhosted: no app and no keychain entitlement. Its support folder,
 `Tests/ProximityKitTests/TestSupport`, installs an in-memory keychain store and an audit sink, and gives
@@ -93,6 +100,21 @@ CI before a tag exists, rather than first in a host's update to the tag (tags ne
 tag's folder sits beside the older ones, and the older ones keep decoding. The CHANGELOG's table for
 each tag names its formats, and marks those with no fixture.
 
+### Before a release
+
+CI cannot vouch for real connections, so a person does. Before every tag, on the commit to be tagged and
+on a Mac that lets the test runners take incoming connections, all of `swift test` must pass, and with it
+the six tests of `HostedSessionConnectionTests`. They must pass on a simulator too:
+
+```sh
+swift test
+swift test --filter HostedSessionConnectionTests
+xcodebuild test -scheme ProximityKit -destination 'platform=iOS Simulator,name=iPhone 17' \
+  -only-testing:ProximityKitTests/HostedSessionConnectionTests
+```
+
+A release does not go out while one of the six fails, whatever CI says.
+
 ## Example app
 
 `Examples/ProximityPing` is a small app for iOS and macOS that uses ProximityKit the way any app
@@ -123,10 +145,8 @@ payloads before sealing, not bytes on the wire. The log's `pair.quic.connected` 
 kind of interface the connection runs over (`interface=wifi`, `loopback` and so on). The
 heartbeat's own round trip and each envelope's encoded size reach a host that binds a
 `ProximityPairSession.inspector` (`init(host:profile:inspector:)`), which every pairing's coordinator
-reports to; this app binds none yet, so its screen does not show them. A candidate for a later
-release, an addition to the API: public spelling helpers for `ProximityNamespace.MeshMessages`, so
-that a host that runs only the pair session can declare the thirty mesh tokens its family still needs
-in a few lines.
+reports to; this app binds none yet, so its screen does not show them. It runs
+only the pair session, so its namespace states no mesh: no mesh radio, label or message.
 
 To run it, open `Examples/ProximityPing/ProximityPing.xcodeproj` with Xcode 26 or newer. It uses
 this package from the repository (`../..`), so nothing is downloaded. From the command line:
@@ -159,7 +179,7 @@ and copy it over in the same commit.
 
 The workflow is `.github/workflows/ci.yml`. It runs on every pull request into `main` and every
 push to `main`. It picks the newest Xcode 26 or later on the runner and stops if Swift is older
-than 6.2. Then it runs seven walls and the first half of a test-count floor. Each is a Python
+than 6.2 (`Scripts/select-xcode.sh`). Then it runs seven walls and the first half of a test-count floor. Each is a Python
 script in `Scripts/` that uses only the standard library. You can run one locally with
 `python3 Scripts/<name>.py`. It exits with an error when it finds a violation.
 
@@ -181,7 +201,7 @@ script in `Scripts/` that uses only the standard library. You can run one locall
   owns persistence. Comments may name any of them. None has an exception: one would be a permit
   row in the script, with the reason it is safe, argued in review.
 - `local-link-scan.py` checks that the local network API appears only in the three radio files in
-  `Sources/ProximityKit/Transport/`, and never in the example app, which reaches the radios only
+  `Sources/ProximityKit/Transport/` and the hosted session's one, and never in the example app, which reaches the radios only
   through the package.
 - `manifest-scan.py` checks that `Package.swift` has no unsafe flags and no warnings setting, that
   its one resource is the test target's fixture folder, copied whole (`.copy("Fixtures")`), and that
@@ -190,8 +210,9 @@ script in `Scripts/` that uses only the standard library. You can run one locall
   because GitHub never reports a rule that matches nothing, and that the walls, the manifest, the
   label registry and the inventory of the tests keep their rules.
 - `ci-scan.py` checks the workflow itself: every build and test command still treats warnings as
-  errors, the Release build, every test run and the example app's two builds are still there, and
-  the test-count floor still reads each test run.
+  errors, the Release build, every test run and the example app's two builds are still there, the
+  test-count floor still reads each test run, and the required job leaves out the connection tests
+  and nothing else.
 - `test-count-floor.py declared` checks the inventory of the package's tests,
   `Tests/ProximityKitTests.tsv`, against the floor in the workflow: at least as many tests as the
   inventory declares, and exactly as many suites. A test inside the package can count the tests it
@@ -212,7 +233,14 @@ setting lives on the build commands, never in `Package.swift`, as in the Fernlet
 - after each test run, checks what ran with `test-count-floor.py`. The summary line of
   `swift test` must report at least the floor's number of tests, in exactly its number of suites.
   Each `xcodebuild test` result bundle must hold at least the floor's number of tests, none failed
-  or skipped, run by every suite in the inventory and by no other.
+  or skipped, run by every suite in the inventory that belongs to the job and by no other.
+
+A second job, `Real connections (not required)`, runs the six tests of `HostedSessionConnectionTests`
+and nothing else, with a floor of its own that accepts no skipped test either. GitHub's macOS runners
+may refuse a test runner the local network, with no way to allow it
+([actions/runner-images#10924](https://github.com/actions/runner-images/issues/10924)), so its red
+result shows without holding up a merge. The first job leaves out those six by name and is the one to
+require in branch protection.
 
 Other walls are suites in the package's own tests, so they run on every test lane: the namespace
 wall, the platform wall (which also keeps CloudKit out), the keychain door's wall, the tests' own

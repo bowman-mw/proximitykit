@@ -164,7 +164,7 @@ import Testing
 
     private func makeSession(on host: PackageTestHost) throws -> (NetworkPairSession, ProximityPairSession) {
         let profile = ProximityPairProfile(
-            auditArea: "pktest.pair", radio: host.proximityNamespace.family.radios.pair, advertisementMode: "pair")
+            auditArea: "pktest.pair", radio: host.proximityNamespace.family.radios.pair, advertisementMode: "pair", policy: .packagePair)
         let radio = NetworkPairSession(namespace: host.proximityNamespace, profile: profile)
         try radio.runWithoutRadiosForTesting()
         let session = ProximityPairSession(host: host, profile: profile, makeRadio: { radio })

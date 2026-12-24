@@ -19,7 +19,7 @@
 //   the target's own inventory, ProximityKitTests.tsv beside the target's folder under the package
 //        root's `Tests`, is the tree: each suite's file and its declared tests (I1, I2, I4, I7), the
 //        table the package repository's CI test-count floor reads;
-//   and nothing extends `ProximityHost`, whose thirteen requirements `PackageTestHost` states itself.
+//   and nothing extends `ProximityHost`, whose fourteen requirements `PackageTestHost` states itself.
 //
 // In the Fernlet repository, Fernlet's selector wall (`CIGateSelectorBoundaryTests`) holds its own rows
 // of this target to this inventory, and keeps what is Fernlet's: which CI line runs which suite.
@@ -129,7 +129,7 @@ import Testing
 
     /// **`ProximityHost` is extended nowhere.** No package file's lexed code holds an extension of
     /// `ProximityHost` (``hostExtensionPattern``), over every Swift file of the target at the walk's floor,
-    /// the matcher held to its samples and neighbours first. `PackageTestHost` states all thirteen
+    /// the matcher held to its samples and neighbours first. `PackageTestHost` states all fourteen
     /// requirements itself, so no default here can stand in for one a cell never states; a host's own tests
     /// declare their defaults in an extension in their own target.
     @Test func nothingInThePackageTestsExtendsProximityHost() throws {
@@ -144,7 +144,7 @@ import Testing
         for file in files {
             for line in Self.matchLines(Self.hostExtensionPattern, in: SwiftSourceLexer.lex(file.text).code) {
                 found.append("""
-                    \(file.path):\(line) extends `ProximityHost`: PackageTestHost states all thirteen requirements \
+                    \(file.path):\(line) extends `ProximityHost`: PackageTestHost states all fourteen requirements \
                     itself, so no default in the package's tests may stand in for one a cell never states (a host's \
                     own tests declare their defaults in their own target)
                     """)
@@ -225,7 +225,7 @@ import Testing
     /// known to call one directly, and the types whose construction or statics reach one.
     static let packageKeychainNeedles = [
         "SecItem", "KeychainItem", "ensureProvisioned(", "IdentityService", "DeviceBindingID", "StoragePreferences",
-        "ColumnCrypto", "ProtectedSidecar", ".forSeal(", ".forOpen(", "wipeForDeleteAll(", "MeshSessionSealKey",
+        "ColumnCrypto", ".forSeal(", ".forOpen(", "wipeForDeleteAll(", "MeshSessionSealKey",
         "MeshRoutedSealKey", "MeshNetworkManager", "ProximityPairSession", "ProximityCoordinator"
     ]
 
@@ -280,7 +280,7 @@ import Testing
         /// review holds both (no listed file has either); and a `@Suite` nested in another type is no
         /// top-level suite here, its lines read as a member of the type it is nested in (so a `private`
         /// one passes), while the inventory (I4: every suite declared at column 0 of its row's file) and
-        /// the test-count floor (exactly MIN_SUITES suites in swift test's summary, and no suite the
+        /// the test-count floor (exactly its job's number of suites in swift test's summary, and no suite the
         /// inventory lacks in a result bundle's census) refuse one.
         case suite
         /// The installer: every keychain line sits in the initializer of its `static let keychain`,
@@ -436,6 +436,15 @@ import Testing
             file: "MeshDistanceCostTests.swift", kind: .suite,
             invariant: packageKeychainSuiteInvariant),
         PackageKeychainFile(
+            file: "ConnectionPolicyTests.swift", kind: .suite,
+            invariant: packageKeychainSuiteInvariant),
+        PackageKeychainFile(
+            file: "JoinMessageTests.swift", kind: .suite,
+            invariant: packageKeychainSuiteInvariant),
+        PackageKeychainFile(
+            file: "MeshlessNamespaceTests.swift", kind: .suite,
+            invariant: packageKeychainSuiteInvariant),
+        PackageKeychainFile(
             file: "PairAdvertisedFeaturesTests.swift", kind: .suite,
             invariant: packageKeychainSuiteInvariant),
         PackageKeychainFile(
@@ -558,9 +567,9 @@ import Testing
     /// The namespace wall's lines that spell a keychain needle inside a literal, each exact as trimmed
     /// (rule I9).
     static let packageNamespaceWallLines = [
-        #""func beginSession(role: ProximityCoordinator.Role, mode: ProximityCoordinator.Mode, localFingerprint: String)","#,
+        #""func beginSession(role: ProximityCoordinator.Role, policy: ProximityConnectionPolicy, localFingerprint: String)","#,
         #""public final class ProximityCoordinator {","#,
-        #""IdentityService", "ProximityHost", "ProximityPrekeyBundle", "PresenceAdvertisement", "ProtectedSidecar""#
+        #""IdentityService", "ProximityHost", "ProximityPrekeyBundle", "PresenceAdvertisement""#
     ]
 
     /// The package's platform wall (rule I9), whose lines that spell a keychain or location needle as data
@@ -581,7 +590,6 @@ import Testing
     /// The platform wall's lines that spell a keychain or location needle inside a literal, each exact
     /// as trimmed (rule I9).
     static let packagePlatformWallLines = [
-        #"SeamRow(path: "HeartSharing/ProtectedSidecar.swift", module: "UIKit","#,
         #".identifier("applicationSupportDirectory"), .identifier("documentDirectory"),"#,
         #".identifier("documentsDirectory"), .identifier("cachesDirectory"), .identifier("libraryDirectory"),"#,
         #".identifier("temporaryDirectory"), .identifier("NSTemporaryDirectory"), .identifier("NSHomeDirectory"),"#,
@@ -1015,7 +1023,9 @@ import Testing
         (file: "MeshRoutedStoreIsolationTests.swift",
          line: #"#expect(constructionSites == ["MeshNetworkManager.swift"],"#),
         (file: "MeshRoutedStoreIsolationTests.swift",
-         line: #"for name in ["MeshNetworkManager.swift"] {"#)
+         line: #"for name in ["MeshNetworkManager.swift"] {"#),
+        (file: "MeshRoutedStoreIsolationTests.swift",
+         line: #"private static let routedTypeFieldHomes: Set<String> = ["MeshNetworkManager.swift"]"#)
     ]
 
     /// The wall files rule I9 reads as code (ProximityKit plan step A1.1.13): a wall's file holds the
@@ -2108,9 +2118,14 @@ import Testing
     /// and presence's steps of coming up); 151 → 152 for `MeshDistanceCostTests` (what a reading costs a hangout);
     /// 152 → 153 for `PairAdvertisedFeaturesTests` (what a pair profile says it takes, 2026-12-18).
     /// RAISED after 0.4.0 (2026-12-19): 153 → 154 for `ClockDifferenceTests` (envelope expiry between two clocks).
+    /// RAISED for the hosted session (2026-12-24): 158 → 167 for `HostedFilePiecesTests`, `HostedJoinTests`,
+    /// `HostedListingTests`, `HostedLockedFileTests`, `HostedPairTransferTests`, `HostedSealTests`, `HostedSessionAttackTests`, `HostedSessionPublicAPITests` and
+    /// `HostedSessionRuleTests` (one device lists, one joins, sealed messages and large files).
+    /// RAISED at the connection tests' own suite (2026-12-24): 167 → 168 for `HostedSessionConnectionTests`, six cells
+    /// that moved out of `HostedSessionPublicAPITests` (7 → 1) so that CI can run them in a job of their own.
     /// A suite added, moved out or deleted changes it in the same commit,
     /// argued and measured; a deletion lowers it only with the retirement argued.
-    static let measuredInventoryRows = 154
+    static let measuredInventoryRows = 168
 
     /// The MEASURED sum of the rows' declared tests (rule I7). MEASURED at ProximityKit plan step A1.1.13
     /// (2026-10-14): 173 at A1.1.10 + this suite's 6. RAISED at A1.1.14 (2026-10-14): 179 → 185, for
@@ -2169,8 +2184,35 @@ import Testing
     /// RAISED at the pair radio's asked-for rotation (2026-12-19): 1082 → 1085 for three cells of
     /// `PairNameDisclosureTests`. RAISED at the pair session's key question (2026-12-19): 1085 → 1086 for
     /// `PairIntroductionTests`' tenth.
+    /// RAISED at 0.5.0's host tap rule (2026-12-24): 1086 → 1094 for `MeshDistanceCostTests`' fifth to ninth and one
+    /// cell each of `NearbyRangingSessionTests`, `TapRendezvousLinkTests` and `TapRendezvousStepAuditTests`.
+    /// MOVED at 0.5.0's connection policy (2026-12-24): tests 1094 -> 1103, suites 154 -> 155, for
+    /// MeshDistanceCostTests (9 -> 8), TapRendezvousStepAuditTests (8 -> 9), ConnectionPolicyTests (0 -> 9).
+    /// MOVED at 0.5.0's typed session problems (2026-12-24): tests 1103 -> 1104, suites 155 -> 155, for
+    /// MeshSessionFollowupsTests (6 -> 7).
+    /// MOVED at 0.5.0's app-set waits (2026-12-24): tests 1104 -> 1105, suites 155 -> 155, for
+    /// MeshSessionFollowupsTests (7 -> 8).
+    /// MOVED at 0.5.0's app-named meshes (2026-12-24): tests 1105 -> 1106, suites 155 -> 155, for
+    /// MeshSessionFollowupsTests (8 -> 9).
+    /// MOVED at 0.5.0's files that left for their app (2026-12-24): tests 1106 -> 1105, suites 155 -> 155, for
+    /// CrossVersionFixtureTests (33 -> 32).
+    /// MOVED at 0.5.0's small items (2026-12-24): tests 1105 -> 1108, suites 155 -> 156, for SmallItemTests (0 -> 3).
+    /// MOVED at 0.5.0's a row under a reserved token (2026-12-24): tests 1108 -> 1109, suites 156 -> 156, for
+    /// SmallItemTests (3 -> 4).
+    /// MOVED at 0.5.0's join messages (2026-12-24): tests 1109 -> 1112, suites 156 -> 157, for JoinMessageTests (0 ->
+    /// 3).
+    /// MOVED at 0.5.0's optional mesh (2026-12-24): tests 1112 -> 1115, suites 157 -> 158, for MeshlessNamespaceTests
+    /// (0 -> 3).
+    /// MOVED at 0.5.0's review fixes (2026-12-24): tests 1115 -> 1121, suites 158 -> 158, for ConnectionPolicyTests (9
+    /// -> 15).
+    /// RAISED at 0.5.0's hosted session (2026-12-24): 1121 → 1195 for its nine suites' 74.
+    /// MOVED at 0.5.0's optional mesh beside the hosted session (2026-12-24): tests 1195 -> 1198, suites 167 -> 167,
+    /// for MeshlessNamespaceTests (3 -> 6).
+    /// RAISED at the hosted session's second review (2026-12-24): 1198 → 1207 for nine cells of three suites.
+    /// RAISED at the hosted session's redial (2026-12-24): 1207 → 1214 for seven cells of two suites.
+    /// RAISED at the guest's app-set redials (2026-12-24): 1214 → 1215 for `HostedSessionRuleTests`' nineteenth.
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1086
+    static let measuredDeclaredTests = 1215
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three

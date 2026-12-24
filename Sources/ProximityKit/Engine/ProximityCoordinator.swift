@@ -14,7 +14,7 @@ import Observation
 /// ``ProximityInspectorEventRecorder`` implement only what they need. Held `weak` by the coordinator.
 @MainActor
 public protocol ProximityInspectorRecording: AnyObject {
-    func beginSession(role: ProximityCoordinator.Role, mode: ProximityCoordinator.Mode, localFingerprint: String)
+    func beginSession(role: ProximityCoordinator.Role, policy: ProximityConnectionPolicy, localFingerprint: String)
     func recordCoordinatorEvent(_ message: String)
     func recordEnvelope(_ record: ProximityInspectorEnvelope)
     func recordRangingSample(_ sample: ProximityInspectorDistanceSample)
@@ -45,7 +45,7 @@ public protocol ProximityPayloadHandling: AnyObject {
 }
 
 extension ProximityInspectorRecording {
-    public func beginSession(role: ProximityCoordinator.Role, mode: ProximityCoordinator.Mode, localFingerprint: String) {}
+    public func beginSession(role: ProximityCoordinator.Role, policy: ProximityConnectionPolicy, localFingerprint: String) {}
     public func recordEnvelope(_ record: ProximityInspectorEnvelope) {}
     public func recordRangingSample(_ sample: ProximityInspectorDistanceSample) {}
     public func updatePeer(_ peer: ProximityInspectorPeer) {}
@@ -96,16 +96,22 @@ private nonisolated struct IdentityRangingPayload: Codable, Sendable {
     /// ignore, carried opaquely: what the host's provider returned, or nil when it returned none
     /// (Fernlet's when the sender hasn't opted into away hearts, `heartsAway` capability absent too).
     /// Rides the SIGNED intro envelope, so bundle provenance is the envelope's Ed25519 signature;
-    /// there is no second standalone bundle signature to drift out of sync. The property's name is
-    /// the frozen JSON key, so it keeps the dead-drop's spelling.
-    let heartDropPrekeyBundle: ProximityPrekeyBundle?
+    /// there is no second standalone bundle signature to drift out of sync. Its JSON key is
+    /// frozen, and keeps the spelling of the feature that first carried it.
+    let prekeyBundle: ProximityPrekeyBundle?
+
+    /// The frozen JSON keys.
+    private enum CodingKeys: String, CodingKey {
+        case rangingMode, discoveryToken, capabilities
+        case prekeyBundle = "heartDropPrekeyBundle"
+    }
 
     init(rangingMode: String, discoveryToken: Data?, capabilities: [String]?,
-         heartDropPrekeyBundle: ProximityPrekeyBundle? = nil) {
+         prekeyBundle: ProximityPrekeyBundle? = nil) {
         self.rangingMode = rangingMode
         self.discoveryToken = discoveryToken
         self.capabilities = capabilities
-        self.heartDropPrekeyBundle = heartDropPrekeyBundle
+        self.prekeyBundle = prekeyBundle
     }
 }
 
@@ -134,17 +140,21 @@ private nonisolated struct SessionHeartbeatPayload: Codable, Sendable {
 ///
 /// One coordinator per peer connection, owned by a manager or session (mesh slot, pair-session
 /// pairing, presence heart connection) that injects the transport, ranging provider, trust policy, payload handler,
-/// and shared ``ReplayCache``. The friend-mode state machine: transport connect →
+/// and shared ``ReplayCache``. What it does differently from one connection to the next is all in the
+/// ``ProximityConnectionPolicy`` it begins with. The state machine of a policy that asks no person:
+/// transport connect →
 /// `awaitingIdentityIntroduction` (signed intro/ack with ranging token + capabilities) →
-/// `awaitingProximityCommit` (UWB 25 cm / 1 s dwell) or `awaitingManualCommit` (no UWB) →
-/// `connected`, with an immediate heartbeat so the peer can auto-commit. Trainer mode
-/// auto-advances the legacy tap gate on connect and gates on remembered trust / explicit user
-/// confirmation instead of the dwell.
+/// `awaitingProximityCommit` (UWB) or `awaitingManualCommit` (no UWB) →
+/// `connected`, with an immediate heartbeat so the peer can auto-commit. The gate opens on the policy's
+/// hold or the on-screen confirm, or at once under
+/// ``ProximityConnectionPolicy/Confirmation/onceVerified``. A policy that asks a person
+/// (``ProximityConnectionPolicy/Confirmation/byPerson(rememberedPeersSkip:)``) passes through
+/// `awaitingTapConfirmation` on connect and stops at `awaitingUserConfirmation` instead.
 ///
 /// Security invariants: every inbound envelope is checked against the trust policy (revoked →
 /// hard fail, blocked → silent drop) and then `verify`'d (signature/expiry/recipient/replay/
 /// mandatory sealing) before dispatch; a token the host does not dispatch (a newer build's payload
-/// type) is parked, never dispatched; trainer sessions size-gate the raw wire blob BEFORE decode. On a
+/// type) is parked, never dispatched; the policy's message size is checked BEFORE the decode. On a
 /// presence-originated heart connection (`sealedIntroductionPeerKeyAgreementKey` set) the
 /// SEALED-INTRODUCTION rule applies: identity intro/ack travel only inside a
 /// ``SealedIntroductionEnvelope`` sealed to the intended friend's KA key, plain identity
@@ -159,17 +169,15 @@ private nonisolated struct SessionHeartbeatPayload: Codable, Sendable {
 /// lists no capabilities supports, and the receive bound on a peer's list (twice `known.count`).
 ///
 /// Failure model: connection-phase and proximity-gate timeouts end the session; heartbeat
-/// silence (3× interval) or 3 consecutive send failures end it as `transportLost`; friend mode
-/// auto-reconnects after transport loss while `autoReconnect` holds. `@MainActor @Observable`:
+/// silence (3× interval) or 3 consecutive send failures end it as `transportLost`; a policy that
+/// reconnects looks for the peer again after transport loss while `autoReconnect` holds. `@MainActor @Observable`:
 /// managers observe `state` to drive slot/connection bookkeeping.
 @MainActor
 @Observable
 public final class ProximityCoordinator {
-    // Role, RangingMode and Mode are this module's ProximityRole, ProximityRangingMode and
-    // ProximitySessionMode. The typealiases keep every `ProximityCoordinator.Role` / bare `Role`
+    // Role and RangingMode are this module's ProximityRole and ProximityRangingMode. The typealiases keep every `ProximityCoordinator.Role` / bare `Role`
     // reference across the proximity subtree reading as it does.
     public typealias Role = ProximityRole
-    public typealias Mode = ProximitySessionMode
 
     public private(set) var state: State = .idle
     public private(set) var lastKnownDistance: RangingDistance?
@@ -181,20 +189,22 @@ public final class ProximityCoordinator {
     /// Whether this link's ranging is resting (``setRangingResting(_:)``).
     @ObservationIgnored private(set) var rangingIsResting = false
 
-    /// When our OWN ranging last saw the peer inside ``friendCommitThresholdMeters``.
+    /// When our OWN ranging last saw the peer inside the policy's hold distance.
     ///
     /// This is the local-evidence half of the peer-heartbeat auto-commit: a peer's message is not
     /// consent, so only a sample THIS device observed may ratify a commit. Cleared on fail/end so
     /// evidence never survives a session.
     @ObservationIgnored private var lastCloseRangingSampleAt: Date?
 
-    /// Friend-mode proximity-commit distance (metres). Single source of truth: `commitDetector` is
-    /// constructed with it, and `handleDistance` records local closeness evidence against it.
-    static let friendCommitThresholdMeters = ProximityCommitDetector.commitDistanceMeters
+    /// What this connection was begun with; nil until then. Single source of truth: the commit detector is
+    /// built over its hold, and `handleDistance` records local closeness evidence against the same hold.
+    @ObservationIgnored private var policy: ProximityConnectionPolicy?
 
     /// How recently our own ranging must have seen the peer close for an inbound heartbeat to
-    /// ratify a commit. Three seconds: longer than the one-second commit dwell, far shorter than the
-    /// 30 s heartbeat interval, so a stale sample can never authorize a commit.
+    /// ratify a commit. Three seconds: longer than any hold a host may ask for
+    /// (``ProximityTapHold/maximumSeconds``), far shorter than the 30 s heartbeat interval, so a stale
+    /// sample can never authorize a commit. **Fixed, and never the host's**: it is what keeps a peer's
+    /// message from standing in for this phone's own closeness, so it must not grow with the hold.
     static let peerHeartbeatCommitEvidenceWindow: TimeInterval = 3.0
 
     /// How long an envelope this coordinator signs stays valid, counted from its sender's clock: five
@@ -215,7 +225,6 @@ public final class ProximityCoordinator {
     @ObservationIgnored private weak var payloadHandler: (any ProximityPayloadHandling)?
     @ObservationIgnored private weak var trustPolicy: (any ProximityTrustPolicy)?
     @ObservationIgnored private let replayCache: ReplayCache
-    @ObservationIgnored private let foregroundAnchor: any ProximityForegroundAnchoring
     /// The local name this side discloses once it has committed, and advertises as `name`: always
     /// the caller's (the host's resolved name). The engine has no name of its own to fall back on.
     @ObservationIgnored private var displayName: String
@@ -225,8 +234,11 @@ public final class ProximityCoordinator {
     /// Whether a frame signed by another key than the introduced peer's ends the session
     /// (``hearOnlyTheIntroducedPeer()``).
     @ObservationIgnored private var hearsOnlyTheIntroducedPeer = false
+    /// What arrived for the app before this side let the peer in, or nil on a connection that holds nothing
+    /// back (``holdPayloadsUntilLetIn()``).
+    @ObservationIgnored private var heldPayloads: HeldPeerPayloads?
     // Capability tokens advertised in this radio's identity intro/ack (Phase 1). Empty = this
-    // radio offers none of the mesh feature payloads (e.g. the recipe radio).
+    // radio offers none of the mesh feature payloads (e.g. the pair radio).
     @ObservationIgnored private let localCapabilities: [String]
     // SEALED-INTRODUCTION rule (Phase 4b): non-nil ONLY for a presence-originated heart connection.
     // It is the intended friend's vault KA public key. When set, this coordinator SEALS its outbound
@@ -234,17 +246,22 @@ public final class ProximityCoordinator {
     // intro/ack with the local KA private key — closing the tag-replay identity leak. Every other
     // radio (mesh photo/shop/recipe/admission, trainer) leaves this nil and its handshake unchanged.
     @ObservationIgnored private let sealedIntroductionPeerKey: Data?
-    @ObservationIgnored private let timeoutSeconds: TimeInterval
+    /// How long the handshake may take, until the peer is verified. Zero is no limit.
+    @ObservationIgnored let timeoutSeconds: TimeInterval
+    /// How long a verified peer may wait to be let in, by closeness or by a person's answer. It starts when
+    /// the peer is verified, so a device that never says who it is gets the handshake's time and no more.
+    static let answerSeconds: TimeInterval = 5 * 60
+    /// The budget running now, in seconds: the handshake's, then the answer's.
+    @ObservationIgnored private(set) var armedTimeoutSeconds: TimeInterval = 0
     @ObservationIgnored private let now: () -> Date
 
     @ObservationIgnored private var cancellables: Set<AnyCancellable> = []
-    @ObservationIgnored private var timeoutTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var timeoutTask: Task<Void, Never>?
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
-    @ObservationIgnored private let tapDetector: ProximityCommitDetector        // trainer-mode tap gate (0.05 m / 1.0 s)
-    @ObservationIgnored private let commitDetector: ProximityCommitDetector     // friend-mode proximity gate (0.25 m / 1.0 s)
+    /// The proximity gate, over the policy's hold; nil when closeness does not decide.
+    @ObservationIgnored private var commitDetector: ProximityCommitDetector?
     @ObservationIgnored private var rangingStarted = false
     @ObservationIgnored private var currentRole: Role?
-    @ObservationIgnored private var currentMode: Mode?
     @ObservationIgnored private var currentTransportPeer: PeerHandle?
     @ObservationIgnored private var pendingInvite: PeerPendingInvite?
     @ObservationIgnored private var pendingPeerIdentity: PeerIdentity?
@@ -266,6 +283,8 @@ public final class ProximityCoordinator {
     // Ephemeral per-session random ID advertised in Bonjour TXT instead of the persistent fingerprint.
     @ObservationIgnored private var sessionID = UUID().uuidString
 
+    /// An engine for one connection. It begins nothing, and lets nobody in before
+    /// ``begin(role:policy:)`` says how.
     public init(
         identity: IdentityService,
         transport: any PeerTransport,
@@ -274,7 +293,6 @@ public final class ProximityCoordinator {
         payloadHandler: (any ProximityPayloadHandling)? = nil,
         trustPolicy: (any ProximityTrustPolicy)? = nil,
         replayCache: ReplayCache,
-        foregroundAnchor: (any ProximityForegroundAnchoring)? = nil,
         displayName: String,
         capabilities: [String] = [],
         sealedIntroductionPeerKeyAgreementKey: Data? = nil,
@@ -288,27 +306,11 @@ public final class ProximityCoordinator {
         self.payloadHandler = payloadHandler
         self.trustPolicy = trustPolicy
         self.replayCache = replayCache
-        // P9 item 5: the default anchor is the no-op on EVERY platform. It used to be the Live
-        // Activity anchor, on platforms that had the framework, and every request it made was
-        // doomed — the proximity activity's attributes type was internal to this module (the app's
-        // since plan step A0.6) and `App/FernletWidgets/FernletWidgetsBundle.swift` declares no
-        // `ActivityConfiguration` for it, so each call either threw (audited) or spent one of the
-        // per-app Live Activity slots a workout or cooking activity needs on something nothing
-        // draws. Three shipping construction sites take this default by omitting the argument
-        // (`ProximityPairSession.handleChannelReady`, and `PresenceManager`'s heart door
-        // plus its teardown seam), so this one line retires all of them; the mesh's two doors and
-        // the pair session's test seam pass `NoopProximityForegroundAnchor()` explicitly and are left
-        // alone. The app's `ProximityLiveActivityReaper.endOrphans()` still runs once per launch.
-        self.foregroundAnchor = foregroundAnchor ?? NoopProximityForegroundAnchor()
         self.displayName = displayName
         self.localCapabilities = capabilities
         self.sealedIntroductionPeerKey = sealedIntroductionPeerKeyAgreementKey
         self.timeoutSeconds = timeoutSeconds
         self.now = now
-        self.tapDetector = ProximityCommitDetector(proximityThreshold: 0.05, dwellSeconds: 1.0, minimumSamples: 3)
-        self.commitDetector = ProximityCommitDetector(proximityThreshold: Self.friendCommitThresholdMeters,
-                                                      dwellSeconds: ProximityCommitDetector.commitDwellSeconds,
-                                                      minimumSamples: 3)
         self.rangingMode = ranging.isHardwareSupported ? .uwb : .rssi
         subscribeToTransport()
         subscribeToRanging()
@@ -321,7 +323,7 @@ public final class ProximityCoordinator {
     }
 
     /// Seals every frame of this sealed-introduction connection, not the introduction alone, and hears
-    /// nobody but the peer who signs with `signingKey`. Called before ``begin(role:mode:)``.
+    /// nobody but the peer who signs with `signingKey`. Called before ``begin(role:policy:)``.
     ///
     /// The introduction rule by itself leaves two gaps the pair session cannot have. An introduction is
     /// not bound to the connection it arrives on, so a device standing between two friends can pass each
@@ -338,13 +340,56 @@ public final class ProximityCoordinator {
     }
 
     /// Holds every frame after the introduction to the key that signed it. Called before
-    /// ``begin(role:mode:)`` by the pair session, whose one tunnel carries one device's own frames.
+    /// ``begin(role:policy:)`` by the pair session, whose one tunnel carries one device's own frames.
     ///
     /// An introduction in the clear names no recipient and can be shown again within its five minutes, so a
     /// device may answer with somebody else's. Without this rule it could then sign a payload with its own
     /// key and have it delivered as theirs. The mesh does not use it.
     func hearOnlyTheIntroducedPeer() {
         hearsOnlyTheIntroducedPeer = true
+    }
+
+    /// Keeps what the peer sends the app until this side has let the peer in. Called before
+    /// ``begin(role:policy:)`` by the pair session; the mesh drops such a payload itself, by its slot.
+    ///
+    /// The peer may say yes first and send at once, so a payload that arrives during the wait is kept, a few
+    /// of them (``HeldPeerPayloads``), handed over in order when this side says yes, and thrown away with the
+    /// connection otherwise. Where a verified peer is in already
+    /// (``ProximityConnectionPolicy/Confirmation/onceVerified``) there is nothing to wait for, and only what
+    /// arrives before the peer is verified is kept.
+    func holdPayloadsUntilLetIn() {
+        heldPayloads = HeldPeerPayloads()
+    }
+
+    /// How many payloads wait for this side's yes.
+    var heldPayloadCount: Int { heldPayloads?.items.count ?? 0 }
+
+    /// Whether a payload for the app must wait: this side has not let the peer in.
+    private var mustHoldPayloads: Bool {
+        guard let heldPayloads, connectedPeerIdentity == nil else { return false }
+        return policy?.confirmation != .onceVerified || pendingPeerIdentity == nil || !heldPayloads.items.isEmpty
+    }
+
+    /// Keeps one verified payload for later, or drops it when this connection is over.
+    private func hold(_ envelope: ProximityIdentityEnvelope, plaintext: Data) {
+        switch state {
+        case .ended, .failed, .idle:
+            inspector?.recordCoordinatorEvent("dropped a payload on a connection that is over")
+        default:
+            heldPayloads?.add(envelope, plaintext: plaintext)
+            inspector?.recordCoordinatorEvent("payload waits until the peer is let in")
+        }
+    }
+
+    /// Hands the app what waited for `peer`, in order, now that this side let it in.
+    private func deliverHeldPayloads(from peer: PeerIdentity) {
+        guard let waiting = heldPayloads?.settle(signedBy: peer.signingPublicKey) else { return }
+        // R2: at most `HeldPeerPayloads.maximumCount`.
+        for item in waiting {
+            adoptDisclosedDisplayName(from: item.envelope)
+            payloadHandler?.proximityCoordinator(
+                self, didReceive: item.envelope, plaintext: item.plaintext, from: connectedIdentity)
+        }
     }
 
     /// The name this side discloses from now on, for a connection that was opened without one: the pair
@@ -357,15 +402,20 @@ public final class ProximityCoordinator {
         self.payloadHandler = payloadHandler
     }
 
-    public func begin(role: Role, mode: Mode) async {
+    /// Begins the connection, as `role`, under `policy`. A connection already under way is dropped first.
+    ///
+    /// - Parameters:
+    ///   - role: Which half this side plays.
+    ///   - policy: How the connection behaves, for its whole life, reconnects included.
+    public func begin(role: Role, policy: ProximityConnectionPolicy) async {
         await transport.disconnect()
         do {
-            try prepareSession(role: role, mode: mode)
+            try prepareSession(role: role, policy: policy)
 
             switch role {
             case .advertiser:
                 try await transport.startAdvertising(
-                    discoveryInfo: discoveryInfo(for: role, mode: mode)
+                    discoveryInfo: discoveryInfo(for: role, policy: policy)
                 )
             case .browser:
                 try await transport.startBrowsing()
@@ -376,12 +426,16 @@ public final class ProximityCoordinator {
         }
     }
 
-    public func beginFriendJoin() async {
+    /// Begins the connection advertising and browsing at once, so two devices that both do it find each other
+    /// whoever came first. A reconnect uses it too.
+    ///
+    /// - Parameter policy: How the connection behaves.
+    public func beginJoin(policy: ProximityConnectionPolicy) async {
         await transport.disconnect()
         do {
-            try prepareSession(role: .browser, mode: .friend)
+            try prepareSession(role: .browser, policy: policy)
             try await transport.startAdvertising(
-                discoveryInfo: discoveryInfo(for: .browser, mode: .friend)
+                discoveryInfo: discoveryInfo(for: .browser, policy: policy)
             )
             try await transport.startBrowsing()
             transition(to: .discovering)
@@ -390,17 +444,17 @@ public final class ProximityCoordinator {
         }
     }
 
-    private func prepareSession(role: Role, mode: Mode) throws {
+    private func prepareSession(role: Role, policy: ProximityConnectionPolicy) throws {
         sessionID = UUID().uuidString
         try identity.ensureProvisioned()
         currentRole = role
-        currentMode = mode
-        inspector?.beginSession(role: role, mode: mode, localFingerprint: identity.localFingerprint)
+        self.policy = policy
+        inspector?.beginSession(role: role, policy: policy, localFingerprint: identity.localFingerprint)
         trustPolicy?.recordSessionAudit(ProximitySessionAudit(
             kind: .pairingStarted,
             peerFingerprint: nil,
             peerDisplayName: nil,
-            message: "Pairing started as \(role.rawValue) in \(mode.rawValue) mode"
+            message: "Pairing started as \(role.rawValue) in \(policy.label) mode"
         ))
         currentTransportPeer = nil
         connectedPeerIdentity = nil
@@ -411,8 +465,7 @@ public final class ProximityCoordinator {
         bytesSent = 0
         bytesReceived = 0
         pendingHeartbeatSentAtByID.removeAll()
-        tapDetector.reset()
-        commitDetector.reset()
+        commitDetector = policy.hold.map(ProximityCommitDetector.init(hold:))
         rangingStarted = false
         rangingIsResting = false
         peerHasCommitted = false
@@ -430,7 +483,7 @@ public final class ProximityCoordinator {
         do {
             try await transport.accept(invite)
             currentTransportPeer = invite.peer
-            if currentMode == .friend {
+            if !asksAPerson {
                 transition(to: .awaitingIdentityIntroduction(peer: invite.peer))
                 inspector?.recordCoordinatorEvent("invite accepted — sending intro")
                 await sendIdentityIntroduction(to: invite.peer)
@@ -474,12 +527,12 @@ public final class ProximityCoordinator {
         timeoutTask?.cancel()
         lastInboundHeartbeatAt = now()
         heartbeatSendFailures = 0
-        if currentMode == .friend { autoReconnect = true }
+        if policy?.reconnects == true { autoReconnect = true }
         startHeartbeatLoop()
         // Send one immediate ping so the peer can auto-commit without waiting 30 seconds.
-        if currentMode == .friend { Task { [weak self] in await self?.heartbeatTick() } }
-        await foregroundAnchor.start(peerName: peer.displayNameOrFingerprint, startedAt: now())
+        if !asksAPerson { Task { [weak self] in await self?.heartbeatTick() } }
         inspector?.recordCoordinatorEvent("identity confirmed \(peer.fingerprint)")
+        deliverHeldPayloads(from: peer)
     }
 
     public func send(_ envelope: ProximityIdentityEnvelope) async throws {
@@ -497,7 +550,6 @@ public final class ProximityCoordinator {
         try await transport.send(data, to: peer, mode: .reliable)
         recordEnvelope(envelope, direction: .sent, byteCount: data.count, signatureVerified: true)
         bytesSent += data.count
-        await foregroundAnchor.update(bytesSent: bytesSent, bytesReceived: bytesReceived)
         inspector?.recordCoordinatorEvent("envelope sent \(envelope.payloadTypeToken)")
         trustPolicy?.recordSessionAudit(ProximitySessionAudit(
             kind: .envelopeSent,
@@ -648,7 +700,7 @@ public final class ProximityCoordinator {
             pendingInvite = invite
             currentTransportPeer = invite.peer
             updateInspectorPeer(transportPeer: invite.peer)
-            if currentMode == .friend {
+            if !asksAPerson {
                 await acceptPendingInvite()
             } else {
                 transition(to: .pendingInvite(invite))
@@ -704,23 +756,24 @@ public final class ProximityCoordinator {
         transition(to: .awaitingTapConfirmation(peer: peer))
     }
 
-    /// `.connected`: the mode-specific advance into the identity exchange.
+    /// `.connected`: the advance into the identity exchange, at once or through the tap state.
     ///
     /// Increment 10 (coach path, Plan-Prekeys-ProtectedLoad-CoachMesh-2026-07-26): the pre-identity
     /// tap gate could never fire on ANY hardware — the distance stream needs an NI ranging session,
     /// which only starts after the identity exchange this gate blocks (`startRangingIfPossible`
     /// runs in `handleIdentityEnvelope`), and `tapToConfirm()` has no production caller — so every
-    /// trainer session hung here to timeout. Once the transport is actually connected,
+    /// session that asks a person hung here to timeout. Once the transport is actually connected,
     /// auto-advance to the identity exchange; the human gate is the explicit post-identity
-    /// confirmation (plus the verification ceremony on a first pairing), mirroring the friend
-    /// path's identity-first architecture.
+    /// confirmation (plus the verification ceremony on a first pairing), mirroring the
+    /// other policies' identity-first architecture. The gate and its 5 cm distance went in 0.5.0; the state stays,
+    /// because its label is written into the audits a host keeps.
     private func handleTransportConnected(_ peer: PeerHandle) async {
         currentTransportPeer = peer
         updateInspectorPeer(transportPeer: peer)
         updateInspectorTransport(state: "connected")
         if case .connected = state { return }
         if case .awaitingTapConfirmation(let waiting) = state {
-            if currentMode == .trainer {
+            if asksAPerson {
                 inspector?.recordCoordinatorEvent("tap gate auto-advanced on connect — explicit confirmation gates the session")
                 await finishTapConfirmation(for: waiting)
             }
@@ -729,9 +782,9 @@ public final class ProximityCoordinator {
         if case .awaitingIdentityIntroduction = state { return }
         if case .awaitingProximityCommit = state { return }
         if case .awaitingManualCommit = state { return }
-        // Friend mode: skip the tap gate; send identity intro immediately so ranging
-        // can start before the commit, and the 25 cm dwell drives auto-connect.
-        if currentMode == .friend {
+        // Nobody to ask: skip the tap state; send identity intro immediately so ranging
+        // can start before the commit, and the policy's hold drives auto-connect.
+        if !asksAPerson {
             transition(to: .awaitingIdentityIntroduction(peer: peer))
             await sendIdentityIntroduction(to: peer)
             return
@@ -743,7 +796,7 @@ public final class ProximityCoordinator {
     }
 
     private func shouldInviteDiscoveredPeer(_ peer: PeerHandle) -> Bool {
-        guard currentMode == .friend else { return true }
+        guard !asksAPerson else { return true }
         guard let remoteSID = peer.discoveryInfo?["sid"] else { return true }
         if sessionID == remoteSID {
             return displayName < peer.displayHint  // self-discovery tie-break
@@ -779,7 +832,7 @@ public final class ProximityCoordinator {
 
     /// Rests this link's ranging, or runs it again. A no-op when nothing changes.
     ///
-    /// Resting is refused until BOTH ends have committed: a peer still at its 25 cm gate reads its distance from
+    /// Resting is refused until BOTH ends have committed: a peer still at its proximity gate reads its distance from
     /// this device's ranging, and would be stuck there if it stopped. Ranging is paused, not ended, so the
     /// tokens both sides exchanged stay good and it can run again on the same link.
     func setRangingResting(_ resting: Bool) {
@@ -817,34 +870,25 @@ public final class ProximityCoordinator {
 
         // Local proximity EVIDENCE, recorded independently of the dwell detector: this is the only
         // thing that may later authorize an auto-commit triggered by a peer's heartbeat.
-        if meters < Self.friendCommitThresholdMeters {
+        if policy?.hold?.contains(meters) == true {
             lastCloseRangingSampleAt = now()
         }
 
-        // Friend mode: 25 cm / 1 s average dwell commits the connection.
-        if case .awaitingProximityCommit(let peerIdentity) = state {
-            if commitDetector.ingest(distanceMeters: meters, at: now()) {
-                inspector?.recordCoordinatorEvent("proximity commit at \(String(format: "%.2f", meters)) m")
-                pendingPeerIdentity = peerIdentity
-                await confirmPeerIdentity()
-            }
-            return
-        }
-
-        // Trainer mode: tight tap gate drives manual confirmation
-        guard case .awaitingTapConfirmation(let peer) = state else { return }
-        if tapDetector.ingest(distanceMeters: meters, at: now()) {
-            await finishTapConfirmation(for: peer)
-        }
+        // The policy's hold commits the connection.
+        guard case .awaitingProximityCommit(let peerIdentity) = state,
+              let commitDetector, commitDetector.ingest(distanceMeters: meters, at: now()) else { return }
+        inspector?.recordCoordinatorEvent("proximity commit at \(String(format: "%.2f", meters)) m")
+        pendingPeerIdentity = peerIdentity
+        await confirmPeerIdentity()
     }
 
     /// Manual proximity confirmation — works for both non-UWB (awaitingManualCommit)
     /// and UWB devices where the debug Force button overrides the proximity gate.
     ///
     /// Confirms the identity the coordinator holds at a proximity gate (`awaitingManualCommit` or
-    /// `awaitingProximityCommit`) and does nothing in any other state: the programmatic commit a
-    /// host's pairing takes with no user step (the pair session's pairings and presence's heart
-    /// connections), the mesh's slot commit and the debug Force button's. Safe to call repeatedly.
+    /// `awaitingProximityCommit`) and does nothing in any other state: the commit of a policy that needs
+    /// nothing more (``ProximityConnectionPolicy/Confirmation/onceVerified``), of a host that made its own
+    /// check, the mesh's slot commit and the debug Force button's. Safe to call repeatedly.
     public func commitManualProximity() async {
         switch state {
         case .awaitingManualCommit(let peerIdentity), .awaitingProximityCommit(let peerIdentity):
@@ -855,6 +899,19 @@ public final class ProximityCoordinator {
             return
         }
     }
+
+    /// The on-screen yes, whichever way the policy asks for one: a proximity gate or a person's answer.
+    func confirmOnScreen() async {
+        if case .awaitingUserConfirmation = state {
+            await confirmPeerIdentity()
+        } else {
+            await commitManualProximity()
+        }
+    }
+
+    /// Whether this connection's policy has a person answer for the peer . Before it began nobody has said
+    /// otherwise, so nothing goes on by itself.
+    private var asksAPerson: Bool { policy?.asksAPerson ?? true }
 
     private func finishTapConfirmation(for peer: PeerHandle) async {
         currentTransportPeer = peer
@@ -1009,7 +1066,7 @@ public final class ProximityCoordinator {
 
     private func handleInbound(_ message: InboundPeerFrame) async {
         currentTransportPeer = message.peer
-        if rejectsOversizedTrainerBlob(message) { return }
+        if rejectsOversizedMessage(message) { return }
         guard let unwrapped = unwrapInboundEnvelopeData(message) else { return }
 
         do {
@@ -1054,29 +1111,15 @@ public final class ProximityCoordinator {
         }
     }
 
-    /// The largest inbound blob a trainer-mode session accepts, in bytes (4 MiB), checked before the
-    /// envelope is decoded, decrypted or inflated (`rejectsOversizedTrainerBlob(_:)`).
-    ///
-    /// The mechanism's own bound, and the one a host's coach bodies must fit inside once sealed and
-    /// carried in an envelope: Fernlet's trainer export (`TrainerExportPayload` in
-    /// `FernletConnections`) takes it as its wire cap and half of it as its bundle cap. `nonisolated`
-    /// so a host's `nonisolated` payload types can derive their caps from it.
-    public nonisolated static let maxTrainerModeInboundBytes = 4 * 1024 * 1024
-
-    /// Increment 10 (coach path): hard wire-size gate BEFORE the envelope is decoded, decrypted, or
-    /// inflated — the hearts ordering (`HeartDropSealer.open` gates size before key agreement).
-    /// A host's own shape check on a coach body (Fernlet's `TrainerExportPayload.isWellFormed`) can
-    /// only run after decrypt+inflate, which is the wrong
-    /// layer for a bound: coach payloads are ~1000× a heart, so the inflate-bomb exposure is
-    /// correspondingly worse. Trainer-scoped: this is the MODE-SPECIFIC tightening on top of the
-    /// uniform floor every radio already gets from `NetworkMeshSession.maxInboundWireBytes`
-    /// (16 MiB, dropped before the frame ever reaches a channel — the shipping radio's copy of a
-    /// value both transports pin to `SealedPayloadFraming.maxInflatedByteCount`, deliberately, so
-    /// they refuse the same frame). ``maxTrainerModeInboundBytes`` (4 MiB) ≪ 16 MiB, so the trainer
-    /// bound still binds. True when the session was failed and the caller stops.
-    private func rejectsOversizedTrainerBlob(_ message: InboundPeerFrame) -> Bool {
-        guard currentMode == .trainer,
-              message.data.count > Self.maxTrainerModeInboundBytes else { return false }
+    /// Hard wire-size gate BEFORE the envelope is decoded, decrypted, or inflated: the policy's
+    /// ``ProximityConnectionPolicy/maximumInboundBytes``. A host's own shape check on a body can only run
+    /// after decrypt and inflate, which is the wrong layer for a bound. This tightens the uniform floor every
+    /// radio already gets from `NetworkMeshSession.maxInboundWireBytes` (16 MiB, dropped before the frame
+    /// ever reaches a channel; the same number as ``ProximityConnectionPolicy/inboundCeilingBytes``, so a
+    /// policy at the ceiling refuses nothing the radio let through). True when the session was failed and the
+    /// caller stops.
+    private func rejectsOversizedMessage(_ message: InboundPeerFrame) -> Bool {
+        guard let policy, message.data.count > policy.maximumInboundBytes else { return false }
         trustPolicy?.recordSessionAudit(ProximitySessionAudit(
             kind: .envelopeRejected,
             peerFingerprint: message.peer.advertisedFingerprint,
@@ -1154,7 +1197,6 @@ public final class ProximityCoordinator {
     private func recordVerifiedInbound(_ envelope: ProximityIdentityEnvelope, byteCount: Int) async {
         recordEnvelope(envelope, direction: .received, byteCount: byteCount, signatureVerified: true)
         bytesReceived += byteCount
-        await foregroundAnchor.update(bytesSent: bytesSent, bytesReceived: bytesReceived)
         inspector?.recordCoordinatorEvent("envelope received \(envelope.payloadTypeToken)")
         trustPolicy?.recordSessionAudit(ProximitySessionAudit(
             kind: .envelopeReceived,
@@ -1195,6 +1237,7 @@ public final class ProximityCoordinator {
             await handleHeartbeat(envelope, plaintext: plaintext, from: peer)
         default:
             inspector?.recordCoordinatorEvent("envelope verified \(envelope.payloadTypeToken)")
+            guard !mustHoldPayloads else { return hold(envelope, plaintext: plaintext) }
             payloadHandler?.proximityCoordinator(self, didReceive: envelope, plaintext: plaintext, from: connectedIdentity ?? pendingPeerIdentity)
         }
     }
@@ -1284,7 +1327,7 @@ public final class ProximityCoordinator {
             rangingMode: ranging.isHardwareSupported ? RangingMode.uwb.rawValue : RangingMode.rssi.rawValue,
             discoveryToken: token,
             capabilities: localCapabilities,
-            heartDropPrekeyBundle: introductionPrekeyBundleProvider?()
+            prekeyBundle: introductionPrekeyBundleProvider?()
         )
         return try JSONEncoder().encode(payload)
     }
@@ -1360,7 +1403,7 @@ public final class ProximityCoordinator {
         }
     }
 
-    /// Ratifies a pending friend commit when — and only when — THIS device's ranging saw the peer
+    /// Ratifies a pending commit by closeness when — and only when — THIS device's ranging saw the peer
     /// close moments ago.
     ///
     /// Heartbeats are only sent after the remote peer commits, so an inbound one used to
@@ -1374,7 +1417,7 @@ public final class ProximityCoordinator {
     /// A missing-evidence heartbeat is DROPPED with an inspector event, never `fail()`ed: a
     /// legitimate peer whose dwell fired a moment before ours would otherwise kill the session.
     private func autoCommitOnPeerHeartbeatIfLocallyEvidenced() async {
-        guard currentMode == .friend else { return }
+        guard policy?.hold != nil else { return }
         guard case .awaitingProximityCommit(let peerIdentity) = state else { return }
         guard let closeAt = lastCloseRangingSampleAt,
               now().timeIntervalSince(closeAt) <= Self.peerHeartbeatCommitEvidenceWindow else {
@@ -1411,7 +1454,6 @@ public final class ProximityCoordinator {
             try await transport.send(data, to: peer, mode: .bestEffort)
             recordEnvelope(envelope, direction: .sent, byteCount: data.count, signatureVerified: true)
             bytesSent += data.count
-            await foregroundAnchor.update(bytesSent: bytesSent, bytesReceived: bytesReceived)
             inspector?.recordCoordinatorEvent("heartbeat ack sent")
         } catch {
             inspector?.recordCoordinatorEvent("heartbeat ack failed")
@@ -1550,7 +1592,7 @@ public final class ProximityCoordinator {
 
         // Prekey gossip (Increment 3): the intro envelope verified above, so the bundle's
         // provenance is established — hand it to the host's receiver keyed by the FULL signing key.
-        if let bundle = rangingPayload?.heartDropPrekeyBundle {
+        if let bundle = rangingPayload?.prekeyBundle {
             onIntroductionPrekeyBundle?(envelope.senderSigningPublicKey, bundle)
         }
 
@@ -1559,8 +1601,8 @@ public final class ProximityCoordinator {
                 pendingPeerIdentity = peerIdentity
             }
             inspector?.recordCoordinatorEvent("identity acknowledge received \(fingerprint)")
-            // Friend mode: if we sent the intro first and are still waiting, now gate on proximity
-            if currentMode == .friend, case .awaitingIdentityIntroduction = state {
+            // If we sent the intro first and are still waiting, now gate on proximity
+            if !asksAPerson, case .awaitingIdentityIntroduction = state {
                 transitionToProximityGate(peerIdentity: peerIdentity)
             }
             return
@@ -1569,14 +1611,17 @@ public final class ProximityCoordinator {
         pendingPeerIdentity = peerIdentity
         await sendIdentityAcknowledgement(to: peer)
 
-        if currentMode == .friend {
-            // Friend mode: identity verified — now wait for proximity dwell instead of auto-confirming
+        if !asksAPerson {
+            // Identity verified — now the proximity gate, which the policy's hold or a person opens
             inspector?.recordCoordinatorEvent("identity verified \(fingerprint) — awaiting proximity commit")
             transitionToProximityGate(peerIdentity: peerIdentity)
-        } else if trustPolicy?.isTrustedProximityPeer(signingPublicKey: peerIdentity.signingPublicKey) == true {
+        } else if policy?.letsRememberedPeersSkip == true,
+                  trustPolicy?.isTrustedProximityPeer(signingPublicKey: peerIdentity.signingPublicKey) == true {
             inspector?.recordCoordinatorEvent("trusted peer auto-confirmed \(fingerprint)")
             await confirmPeerIdentity()
         } else {
+            // The person's time starts here, once: a peer that introduces itself again gets no more of it.
+            if case .awaitingUserConfirmation = state {} else { armTimeout(after: Self.answerSeconds) }
             transition(to: .awaitingUserConfirmation(peer: peerIdentity))
             inspector?.recordCoordinatorEvent("identity verified \(fingerprint)")
         }
@@ -1615,20 +1660,11 @@ public final class ProximityCoordinator {
     private func transitionToProximityGate(peerIdentity: PeerIdentity) {
         // Identity is verified — cancel the short connection-phase timeout and replace it with a
         // generous proximity-gate timeout so the coordinator doesn't evict before the peer's
-        // first heartbeat (sent immediately on commit) has a chance to arrive.
-        timeoutTask?.cancel()
-        timeoutTask = Task { [weak self] in
-            // A thrown CancellationError IS the recovery: the gate timer was cancelled by identity
-            // confirmation, a fail, or the session ending — there is nothing left to time out.
-            do { try await Task.sleep(nanoseconds: 5 * 60 * 1_000_000_000) } catch { return }
-            guard let self else { return }
-            switch self.state {
-            case .idle, .connected, .transferring, .ended, .failed: break
-            default:
-                self.transition(to: .ended(reason: .timeout))
-                self.inspector?.recordCoordinatorEvent("ended: proximity gate timeout")
-                self.inspector?.endSession(endState: "timeout")
-            }
+        // first heartbeat (sent immediately on commit) has a chance to arrive. Once: a peer that introduces
+        // itself again at the gate gets no more time there.
+        switch state {
+        case .awaitingProximityCommit, .awaitingManualCommit: break
+        default: armGateTimeout()
         }
         // Use rangingMode (negotiated with this specific peer) not just local hardware support.
         // If the peer has no UWB token, startRangingIfPossible already set rangingMode to .rssi,
@@ -1637,6 +1673,30 @@ public final class ProximityCoordinator {
             transition(to: .awaitingProximityCommit(peer: peerIdentity))
         } else {
             transition(to: .awaitingManualCommit(peer: peerIdentity))
+        }
+        // Nothing more is asked, so the gate opens by itself, a turn later: whoever watches `state` still
+        // sees the connection pass through it.
+        if policy?.confirmation == .onceVerified {
+            Task { [weak self] in await self?.commitManualProximity() }
+        }
+    }
+
+    /// Starts the time a verified peer may stand at the proximity gate.
+    private func armGateTimeout() {
+        timeoutTask?.cancel()
+        armedTimeoutSeconds = Self.answerSeconds
+        timeoutTask = Task { [weak self] in
+            // A thrown CancellationError IS the recovery: the gate timer was cancelled by identity
+            // confirmation, a fail, or the session ending — there is nothing left to time out.
+            do { try await Task.sleep(nanoseconds: UInt64(Self.answerSeconds * 1_000_000_000)) } catch { return }
+            guard let self else { return }
+            switch self.state {
+            case .idle, .connected, .transferring, .ended, .failed: break
+            default:
+                self.transition(to: .ended(reason: .timeout))
+                self.inspector?.recordCoordinatorEvent("ended: proximity gate timeout")
+                self.inspector?.endSession(endState: "timeout")
+            }
         }
     }
 
@@ -1670,14 +1730,10 @@ public final class ProximityCoordinator {
         }
     }
 
-    private func discoveryInfo(for role: Role, mode: Mode) -> [String: String] {
-        let advertisedRole: String
-        switch mode {
-        case .trainer:
-            advertisedRole = role == .advertiser ? "trainer" : "client"
-        case .friend:
-            advertisedRole = "peer"
-        }
+    /// The record handed to a transport that advertises for itself. The three `role` values are frozen wire
+    /// tokens, the spellings of the two session modes of 0.4.x: never localized, never renamed.
+    private func discoveryInfo(for role: Role, policy: ProximityConnectionPolicy) -> [String: String] {
+        let advertisedRole = policy.asksAPerson ? (role == .advertiser ? "trainer" : "client") : "peer"
 
         // No "caps" entry: the old `"plan,live,delta"`/`"share"` string was stale discovery-info
         // no reader ever parsed. Real capability negotiation is `IdentityRangingPayload
@@ -1695,6 +1751,10 @@ public final class ProximityCoordinator {
 
     private func transition(to newState: State) {
         state = newState
+        switch newState {
+        case .ended, .failed, .idle, .starting: _ = heldPayloads?.settle(signedBy: nil)
+        default: break
+        }
         inspector?.recordCoordinatorEvent("state: \(newState.debugLabel)")
         trustPolicy?.recordSessionAudit(ProximitySessionAudit(
             kind: .stateTransition,
@@ -1722,17 +1782,14 @@ public final class ProximityCoordinator {
         // The collaborators are captured STRONGLY on purpose. The `.failed` transition above wakes
         // the owning manager's observation loop, whose stale sweep may drop this coordinator's last
         // reference in the same main-actor turn — before this task runs. Reaching them through
-        // `self?` then skipped every stop: the Live Activity anchor stayed live system-side for the
-        // OS maximum lifetime, ranging was never invalidated. All three are `let`s that never
+        // `self?` then skipped every stop: ranging was never invalidated. Both are `let`s that never
         // reference the coordinator, so this cannot form a cycle; they live only until the
         // (fast, idempotent) teardown completes.
         let ranging = self.ranging
         let transport = self.transport
-        let anchor = self.foregroundAnchor
         teardownTask = Task { [weak self] in
             await ranging.stop()
             await transport.disconnect()
-            await anchor.stop()
             self?.teardownTask = nil
         }
     }
@@ -1744,7 +1801,6 @@ public final class ProximityCoordinator {
         lastCloseRangingSampleAt = nil
         await ranging.stop()
         await transport.disconnect()
-        await foregroundAnchor.stop()
 
         trustPolicy?.recordSessionAudit(ProximitySessionAudit(
             kind: .sessionEnded,
@@ -1760,9 +1816,9 @@ public final class ProximityCoordinator {
             reconnectTask = Task { [weak self] in
                 // Cancelled (by `cancel()`) ⇒ no reconnect, which is exactly the intended recovery.
                 do { try await Task.sleep(nanoseconds: 2_000_000_000) } catch { return }
-                guard let self, self.autoReconnect,
+                guard let self, let policy = self.policy, self.autoReconnect,
                       case .discovering = self.state else { return }
-                await self.beginFriendJoin()
+                await self.beginJoin(policy: policy)
             }
             return
         }
@@ -1843,7 +1899,6 @@ public final class ProximityCoordinator {
             heartbeatSendFailures = 0
             recordEnvelope(envelope, direction: .sent, byteCount: data.count, signatureVerified: true)
             bytesSent += data.count
-            await foregroundAnchor.update(bytesSent: bytesSent, bytesReceived: bytesReceived)
             inspector?.recordCoordinatorEvent("heartbeat sent")
         } catch {
             heartbeatSendFailures += 1
@@ -1855,9 +1910,14 @@ public final class ProximityCoordinator {
     }
 
     private func armTimeoutIfNeeded() {
+        armTimeout(after: timeoutSeconds)
+    }
+
+    /// Ends the connection `timeoutSeconds` from now unless it is connected or over by then. Zero never does.
+    private func armTimeout(after timeoutSeconds: TimeInterval) {
         timeoutTask?.cancel()
+        armedTimeoutSeconds = timeoutSeconds
         guard timeoutSeconds > 0 else { return }
-        let timeoutSeconds = self.timeoutSeconds
         // Task inherits @MainActor from the calling context — no MainActor.run hop needed.
         timeoutTask = Task { [weak self] in
             // A cancelled timeout is the recovery — the phase it guarded already advanced.
@@ -1895,8 +1955,8 @@ extension ProximityCoordinator {
         case pendingInvite(PeerPendingInvite)
         case awaitingTapConfirmation(peer: PeerHandle)
         case awaitingIdentityIntroduction(peer: PeerHandle)
-        case awaitingProximityCommit(peer: PeerIdentity)   // friend mode, UWB: waiting for 25 cm dwell
-        case awaitingManualCommit(peer: PeerIdentity)      // friend mode, no UWB: waiting for on-screen confirm
+        case awaitingProximityCommit(peer: PeerIdentity)   // UWB: waiting for the policy's hold
+        case awaitingManualCommit(peer: PeerIdentity)      // no UWB: waiting for the on-screen confirm
         case awaitingUserConfirmation(peer: PeerIdentity)
         case connected(peer: PeerIdentity)
         case transferring(peer: PeerIdentity, progress: Double)

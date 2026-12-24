@@ -14,7 +14,7 @@ import ProximityKit
 /// A ``ProximityHost`` of ProximityKit's alone, on a scratch root and keychain services of its own: the
 /// host a package suite builds a mesh manager or a pair session over.
 ///
-/// **Every requirement stated here.** The protocol's thirteen requirements, the two storage scopes it
+/// **Every requirement stated here.** The protocol's fourteen requirements, the two storage scopes it
 /// would default included, are this class's own members, and nothing in the package's tests extends
 /// `ProximityHost` (Fernlet's tests declare their defaults in such an extension, and this target's
 /// `PackageTestHygieneTests` refuses one):
@@ -31,6 +31,7 @@ import ProximityKit
 ///   `PackageSwitchableInstallBinding`), under which both its scopes seal and open;
 /// - a fresh ``PackageTrustPolicy`` per ``makeProximityTrustPolicy()`` call and a fresh
 ///   `NoopRangingProvider` per ``makeProximityRangingProvider()`` call;
+/// - its tap rule, `.packageTest` unless a cell sets another, with a count of its reads;
 /// - a fresh identity under its namespace per ``makeProximityIdentity()`` call, every one on the host's
 ///   one `.test.` service ``identityService``, `org.example.pktest.identity.test.<UUID>`, with no
 ///   provisioning participant;
@@ -83,6 +84,11 @@ final class PackageTestHost: ProximityHost {
     /// The keychain service every identity this host builds keeps its rows under:
     /// `org.example.pktest.identity.test.<UUID>`.
     let identityService: String
+
+    /// What this host decides about its mesh: 0.4.x's policy and its two five-minute waits, unless a cell sets
+    /// another before it builds a manager.
+    var proximityMesh = ProximityMeshSettings(policy: .packageMesh, searchGiveUpSeconds: 300, joinRequestSeconds: 300,
+                                              newMeshName: { "test-mesh" })
 
     /// The fingerprints this host has blocked.
     var blockedFingerprints: Set<String> = []
@@ -171,7 +177,7 @@ final class PackageTestHost: ProximityHost {
     /// Fernlet's rows take, and the caps they computed to at plan step A1.1 (9 065, 553 and 10 551 337
     /// bytes) as literals.
     var meshRoutedTypeEntries: [MeshRoutedTypeEntry] {
-        Self.routedTypeEntries(proximityNamespace.family.vocabulary.routedTypes)
+        proximityNamespace.family.vocabulary.routedTypes.map(Self.routedTypeEntries) ?? []
     }
 
     /// The temporary-message, heart and photo rows on `types`: the rows ``meshRoutedTypeEntries`` answers
@@ -205,6 +211,34 @@ final class PackageTestHost: ProximityHost {
         guard FileManager.default.fileExists(atPath: proximitySupportDirectory.path) else { return }
         try FileManager.default.removeItem(at: proximitySupportDirectory)
     }
+}
+
+extension ProximityTapHold {
+
+    /// The package tests' hold: 25 cm for a second.
+    nonisolated static let packageTest = ProximityTapHold(distanceMeters: 0.25, seconds: 1)
+}
+
+/// The three policies a host builds, spelled as the two session modes of 0.4.x and its pair session behaved.
+nonisolated extension ProximityConnectionPolicy {
+
+    /// The mesh's, 0.4.x's friend mode: closeness lets a peer in.
+    static let packageMesh = packageMesh(holding: .packageTest)
+
+    /// The mesh's, over another hold.
+    static func packageMesh(holding hold: ProximityTapHold) -> ProximityConnectionPolicy {
+        ProximityConnectionPolicy(
+            label: "friend", confirmation: .whenClose(hold), reconnects: true, maximumInboundBytes: inboundCeilingBytes)
+    }
+
+    /// The pair session's, which ran in friend mode and let every verified peer in.
+    static let packagePair = ProximityConnectionPolicy(
+        label: "friend", confirmation: .onceVerified, reconnects: true, maximumInboundBytes: inboundCeilingBytes)
+
+    /// 0.4.x's trainer mode: a person's yes unless the peer is remembered, and 4 MiB.
+    static let packageCoach = ProximityConnectionPolicy(
+        label: "trainer", confirmation: .byPerson(rememberedPeersSkip: true), reconnects: false,
+        maximumInboundBytes: 4 * 1024 * 1024)
 }
 
 /// A session trust policy over a ``PackageTestHost``'s own sets: revoked, blocked and trusted are what

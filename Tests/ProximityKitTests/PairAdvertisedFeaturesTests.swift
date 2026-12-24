@@ -103,7 +103,7 @@ import Testing
         func isOf(_ features: Set<String>) -> Bool {
             ProximityPairSession.check(
                 ProximityPairProfile(auditArea: "pktest.pair", radio: namespace.family.radios.pair,
-                                     advertisementMode: "pair", advertisedFeatures: features),
+                                     advertisementMode: "pair", advertisedFeatures: features, policy: .packagePair),
                 isOf: namespace)
         }
         #expect(isOf([]))
@@ -122,7 +122,7 @@ import Testing
     ) throws -> (NetworkPairSession, ProximityPairSession) {
         let profile = ProximityPairProfile(
             auditArea: "pktest.pair", radio: host.proximityNamespace.family.radios.pair, advertisementMode: "pair",
-            advertisedFeatures: features)
+            advertisedFeatures: features, policy: .packagePair)
         let radio = NetworkPairSession(namespace: host.proximityNamespace, profile: profile)
         try radio.runWithoutRadiosForTesting()
         let session = ProximityPairSession(host: host, profile: profile, makeRadio: { radio })

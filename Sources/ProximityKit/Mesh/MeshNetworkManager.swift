@@ -20,7 +20,7 @@ import CryptoKit
 /// (``originateRoutedItem(body:typeToken:itemID:audience:now:)``), one projection handler or ledger
 /// judge per routed row (``registerRoutedProjectionHandler(_:forToken:)``,
 /// ``registerRoutedLedgerJudge(_:forToken:)``), the capability-list provider
-/// (``localCapabilitiesProvider``), the vouch-list exchange (``vouchListExchange``) and the session
+/// (``localCapabilitiesProvider``), the join messages (``registerJoinMessage(forToken:content:handler:)``) and the session
 /// observer (``sessionObserver``).
 ///
 /// Structure: one shared radio — held through `MeshTransportSession`; `NetworkMeshSession` since
@@ -67,7 +67,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///
     /// **Each one expires (0.2.1).** The moment a request is queued is kept beside it
     /// (``admissionRequestQueuedAt(_:)``), and a request nobody answers within
-    /// ``admissionRequestLifetime`` is declined by the manager itself, with the radios up or down,
+    /// ``ProximityMeshSettings/joinRequestSeconds`` is declined by the manager itself, with the radios up or down,
     /// so a stale question never pops up much later. Every writer is covered, the host's included:
     /// the observer below stamps a request the first time it appears in the list, forgets one that
     /// left it (answered, declined or the mesh left), and re-arms the one expiry clock.
@@ -135,12 +135,17 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// never persisted. A live link is not cut by setting this: ``removeLocally(_:)`` does that.
     @ObservationIgnored public var barredSigningPublicKeys: Set<Data> = []
 
-    public var meshError: String?
+    /// The last thing that went wrong inside the session, for the app to word, or nil. Observed; a later one
+    /// replaces it, and ``clearMeshProblem()`` dismisses it. An app's own troubles are its own to publish.
+    public private(set) var meshProblem: MeshSessionProblem?
+
+    /// Dismisses the problem the app has shown.
+    public func clearMeshProblem() {
+        meshProblem = nil
+    }
 
     /// A radio start-up failure (advertising or browsing failed to begin) during discovery, kept
-    /// SEPARATE from `meshError`. `meshError` is multiplexed across in-session conditions (photo
-    /// quota, key-rotation exclusion) that are surfaced by `DisposableCameraView` — which only
-    /// exists inside a session. A discovery failure happens BEFORE any session, so it had no
+    /// SEPARATE from ``meshProblem``, whose conditions a host shows inside a session. A discovery failure happens BEFORE any session, so it had no
     /// reachable UI and the search spun forever in silence. This drives the Friends-screen
     /// discovery-failure banner instead. On device the near-certain cause is a declined Local
     /// Network prompt. Set only by the transport `onTransportError`; cleared on every (re)search.
@@ -416,9 +421,6 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     public static let maxSessionRosterEntries = 32
     /// R3 cap on the observed pending-admission queue (wire input, rendered by the UI).
     private static let maxPendingAdmissionRequests = 8
-    /// How long a join request waits for this device's answer before the manager declines it
-    /// (0.2.1): five minutes, the same span as ``discoveryGiveUpInterval``.
-    public static let admissionRequestLifetime: TimeInterval = 5 * 60
     /// R3 cap on the session-scoped set of signing keys ``removeLocally(_:)`` barred: one per
     /// roster seat with headroom, and every entry is a key this device already held.
     private static let maxLocallyRemovedMembers = 16
@@ -509,9 +511,11 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ) {
         self.store = store
         self.envelopeClock = envelopeClock
+        self.settings = store.proximityMesh
         let namespace = store.proximityNamespace
         self.namespace = namespace
-        let hostRoutedTypeRegistry = MeshRoutedTypeRegistry(entries: store.meshRoutedTypeEntries)
+        let hostRoutedTypeRegistry = MeshRoutedTypeRegistry(entries: store.meshRoutedTypeEntries,
+                                                            reserved: namespace.family.vocabulary.routedTypes?.reserved ?? [])
         self.hostRoutedTypeRegistry = hostRoutedTypeRegistry
         self.routedResidentBlobBound = Int(clamping: hostRoutedTypeRegistry.maxItemByteCount)
         self.transport = transport ?? NetworkMeshSession(namespace: namespace)
@@ -635,11 +639,10 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// without a mesh held. Observable.
     public private(set) var sessionSearchGaveUp = false
 
-    /// How long a session with **no committed peer** keeps searching before door 3 declares it over
-    /// (P6 item 2 fix review, finding P2-1). One number, read by this manager's own clock and by
-    /// the app's `armDiscoveryTimeout()` (its proximity run seams'), which arms the same interval
-    /// for a fresh search.
-    public static let discoveryGiveUpInterval: TimeInterval = 5 * 60
+    /// What the app decided about its mesh, read from its host once, at construction: the policy every connection
+    /// runs under, and the two waits. The manager's own give-up clock and an app's for a fresh search
+    /// (Fernlet's `armDiscoveryTimeout()`) read one number here.
+    public let settings: ProximityMeshSettings
 
     /// When door 3's clock, armed at the moment the last committed peer went away, comes due.
     ///
@@ -1457,14 +1460,30 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
 
     // MARK: - Public API
 
+    /// The app's name for a mesh nobody named, as a peer's own coercion would keep it.
+    private func unnamedMeshName() -> String {
+        let cap = namespace.installation.peerNames.maxLength
+        return String(ProximityDisplayName.sanitized(settings.newMeshName(), maxLength: cap).prefix(Self.maxMeshNameLength))
+    }
+
+    /// Whether this manager may found, join or search: its namespace runs a mesh, and its identity is that
+    /// namespace's. A refusal writes its line; the first is also ``meshProblem``.
+    private func mayStartMesh() -> Bool {
+        guard namespace.family.hasMesh else {
+            ProximityAudit.log("mesh.namespace.hasNoMesh", context: ["at": ProximityNamespaceGate.Site.start.rawValue])
+            meshProblem = .namespaceHasNoMesh
+            return false
+        }
+        return ProximityNamespaceGate.mayStart(
+            identityIsOfNamespace: identityIsOfNamespace, event: "mesh.identity.namespaceMismatch")
+    }
+
     public func startNewMesh(name: String? = nil) {
         // One namespace per manager: an identity of another namespace founds nothing, so it signs no
         // admission or key advertisement and seals no context before `startSearching()` could refuse.
-        guard ProximityNamespaceGate.mayStart(
-            identityIsOfNamespace: identityIsOfNamespace, event: "mesh.identity.namespaceMismatch"
-        ) else { return }
+        guard mayStartMesh() else { return }
         resetSessionRosterForNewSession()   // live roster only — pendingFriendReview survives
-        let meshName = name ?? MeshNameGenerator.generate()
+        let meshName = name ?? unnamedMeshName()
         let now = Date()
         let localFP = identity.localFingerprint
         let member = MeshMember(
@@ -1638,8 +1657,11 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
 
     /// Entry point for the Connect-tab proximity-join flow.
     /// Advertises + browses `fernlet-friend`, auto-invites every discovered peer,
-    /// and gates commit on a 25 cm / 1 s dwell via ProximityCommitDetector.
+    /// and lets each peer in as the host's policy says (``ProximityMeshSettings/policy``).
+    ///
+    /// On a namespace that runs no mesh it changes nothing but ``meshProblem``.
     public func startJoin() {
+        guard namespace.family.hasMesh || mayStartMesh() else { return }
         isProximityJoin = true
         sessionEnteredByProximityJoin = true
         isSessionOpen = true
@@ -1849,12 +1871,13 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             return
         }
         sessionGiveUpTask?.cancel()
-        sessionGiveUpDeadline = now.addingTimeInterval(Self.discoveryGiveUpInterval)
+        sessionGiveUpDeadline = now.addingTimeInterval(settings.searchGiveUpSeconds)
         ProximityAudit.log("mesh.session.giveUpClockArmed")
+        let wait = settings.searchGiveUpSeconds
         // host-pin: timer — stored handle, synchronous main-actor body (`evaluateSessionGiveUp`) (HP2)
         sessionGiveUpTask = Task { @MainActor [weak self] in
             do {
-                try await Task.sleep(for: .seconds(Self.discoveryGiveUpInterval))
+                try await Task.sleep(for: .seconds(wait))
             } catch {
                 // Cancelled: a peer came back, or the session ended by another door (R7).
                 return
@@ -2086,8 +2109,8 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///
     /// No third `MeshRoutedDeliveryHoldCause`: that observable states what this device HOLDS, not
     /// what it failed to send. No sentence is composed here: a `String` written inside the package
-    /// renders in English in every language, which is the live defect of the `meshError` seam this
-    /// refusal used to ride.
+    /// renders in English in every language, which was the defect of the `String` this
+    /// refusal, and every ``MeshSessionProblem``, used to be.
     ///
     /// Public so a host's feature that originates routed items reports a refusal through the one
     /// surface the app already shows. The contract: `refusal` becomes ``routedShareRefusal``'s value,
@@ -2155,7 +2178,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             // Recovery is "no grant" — the requester keeps waiting — so the drop is NAMED (R7);
             // without this the admitter looks like it simply ignored the request.
             ProximityAudit.log("mesh.admissionGrant.signFailed", context: ["error": String(describing: error)])
-            meshError = Self.admissionGrantFailureMessage
+            meshProblem = .joinerNotLetIn
             return
         }
         let wrapped = wrappedKeyForGrant(to: request)
@@ -2163,7 +2186,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         // grant goes out, and the record is what carries the joiner onto every member's roster.
         guard recordGrantedAdmission(token) else {
             ProximityAudit.log("mesh.admissionGrant.droppedNotDurable")
-            meshError = Self.admissionGrantFailureMessage
+            meshProblem = .joinerNotLetIn
             return
         }
         let grant = MeshAdmissionGrantPayload(
@@ -2211,10 +2234,6 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         }
     }
 
-    /// What the admitter's own screen says when a grant could not be signed or could not be made
-    /// durable. Display copy, held once so the two refusal paths cannot drift apart.
-    private static let admissionGrantFailureMessage = "Couldn't let them in just now — ask them to try again."
-
     public func declineAdmission(_ request: MeshAdmissionRequestPayload) {
         pendingAdmissionRequests.removeAll { $0.requesterSigningPublicKey == request.requesterSigningPublicKey }
     }
@@ -2232,9 +2251,9 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// When `request` will be declined unanswered, or nil when it is not pending.
     ///
     /// - Parameter request: A pending request; matched on its requester signing key.
-    /// - Returns: Its queue time plus ``admissionRequestLifetime``.
+    /// - Returns: Its queue time plus ``ProximityMeshSettings/joinRequestSeconds``.
     public func admissionRequestExpiresAt(_ request: MeshAdmissionRequestPayload) -> Date? {
-        admissionRequestQueuedAt(request)?.addingTimeInterval(Self.admissionRequestLifetime)
+        admissionRequestQueuedAt(request)?.addingTimeInterval(settings.joinRequestSeconds)
     }
 
     /// Keeps ``admissionRequestTimes`` equal to the queue: a new key starts its clock at `now`, a key
@@ -2251,7 +2270,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         armAdmissionExpiry()
     }
 
-    /// Declines every pending join request that has waited ``admissionRequestLifetime`` by `now`.
+    /// Declines every pending join request that has waited ``ProximityMeshSettings/joinRequestSeconds`` by `now`.
     ///
     /// Internal and clock-injected so a cell drives the rule with no sleep; the wake calls it with
     /// the wall clock. A wake that arrives early declines nothing, a late one still declines.
@@ -2259,7 +2278,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// - Parameter now: The instant judged.
     func expireAdmissionRequests(now: Date) {
         let expired = Set(admissionRequestTimes.filter {
-            now.timeIntervalSince($0.value) >= Self.admissionRequestLifetime
+            now.timeIntervalSince($0.value) >= settings.joinRequestSeconds
         }.map(\.key))
         guard !expired.isEmpty else {
             armAdmissionExpiry()
@@ -2274,7 +2293,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         admissionExpiryTask?.cancel()
         admissionExpiryTask = nil
         guard let soonest = admissionRequestTimes.values.min() else { return }
-        let delay = max(0, soonest.addingTimeInterval(Self.admissionRequestLifetime).timeIntervalSinceNow)
+        let delay = max(0, soonest.addingTimeInterval(settings.joinRequestSeconds).timeIntervalSinceNow)
         // host-pin: timer — stored handle, synchronous main-actor body (`expireAdmissionRequests`) (HP2)
         admissionExpiryTask = Task { @MainActor [weak self] in
             do {
@@ -2420,25 +2439,6 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         // declarations, frozen `rawValue`s and payload structs stay so an older peer's frame is
         // parked by name rather than mis-dispatched, but the transport they named retired with the
         // three `keyEpoch` gates. Photo content now rides the routed store.
-        case .meshFriendVouchList:
-            // COMMITTED SLOTS ONLY since D-4.3's Option 1b half. A vouch list names the sender's
-            // whole trusted-peer graph, and it was the one frame in this switch that a
-            // merely-linked peer could push into the vouch cache — where it composes "Friend of …"
-            // labels for people it has never been introduced to. Its own two senders have always
-            // been commit-side (`onSlotConnected`, `announcePromotedMesh`), so nothing honest
-            // targets an uncommitted slot; the gate only closes the receive half of that asymmetry.
-            // The cache and its hygiene are the host's (`vouchListExchange`, plan step A0.5.5);
-            // the gate, its line and the decode stay here.
-            guard slot.fingerprint != nil else {
-                ProximityAudit.log(
-                    "mesh.vouchList.droppedUncommittedSlot",
-                    context: heldMeshAuditContext(["type": token])
-                )
-                return
-            }
-            if let payload = try? decoder.decode(MeshFriendVouchListPayload.self, from: plaintext) {
-                vouchListExchange?.receiveVouchList(payload, senderFingerprint: peer?.fingerprint)
-            }
         case .meshRemovalProposal, .meshRemovalSecond:
             dispatchRemovalPayload(payloadType, plaintext: plaintext, decoder: decoder, peer: peer, slot: slot)
         case .meshRemovalProposalSigned, .meshRemovalVote:
@@ -2818,7 +2818,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///
     /// Bounded by `MeshRoutedStoreFormat.maxItems` with the bound NAMED when reached, and cleared in
     /// ``clearRoutedDrainState()`` with the projected set.
-    @ObservationIgnored private(set) var routedHeartRefusedKeys: Set<MeshRoutedItemKey> = []
+    @ObservationIgnored private(set) var routedJudgementRefusedKeys: Set<MeshRoutedItemKey> = []
 
     /// What each re-entry retry list has already attempted this session — item 5's half of D-13.32.
     ///
@@ -4890,7 +4890,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         routedProjectedItems.removeAll()
         // The ack side's twin of the projected set, and it leaves for the same reason: every key in
         // it names an item of the mesh being left (P6 item 6).
-        routedHeartRefusedKeys.removeAll()
+        routedJudgementRefusedKeys.removeAll()
         // Both retry rotations go with the projected set, and for the same reason: every key in
         // them names an item of the mesh being left. Dropping them re-arms the carried-over cut at
         // the next pass, which is the correct answer for a list that is about to be a different
@@ -6778,7 +6778,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         let committed = reentryRecoverCustody(edge, now: now)
         let swept = reentrySweep(edge, now: now)
         let index = routedIndexForReading(reason: .commit)
-        let acks = index.map { reentryFinishLocalAcks(now: now, index: $0) } ?? (filed: 0, hearts: 0)
+        let acks = index.map { reentryFinishLocalAcks(now: now, index: $0) } ?? (filed: 0, waiting: 0)
         let projected = index.map { reentryProjectRoutedContent(edge, now: now, index: $0) } ?? 0
         // A hold whose condition expired during the locked window is dropped at the first edge
         // rather than surviving the session. Pure in-memory re-derivation, so calling it on every
@@ -6789,13 +6789,13 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             context: heldMeshAuditContext(
                 ["legs": edge.logToken, "restored": String(restored),
                  "committed": String(committed), "sweptPeers": String(swept),
-                 "acksFiled": String(acks.filed), "heartsPending": String(acks.hearts),
+                 "acksFiled": String(acks.filed), "heartsPending": String(acks.waiting),
                  "projected": String(projected)]
             )
         )
         return MeshRoutedReentryReport(
             legs: edge, restoredSession: restored, committedCustodyCount: committed,
-            sweptPeerCount: swept, acksFiled: acks.filed, heartsPending: acks.hearts
+            sweptPeerCount: swept, acksFiled: acks.filed, smallItemsPending: acks.waiting
         )
     }
 
@@ -6893,7 +6893,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///   `commitLocalDelivery` door 4a and 4b use, which resolves the ledger judgement as the
     ///   stage's evidence. It is no longer a branch at all: the only heart-specific code left on
     ///   this path is the FILTER above (a heart this device cannot judge right now is not given a
-    ///   slot) and the count, which is what ``MeshRoutedReentryReport/heartsPending`` reports.
+    ///   slot) and the count, which is what ``MeshRoutedReentryReport/smallItemsPending`` reports.
     ///
     /// Incomplete items are skipped **without** a line: `committingDelivery` would answer
     /// `.unsatisfied` once per item per pass, which is noise for a state a peer's next chunk fixes.
@@ -6910,14 +6910,14 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// - Returns: how many receipts were filed, and how many hearts are still pending.
     private func reentryFinishLocalAcks(
         now: Date, index: MeshRoutedIndex
-    ) -> (filed: Int, hearts: Int) {
+    ) -> (filed: Int, waiting: Int) {
         let me = identity.localFingerprint
         var filed = 0
         // NOT named `partition`: `theRoutedPathNamesNoEpochSymbol` bans that spelling inside the
         // routed-drain MARK section, and a local variable satisfies a `contains` as readily as a
         // branch view would.
         let ackable = finishableAcks(index.itemsAwaitingLocalAck(at: now, for: me), in: index)
-        var hearts = ackable.hearts
+        var waiting = ackable.waiting
         // R2: bounded by the per-answer item allowance, over a list bounded by the store's item cap.
         for ref in routedRetryAllowance(.localAck, over: ackable.refs, now: now) {
             guard let record = index.record(for: ref.key), let manifest = record.manifest else {
@@ -6934,31 +6934,31 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             // the filter — the filter counts the hearts it refused a slot to.
             if record.deliveredAt == nil, routedTypes.entry(for: manifest.typeToken)?
                 .requiresForegroundDecryptBeforeFinal == true {
-                hearts += 1
+                waiting += 1
             }
         }
-        reentryHeartStage(count: hearts)
-        return (filed, hearts)
+        reentryJudgementStage(count: waiting)
+        return (filed, waiting)
     }
 
     /// What one enumerated ack item is worth to THIS pass — R-19's rule on job 4's list, and the
-    /// channel `MeshRoutedReentryReport.heartsPending` is reported through (P6 items 5 and 6).
+    /// channel `MeshRoutedReentryReport.smallItemsPending` is reported through (P6 items 5 and 6).
     ///
     /// Three answers rather than a `Bool`, and the third is the reason: the moment item 6 makes a
     /// heart answer "do not spend a slot", a `Bool` would take that heart out of the loop that
-    /// counts it and `heartsPending` would silently become 0 — an absence indistinguishable from
+    /// counts it and `smallItemsPending` would silently become 0 — an absence indistinguishable from
     /// "nothing is waiting" (item 5 review). So a filtered heart is filtered *and named*.
     private enum RoutedAckability: Equatable {
         /// Spend an allowance slot on it.
         case finishable
         /// Filter it out. There is nothing this build and this device can do with it at all — no
         /// registry row, its bytes are not all here, or (since the item 6 fix review) it is a heart
-        /// already marked FINAL in ``routedHeartRefusedKeys`` — so a slot could only refuse.
+        /// already marked FINAL in ``routedJudgementRefusedKeys`` — so a slot could only refuse.
         case unfinishable
         /// Filter it out **and count it**: a heart-stage item whose judgement this pass cannot make
         /// *yet*. Every leg behind it is reversible, which is what makes the count a backlog rather
         /// than a tally of refusals.
-        case heartDeferred
+        case judgementDeferred
     }
 
     /// Splits an enumerated ack list into what this pass will attempt and how many hearts it could
@@ -6970,24 +6970,24 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// - Returns: the refs to plan over, and the deferred heart count.
     private func finishableAcks(
         _ refs: [MeshRoutedItemRef], in index: MeshRoutedIndex
-    ) -> (refs: [MeshRoutedItemRef], hearts: Int) {
+    ) -> (refs: [MeshRoutedItemRef], waiting: Int) {
         // Hoisted out of the predicate: the three device-wide reads a heart's answer turns on are
         // the same for every item on the list, and the list is bounded by the store's item cap
         // (1024), so reading them per item would ask the settings store and the ledger a thousand
         // times per pass for one answer (item 5 review). One read per registered judge, keyed by its
         // token since plan step A0.5.3 — one for Fernlet. R2: bounded by the registry's rows.
-        let judgement = routedJudges.mapValues { routedHeartJudgementReadiness($0) }
+        let judgement = routedJudges.mapValues { routedJudgementReadiness($0) }
         var finishable: [MeshRoutedItemRef] = []
-        var hearts = 0
+        var waiting = 0
         // R2: bounded by the store's item cap.
         for ref in refs {
             switch ackableNow(ref, in: index, judgement: judgement) {
             case .finishable: finishable.append(ref)
-            case .heartDeferred: hearts += 1
+            case .judgementDeferred: waiting += 1
             case .unfinishable: continue
             }
         }
-        return (finishable, hearts)
+        return (finishable, waiting)
     }
 
     /// Whether this device can finish an ack for `ref` on THIS pass — R-19's rule on job 4's list,
@@ -7002,9 +7002,9 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// **The heart leg is a FILTER, not a mark** (P6 item 6), and that is deliberate on both halves:
     /// an `allowNearbyHearts` flip on, a foreground return or a ledger that finishes loading
     /// re-enumerates the whole population for free, with nothing to un-mark. What IS marked is the
-    /// other kind of refusal — ``routedHeartRefusedKeys``, for a judgement that cannot change — and
-    /// a marked key answers `.unfinishable`, never `.heartDeferred`: it is filtered either way, but
-    /// only the first answer keeps `heartsPending` meaning "waiting" (fix review P3-3).
+    /// other kind of refusal — ``routedJudgementRefusedKeys``, for a judgement that cannot change — and
+    /// a marked key answers `.unfinishable`, never `.judgementDeferred`: it is filtered either way, but
+    /// only the first answer keeps `smallItemsPending` meaning "waiting" (fix review P3-3).
     ///
     /// - Parameters:
     ///   - ref: The item, from the list the pass already read.
@@ -7026,12 +7026,12 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         }
         // A key already marked FINAL is UNFINISHABLE, not deferred (fix review P3-3). Both answers
         // filter it out of the allowance, so R-19's bound is the same either way — but only one of
-        // them is honest about `heartsPending`, which is reported to the app and which item 9 writes
+        // them is honest about `smallItemsPending`, which is reported to the app and which item 9 writes
         // invariants over: a blocked origin's sixteen hearts are refused for good, and counting them
         // as "waiting" would leave the number climbing for a session that will never move it.
-        guard !routedHeartRefusedKeys.contains(ref.key) else { return .unfinishable }
-        guard judgement[manifest.typeToken] == true else { return .heartDeferred }
-        return record.isComplete ? .finishable : .heartDeferred
+        guard !routedJudgementRefusedKeys.contains(ref.key) else { return .unfinishable }
+        guard judgement[manifest.typeToken] == true else { return .judgementDeferred }
+        return record.isComplete ? .finishable : .judgementDeferred
     }
 
     /// Which of an enumerated retry list's items this pass attempts — item 5's allowance discipline,
@@ -7212,19 +7212,19 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         }
     }
 
-    /// Job 4c — says whether the heart stage is evaluable right now, and counts what is waiting.
+    /// Job 4c — says whether the judgement stage is evaluable right now, and counts what is waiting.
     ///
     /// **A counter, and it stays one** (the doc said "until P6" until the item 6 fix review, which
     /// was then false). P6 item 6 did not move the ceremony here: the unwrap → the judge's ledger
     /// commit → ``MeshRoutedAckEvidence/ledgerCommit(_:)`` runs at `commitLocalDelivery`, the ONE
     /// ack door, so this site judges nothing and only names what the pass could not judge. The
-    /// count it is handed excludes hearts already marked FINAL in ``routedHeartRefusedKeys`` — see
+    /// count it is handed excludes hearts already marked FINAL in ``routedJudgementRefusedKeys`` — see
     /// ``ackableNow(_:in:judgement:)`` — so "pending" means pending, not "refused for good".
     ///
-    /// - Parameter count: How many unstamped heart-stage items the retry list named.
-    private func reentryHeartStage(count: Int) {
+    /// - Parameter count: How many unstamped judgement-stage items the retry list named.
+    private func reentryJudgementStage(count: Int) {
         guard count > 0 else { return }
-        let event = mayCommitRoutedHeartLedgerJudgement
+        let event = mayCommitRoutedLedgerJudgement
             ? "mesh.routedAccess.heartStageEvaluable"
             : "mesh.routedAccess.heartStageDeferred"
         ProximityAudit.log(event, context: heldMeshAuditContext(["items": String(count)]))
@@ -7590,7 +7590,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// come through here — the live door (`finishLocalRungs`) and the re-entry pass's job 4 — so
     /// resolving the ledger judgement *inside* this door is what makes the ceremony exist once
     /// rather than twice, which is the whole reason
-    /// ``mayCommitRoutedHeartLedgerJudgement`` is grep-walled to one definition. It also buys the
+    /// ``mayCommitRoutedLedgerJudgement`` is grep-walled to one definition. It also buys the
     /// live door for free: without it an in-person heart between two foreground, linked devices
     /// would wait for the next rising access-gate edge, which the app pushes on scene-phase and
     /// lock changes and which may be minutes away.
@@ -7674,7 +7674,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         }
     }
 
-    // MARK: Routed heart ceremony (P6 item 6, plan §12, D-4.16/D-10.12)
+    // MARK: Judged small items (P6 item 6, plan §12, D-4.16/D-10.12)
 
     /// Registers the ledger judge for one routed type: from here on the ack ceremony of an item of
     /// `token` asks `judge` (plan step A0.5.3, S10).
@@ -7745,7 +7745,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         return ledgerJudgement(for: key, manifest: manifest, judge: judge)
     }
 
-    /// Whether the heart stage's **device-wide** preconditions hold right now for one judge's row —
+    /// Whether the judgement stage's **device-wide** preconditions hold right now for one judge's row —
     /// one read, shared by the enumeration filter (once per pass) and the ceremony.
     ///
     /// The stage's own predicate first, then the judge's own legs (plan step A0.5.3), short-circuiting
@@ -7756,15 +7756,15 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///
     /// - Parameter judge: The judge registered for the row.
     /// - Returns: whether the row's items may be judged right now.
-    private func routedHeartJudgementReadiness(_ judge: RoutedJudge) -> Bool {
-        mayCommitRoutedHeartLedgerJudgement && judge.isReadyToJudge()
+    private func routedJudgementReadiness(_ judge: RoutedJudge) -> Bool {
+        mayCommitRoutedLedgerJudgement && judge.isReadyToJudge()
     }
 
     /// The ledger stage's judgement over the row's registered judge: re-apply the gates, open the
     /// item as the judge's body, ask the judge, and mint the evidence from its answer (P6 item 6's
     /// heart ceremony, generic over a ``MeshRoutedLedgerJudge`` since plan step A0.5.3).
     ///
-    /// Behind ``mayCommitRoutedHeartLedgerJudgement`` and nothing weaker — the only routed stage
+    /// Behind ``mayCommitRoutedLedgerJudgement`` and nothing weaker — the only routed stage
     /// whose own source demands a live foreground session, because a ledger judgement is a durable
     /// act on the user's own closeness state rather than a receipt about ciphertext.
     ///
@@ -7784,7 +7784,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// answers "not yet" rather than "no": the gift is refused, nothing is stored, `commitProof`
     /// therefore answers nil, the judge answers `.notYet`, the stage reports
     /// `.ledgerJudgementMissing` and the same gift is accepted inside five minutes. FINAL (marked in
-    /// ``routedHeartRefusedKeys``): a removed or locally **blocked** origin, a sender the judge does
+    /// ``routedJudgementRefusedKeys``): a removed or locally **blocked** origin, a sender the judge does
     /// not admit (for hearts, one who is not a vault friend), and a malformed body.
     ///
     /// **Not-a-friend is FINAL, and the two-session reality is the argument.** A mesh heart needs
@@ -7804,13 +7804,13 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     private func ledgerJudgement(
         for key: MeshRoutedItemKey, manifest: MeshRoutedManifest, judge: RoutedJudge
     ) -> MeshRoutedAckEvidence {
-        guard routedHeartJudgementReadiness(judge) else { return .none }
-        guard let author = eligibleHeartAuthor(key, manifest, judge: judge) else { return .none }
+        guard routedJudgementReadiness(judge) else { return .none }
+        guard let author = admittedItemAuthor(key, manifest, judge: judge) else { return .none }
         guard let blob = routedProjectionBlob(key: key, manifest: manifest) else { return .none }
         let judgement: MeshRoutedJudgement
         do {
             judgement = try judge.openThenJudge(
-                blob, manifest, identity, routedResidentBlobBound, mayDecryptRoutedContent
+                blob, manifest, identity, smallItemBlobBound(manifest.typeToken), mayDecryptRoutedContent
             ) {
                 self.ledgerJudgementDelivery(key: key, manifest: manifest, author: author)
             }
@@ -7819,13 +7819,21 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
                 "mesh.routedHeart.openFailed",
                 context: ["type": manifest.typeToken, "error": String(describing: error)]
             )
-            return refusedHeart(key, reason: "malformed")
+            return refusedSmallItem(key, reason: "malformed")
         }
         guard judgement == .committed else {
             ProximityAudit.log("mesh.routedHeart.noJudgement")
             return .none
         }
         return .ledgerCommit(MeshRoutedLedgerCommit(itemID: manifest.itemID))
+    }
+
+    /// The largest blob a judge row's item is opened from: its row's cap, itself at most
+    /// ``MeshRoutedTypeEntry/smallItemCeilingBytes``, inside the resident bound. The manifest door refused a larger one
+    /// already; this holds for an item a build with a wider row kept.
+    private func smallItemBlobBound(_ token: String) -> Int {
+        let row = routedTypes.entry(for: token)?.maxItemByteCount ?? 0
+        return min(routedResidentBlobBound, Int(clamping: row))
     }
 
     /// The delivery a ledger judge is handed for one opened item, built only once the open has
@@ -7855,7 +7863,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         )
     }
 
-    /// The heart's author, when the ledger resolves it AND the row's judge admits it — with the
+    /// The item's author, when the ledger resolves it AND the row's judge admits it — with the
     /// FINAL legs marked so they leave job 4's list (P6 item 6; the judge's admission since plan
     /// step A0.5.3).
     ///
@@ -7867,7 +7875,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// Inherited residual, unchanged and named: FernletSocial's `ModerationBanStore.isPeerBanned` is
     /// not consulted on the routed path (only `isBlockedFingerprint`), where its
     /// `MeshContentGates.folding` folds both. The same gap item 4 names; it is not closed here.
-    private func eligibleHeartAuthor(
+    private func admittedItemAuthor(
         _ key: MeshRoutedItemKey, _ manifest: MeshRoutedManifest, judge: RoutedJudge
     ) -> MeshRoutedAuthor? {
         let resolved = routedProjectionAuthor(for: manifest)
@@ -7875,7 +7883,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         case .notYet:
             return nil
         case .refusedForGood:
-            _ = refusedHeart(key, reason: "originRefused")
+            _ = refusedSmallItem(key, reason: "originRefused")
             return nil
         case .resolved(let member):
             let author = MeshRoutedAuthor(
@@ -7885,28 +7893,28 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             case .admitted:
                 return author
             case .refusedForGood(let reason):
-                _ = refusedHeart(key, reason: reason)
+                _ = refusedSmallItem(key, reason: reason)
                 return nil
             }
         }
     }
 
-    /// Marks one heart's judgement as refused for good, names the reason, and answers `.none`.
+    /// Marks one item's judgement as refused for good, names the reason, and answers `.none`.
     ///
     /// - Parameters:
     ///   - key: The item.
     ///   - reason: The frozen English reason token.
-    /// - Returns: `.none`, so a caller can `return refusedHeart(…)`.
+    /// - Returns: `.none`, so a caller can `return refusedSmallItem(…)`.
     @discardableResult
-    private func refusedHeart(
+    private func refusedSmallItem(
         _ key: MeshRoutedItemKey, reason: String
     ) -> MeshRoutedAckEvidence {
         ProximityAudit.log("mesh.routedHeart.refused", context: ["reason": reason])
-        guard routedHeartRefusedKeys.count < MeshRoutedStoreFormat.maxItems else {
+        guard routedJudgementRefusedKeys.count < MeshRoutedStoreFormat.maxItems else {
             ProximityAudit.log("mesh.routedHeart.refusedSetFull")
             return .none
         }
-        routedHeartRefusedKeys.insert(key)                            // R3: bounded set
+        routedJudgementRefusedKeys.insert(key)                            // R3: bounded set
         return .none
     }
 
@@ -8238,7 +8246,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///
     /// **Three answers since P6 item 6, not two.** The projection maps both refusals to
     /// `refusedForGood` and is byte-identical to what item 4 shipped; the heart ceremony needs them
-    /// apart, because it marks its FINAL refusals (`routedHeartRefusedKeys`) and a mark on the
+    /// apart, because it marks its FINAL refusals (`routedJudgementRefusedKeys`) and a mark on the
     /// wrong leg is either a lost heart or a starved allowance. "The ledger cannot resolve this
     /// origin **yet**" is retryable — a relayed admission can still arrive — while a removal and a
     /// local **block** are durable local facts. The block leg is the live one and not a
@@ -9009,7 +9017,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         routedAccessGate.permits(.mutateCanonicalStore)
     }
 
-    /// The heart stage's stronger leg (D-4.16, D-10.4): the two plaintext predicates **and** a live
+    /// The judgement stage's stronger leg (D-4.16, D-10.4): the two plaintext predicates **and** a live
     /// foreground mesh session, which is what `MeshRoutedHeartAck`'s own doc demands of its caller.
     ///
     /// **The `sessionState` leg is NOT inert** (corrected at P6 item 6; the sentence it replaced
@@ -9026,7 +9034,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///
     /// Named residual (D-4.5's documented shape): a heart awaiting its ledger judgement when the
     /// mesh ends cannot reach `delivered`, and the item expires at `hardDeadline + 20 min`.
-    var mayCommitRoutedHeartLedgerJudgement: Bool {
+    var mayCommitRoutedLedgerJudgement: Bool {
         mayDecryptRoutedContent && mayMutateCanonicalStoreWithRoutedContent
             && sessionState == .activeForeground
     }
@@ -9165,7 +9173,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///
     /// **The disagreement it produces is the point, not a side effect** (plan §24.1, §25.1). The
     /// state leaves ``MeshSessionState/activeForeground``, which CLOSES
-    /// ``mayCommitRoutedHeartLedgerJudgement`` — a continued mesh custodies ciphertext and judges no
+    /// ``mayCommitRoutedLedgerJudgement`` — a continued mesh custodies ciphertext and judges no
     /// heart — while the routed access gate's own foreground leg is pushed separately, by the run
     /// policy, from `ScenePhase`. The two legs never read each other: this door reads no gate, and
     /// the gate's writer reads no session state.
@@ -9184,7 +9192,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// session's own end, or the person returning). An ending of nothing completes nothing and
     /// therefore raises nothing, so it can never tell a live foreground mesh it has just come back.
     ///
-    /// It reopens ``mayCommitRoutedHeartLedgerJudgement``'s third leg and nothing else: the hearts a
+    /// It reopens ``mayCommitRoutedLedgerJudgement``'s third leg and nothing else: the hearts a
     /// continued mesh deferred are judged by the re-entry pass the RISING routed-access-gate leg
     /// runs, which is the other half of the same foreground and is pushed by the run policy.
     public func endBackgroundContinuation() {
@@ -9440,7 +9448,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// hears it — and `.peerCommitted` is `.joining`'s **only** edge out
     /// (``MeshSessionStateMachine``), so the device sits at `.joining` until some later commit. A
     /// steady two-device session has no later commit, and the one routed predicate that reads the
-    /// session — the heart stage's ``mayCommitRoutedHeartLedgerJudgement`` — is therefore false for
+    /// session — the heart stage's ``mayCommitRoutedLedgerJudgement`` — is therefore false for
     /// the whole session: a heart addressed to that device expires custodied while its sender saw
     /// "Sent" and spent five minutes of cooldown. Before this, the only thing that supplied the
     /// missing commit was a test rig.
@@ -9832,6 +9840,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             ProximityAudit.log("mesh.sessionRestore.launchMountRepeated")
             return false
         }
+        guard namespace.family.hasMesh || mayStartMesh() else { return false }
         ProximityAudit.log("mesh.sessionRestore.launchMount")
         restoreSessionContextAtLaunch(now: now)
         return true
@@ -10626,25 +10635,76 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         slot: PeerSlot?
     ) {
         guard slot?.fingerprint != nil else {
-            ProximityAudit.log(
-                "mesh.registryPayload.droppedUncommittedSlot",
-                context: ["type": token]
-            )
+            // A join message keeps the line its first use, a vouch list, was dropped with.
+            if joinMessages.contains(where: { $0.token == token }) {
+                ProximityAudit.log("mesh.vouchList.droppedUncommittedSlot",
+                                   context: heldMeshAuditContext(["type": token]))
+            } else {
+                ProximityAudit.log("mesh.registryPayload.droppedUncommittedSlot", context: ["type": token])
+            }
             return
         }
         registeredPayloadHandlers[token]?(envelope, plaintext, peer)
     }
 
-    // MARK: - Friend-of-friend labels
+    // MARK: - Join messages
 
-    /// The host's vouch-list content (plan step A0.5.5, S14): the list ``sendVouchList(to:)`` sends a
-    /// just-committed peer, and the keeper of every list the vouch arm decodes from a committed slot.
+    /// The host's join messages, in the order they were registered and are sent.
+    @ObservationIgnored private var joinMessages: [MeshJoinMessage] = []
+
+    /// Registers a message this host sends each person let into the mesh, and reads from each person who is in.
     ///
-    /// nil, the default, sends no vouch list and drops every decoded one; a host installs its exchange
-    /// while it builds the manager, before any slot can commit. Held strongly for the manager's
-    /// lifetime. The frame stays the engine's: the vouch role and token, the committed-slot gate and
-    /// its `mesh.vouchList.droppedUncommittedSlot` line, the decode and both commit-time sends.
-    @ObservationIgnored public var vouchListExchange: (any MeshVouchListExchange)?
+    /// The engine's half, which a host cannot change:
+    /// - **When it goes out**: to one committed slot after each verified commit, and to every committed slot
+    ///   when a mesh is promoted at a first commit. `content` is asked then, once per slot, on the main actor;
+    ///   nil sends nothing.
+    /// - **How it goes out**: JSON-encoded and signed under `token`, which is also its title, by this device's
+    ///   identity, unsealed and best effort (``sendFeatureEnvelope(_:encodable:via:sealed:)``).
+    /// - **Whose copy is read**: a committed slot's. One from an uncommitted slot is dropped with one
+    ///   `mesh.vouchList.droppedUncommittedSlot` line and never reaches `handler`.
+    ///
+    /// What `handler` is handed is a peer's: it decodes the plaintext itself, and binds, bounds and cleans
+    /// every field before it keeps or shows one. A token registered again replaces its content and handler.
+    ///
+    /// - Parameters:
+    ///   - token: A payload token on the namespace's `payloads.known` that is none of the mesh's own messages,
+    ///     none of the session's (its introduction, acknowledgement and heartbeat, which never reach a handler)
+    ///     and not one that must arrive sealed: a join message goes unsealed, and the peer would refuse it.
+    ///   - content: The payload to send now, or nil.
+    ///   - handler: The host's inbound handler, as ``registerPayloadHandler(forToken:handler:)`` takes it.
+    /// - Returns: Whether it was registered: `false`, with one `mesh.joinMessage.refused` line, for another
+    ///   token or past eight messages.
+    public func registerJoinMessage(
+        forToken token: String,
+        content: @escaping @MainActor () -> (any Encodable)?,
+        handler: @escaping MeshPayloadHandler
+    ) -> Bool {
+        let vocabulary = namespace.family.vocabulary
+        let others = joinMessages.filter { $0.token != token }
+        let session = vocabulary.session
+        let sessionTokens = [session.identityIntroduction.payloadType, session.identityAcknowledge.payloadType,
+                             session.heartbeat.payloadType]
+        guard vocabulary.payloads.known.contains(token),
+              !vocabulary.payloads.sealingRequired.contains(token),
+              !sessionTokens.contains(token),
+              MeshPayloadRole.role(for: token, in: vocabulary.mesh) == nil,
+              others.count < MeshJoinMessage.maximumCount else {
+            ProximityAudit.log("mesh.joinMessage.refused", context: ["type": token])
+            return false
+        }
+        joinMessages = others + [MeshJoinMessage(token: token, content: content)]
+        registerPayloadHandler(forToken: token, handler: handler)
+        return true
+    }
+
+    /// Sends `slot` every join message that has something to say now.
+    private func sendJoinMessages(to slot: PeerSlot) async {
+        // R2: at most `MeshJoinMessage.maximumCount`; a copy, since each send suspends.
+        for message in joinMessages {
+            guard let payload = message.content() else { continue }
+            await sendFeatureEnvelope(message.token, encodable: payload, via: slot)
+        }
+    }
 
     public func block(_ participant: MeshSessionParticipant) {
         let signingPublicKey = currentMesh?.members
@@ -10654,13 +10714,6 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             .verifiedSigningPublicKey
         guard let signingPublicKey else { return }
         store.blockProximityPeer(signingPublicKey: signingPublicKey)
-    }
-
-    /// Sends `slot` the vouch list ``vouchListExchange`` builds for it now, signed under the vouch
-    /// token, or nothing when there is no exchange or it answers nil.
-    private func sendVouchList(to slot: PeerSlot) async {
-        guard let payload = vouchListExchange?.vouchListForBroadcast() else { return }
-        await sendEnvelope(.meshFriendVouchList, encodable: payload, via: slot)
     }
 
     // MARK: - Private helpers
@@ -10700,11 +10753,11 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         slots.filter { $0.kind == .active }
     }
 
-    /// Away-hearts gossip seams (bitchat adoptions Increment 3), wired by FernletStore: the local
-    /// prekey bundle to ride our intros (nil = consent off or feature absent), and the sink for
+    /// Prekey gossip seams, wired by the host: the local
+    /// prekey bundle to ride our intros (nil = none to give; Fernlet's is its away hearts'), and the sink for
     /// friends' verified bundles. The consent flag gating the `heartsAway` advertisement is the
     /// host's capability list's (``localCapabilitiesProvider``).
-    public var heartDropBundleProvider: (() -> ProximityPrekeyBundle?)?
+    public var prekeyBundleProvider: (() -> ProximityPrekeyBundle?)?
     public var onPeerPrekeyBundle: ((Data, ProximityPrekeyBundle) -> Void)?
 
     /// The host's capability list (plan step A0.5.5, S13): the whole ordered list of capability
@@ -10774,7 +10827,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         handlers.onTransportError = { [weak self] message in
             // Discovery failed to start (e.g. a declined Local Network prompt, or a service type
             // missing from NSBonjourServices) — surface it instead of searching forever in
-            // silence. Its own property, not `meshError`: the only `meshError` view lives inside a
+            // silence. Its own property, not `meshProblem`: a host shows that one inside a
             // session, which by definition does not exist yet at a discovery failure.
             self?.discoveryError = message
         }
@@ -10841,9 +10894,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
 
     private func startSearching() {
         // One namespace per manager: an identity of another namespace starts no radio, on any path.
-        guard ProximityNamespaceGate.mayStart(
-            identityIsOfNamespace: identityIsOfNamespace, event: "mesh.identity.namespaceMismatch"
-        ) else { return }
+        guard mayStartMesh() else { return }
         // The hold's inverse, said once for every re-arm path: `startJoin()`, the founding resume
         // and ``resumeSearchingForPartitionedMesh()`` all end here, so the door cannot be left shut
         // by one of them. The audit line fires only when a hold is actually being undone.
@@ -10923,7 +10974,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// when an OPEN mesh is up.
     ///
     /// Deliberately NO display name. Nothing on this radio ever read `discoveryInfo["name"]` — the
-    /// recipe radio's recipient picker is the only reader anywhere, and it runs on
+    /// pair radio's recipient picker is the only reader anywhere, and it runs on
     /// `fernlet-recipe` — and unlike `sid`, a per-posture random UUID, a proximity display name is
     /// stable across launches and locations, so a passive Bonjour scanner could link sightings of
     /// one person. A peer learns our name only inside the signed identity introduction, after a
@@ -11162,6 +11213,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         let isOverflowCandidate = slots.count >= Self.maxTotalSlots
         let kind: SlotKind = activeSlots.count < Self.maxActiveSlots ? .active : .lightweight
         let trustPolicy = store.makeProximityTrustPolicy()
+        let policy = settings.policy
 
         let coordinator = ProximityCoordinator(
             identity: identity,
@@ -11170,30 +11222,6 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             payloadHandler: self,
             trustPolicy: trustPolicy,
             replayCache: replayCache,
-            // Network migration P8 item 6 (plan §14, §25.1): the mesh raises NO
-            // `ProximityForegroundAnchor` Live Activity. Two reasons, and the second is why this is
-            // unconditional rather than keyed on a running continuation. (1) A continued mesh
-            // presents the system's own `BGContinuedProcessingTask` card — title, subtitle and a
-            // progress bar — and §14 requires no duplicate UI; a conditional suppression would have
-            // a window in which both are up, and this has none. (2) The anchor was built for a 1:1
-            // transfer ("stays visible when the user leaves the app"), and a mesh seats up to
-            // `maxTotalSlots` coordinators, each with its own anchor — so the mesh path was
-            // ATTEMPTING one `Activity.request` per committed slot for a single session.
-            // **None of those requests could render** (item 6's fix round, F1): the proximity
-            // activity's attributes type was internal to this module (the app's since plan step
-            // A0.6) and no widget in `App/FernletWidgets` declares an `ActivityConfiguration` for
-            // it, so each call either threw — audited, by a token P9 item 5 removed with its
-            // emitter — or made an activity nothing draws while counting against the per-app
-            // ceiling a later workout or cooking activity needs. What this line removes is
-            // therefore the doomed requests, not a card: a person sees no change on a phone.
-            //
-            // P9 item 5 ANSWERED the question this comment used to leave open ("ship the widget or
-            // retire the anchor", for the 1:1 recipe-share and presence paths): retire. The
-            // coordinator's default anchor is now the no-op on every platform, so this argument is
-            // redundant — it is kept because the wall cell asserts this exact text at this door,
-            // and because being explicit at the door is what made the mesh's behaviour legible in
-            // the first place. The app's once-per-launch orphan reaper still runs.
-            foregroundAnchor: NoopProximityForegroundAnchor(),
             displayName: displayName,
             capabilities: localCapabilities(),
             timeoutSeconds: isProximityJoin ? 25 : 60,
@@ -11212,7 +11240,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             self?.renameSessionParticipant(fingerprint: identity.fingerprint, to: identity.displayNameOrFingerprint)
         }
         // Away-hearts prekey gossip (Increment 3): ride our intro, ingest verified peers'.
-        coordinator.introductionPrekeyBundleProvider = { [weak self] in self?.heartDropBundleProvider?() }
+        coordinator.introductionPrekeyBundleProvider = { [weak self] in self?.prekeyBundleProvider?() }
         coordinator.onIntroductionPrekeyBundle = { [weak self] key, bundle in self?.onPeerPrekeyBundle?(key, bundle) }
 
         let slot = PeerSlot(
@@ -11229,7 +11257,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
 
         // host-pin: exempt — coordinator/channel only, no `self`, no host read
         Task {
-            await coordinator.begin(role: .browser, mode: .friend)
+            await coordinator.begin(role: .browser, policy: policy)
             channel.notifyConnected()
         }
     }
@@ -11358,20 +11386,19 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         // first never gets a mesh at all. The double mint is repaired instead, at
         // ``yieldsNewbornMesh(_:to:from:)``, where the same order decides which one survives.
         if isProximityJoin, currentMesh == nil, promoteToMesh() {
-            announcePromotedMesh()   // descriptor + vouch list, to every committed slot
+            announcePromotedMesh()   // descriptor + join messages, to every committed slot
             noteCommitIntoMesh(peer: peerIdentity.fingerprint)
             return
         }
         // Falling through with no mesh is either a non-join commit or a founding the store refused:
-        // no descriptor to send and no session event to raise, but the vouch exchange is owed.
+        // no descriptor to send and no session event to raise, but the host's join messages are owed.
         if currentMesh != nil {
             spawnHostPinned { [weak self] in
                 guard let self else { return }
                 await self.sendMeshDescriptor(to: slot)
             }
         }
-        // Exchange vouch lists after every successful identity verification
-        spawnHostPinned { [weak self] in await self?.sendVouchList(to: slot) }
+        spawnHostPinned { [weak self] in await self?.sendJoinMessages(to: slot) }
         noteCommitIntoMesh(peer: peerIdentity.fingerprint)
     }
 
@@ -11478,7 +11505,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         )
         let created = MeshDescriptor(
             meshID: UUID(),
-            name: MeshNameGenerator.generate(),
+            name: unnamedMeshName(),
             mode: isSessionOpen ? .open : .closed,
             members: [localMember],
             nameSetAt: now,
@@ -11528,25 +11555,34 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             guard let self else { return }
             for slot in committed {
                 await self.sendMeshDescriptor(to: slot)
-                await self.sendVouchList(to: slot)
+                await self.sendJoinMessages(to: slot)
             }
         }
     }
 
-    /// Expose per-slot manual-commit requests to the UI (non-UWB fallback).
+    /// Expose per-slot requests for a person's yes to the UI: no UWB to measure with, or a policy that asks
+    /// a person (``ProximityConnectionPolicy/Confirmation/byPerson(rememberedPeersSkip:)``).
     public var pendingManualCommits: [(slotID: UUID, peerName: String)] {
         slots.compactMap { slot in
-            if case .awaitingManualCommit(let peer) = slot.coordinator.state {
-                return (slot.id, peer.displayNameOrFingerprint)
-            }
-            return nil
+            Self.peerAwaitingAnAnswer(in: slot.coordinator.state).map { (slot.id, $0.displayNameOrFingerprint) }
         }
     }
 
+    /// The verified peer only a person can let in from `state`, or nil in every other state.
+    private static func peerAwaitingAnAnswer(
+        in state: ProximityCoordinator.State
+    ) -> ProximityCoordinator.PeerIdentity? {
+        switch state {
+        case .awaitingManualCommit(let peer), .awaitingUserConfirmation(let peer): peer
+        default: nil
+        }
+    }
+
+    /// The person's yes to the peer in `slotID`, at whichever gate it waits. Nothing elsewhere.
     public func commitManualProximity(slotID: UUID) {
         guard let slot = slots.first(where: { $0.id == slotID }) else { return }
         // host-pin: exempt — coordinator/channel only, no `self`, no host read
-        Task { await slot.coordinator.commitManualProximity() }
+        Task { await slot.coordinator.confirmOnScreen() }
     }
 
     // MARK: - QR verification ceremony (bitchat adoptions Increment 4)
@@ -11589,8 +11625,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     }
 
     private func manualCommitPeer(of slot: PeerSlot) -> ProximityCoordinator.PeerIdentity? {
-        if case .awaitingManualCommit(let peer) = slot.coordinator.state { return peer }
-        return nil
+        Self.peerAwaitingAnAnswer(in: slot.coordinator.state)
     }
 
     /// The peer identity to answer a ceremony envelope to. `manualCommitPeer` only sees the
@@ -11711,7 +11746,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         }
         // Mutual upgrade: a sealed, signed challenge quoting OUR live display is the scanner's
         // ceremony proof — commit this side too.
-        if case .awaitingManualCommit = slot.coordinator.state {
+        if Self.peerAwaitingAnAnswer(in: slot.coordinator.state) != nil {
             commitManualProximity(slotID: slot.id)
             ProximityAudit.log("mesh.verifyQR.displayerCommitted")
         }
@@ -11736,7 +11771,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             return
         }
         pendingQRVerifications[slot.id] = nil
-        if case .awaitingManualCommit = slot.coordinator.state {
+        if Self.peerAwaitingAnAnswer(in: slot.coordinator.state) != nil {
             commitManualProximity(slotID: slot.id)
         }
         ProximityAudit.log("mesh.verifyQR.scannerCommitted")
@@ -12393,7 +12428,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// The prompt's job is admitting a *stranger to an established mesh*. That is precisely the
     /// case a derived roster of one excludes: in a `startJoin` session `isSessionOpen` is true and
     /// the mesh mode is `.open`, so ``maySeatVerifiedPeer(signingPublicKey:)`` already seats anyone
-    /// who completes the identity introduction, and the **25 cm / 1 s dwell** that committed the
+    /// who completes the identity introduction, and the **connect hold** that committed the
     /// slot is the user's consent (`ProximityCommitDetector`: "turns physical closeness into session
     /// consent"). A closed session, a non-proximity-join session, and every third and later device
     /// keep the prompt exactly as before.
@@ -12864,6 +12899,11 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         let outgoing: any Encodable = committed
             ? encodable
             : ((encodable as? any MeshPeerNameRedactable)?.withNamesWithheld() ?? encodable)
+        // A role of a namespace that runs no mesh has no token, and nothing is signed under none.
+        guard !token.isEmpty else {
+            logSendFailure(token, stage: "token")
+            return false
+        }
         // Every failing stage is NAMED (R7) — an encode/seal/sign failure used to return `false`
         // with no trace at ~30 call sites that ignore the result.
         guard let payloadData = try? JSONEncoder().encode(outgoing) else {
@@ -13490,7 +13530,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
                 "mesh.keyRotation.selfUnwrapFailed",
                 context: ["error": String(describing: error)]
             )
-            meshError = "Couldn't start the new session key. Rejoining…"
+            meshProblem = .newKeyNotStarted
             clearEpochKeyring()
         }
     }
@@ -13587,7 +13627,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             // Excluded from this rotation — surface a non-modal warning and initiate rejoin. This
             // is the branch a removed or departed member lands in (plan §8.3), and the reason its
             // old key still opens in-flight frames for at most the predecessor grace window.
-            meshError = "You were excluded from the key rotation. Rejoining…"
+            meshProblem = .leftOutOfNewKey
             clearEpochKeyring()
             if let mesh = currentMesh {
                 sendAdmissionRequest(for: mesh)
@@ -13605,7 +13645,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
                 "mesh.keyRotation.unwrapFailed",
                 context: ["error": String(describing: error)]
             )
-            meshError = "Couldn't join the new session key. Rejoining…"
+            meshProblem = .newKeyNotOpened
             clearEpochKeyring()
             if let mesh = currentMesh {
                 sendAdmissionRequest(for: mesh)
@@ -13759,7 +13799,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///
     /// **The defect it closes.** Every channel — a first meeting and a re-dial alike — runs the
     /// coordinator's friend handshake, and that handshake parks a verified peer at a proximity gate
-    /// (`awaitingProximityCommit` / `awaitingManualCommit`) until a 25 cm dwell or a tap. For a
+    /// (`awaitingProximityCommit` / `awaitingManualCommit`) until the connect hold or a tap. For a
     /// first meeting that is the consent ceremony. For a member coming back it was a dead end: the
     /// only controls that answer the gate are the Friends tab's pre-session slot rows, which the
     /// session's camera covers, so nobody could answer it. The re-dialed slot stayed uncommitted
@@ -13868,7 +13908,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// radio, a five-minute expiry, no advertised fingerprint to check it against), it accepts a
     /// second introduction in ANY state — `.connected` included — and re-gates to it, and
     /// `commitManualProximity()` commits whatever identity it holds when it runs. So a tap on a
-    /// slot row, the QR ceremony, a 25 cm dwell or a heartbeat ratified by local ranging could seat
+    /// slot row, the QR ceremony, the connect hold or a heartbeat ratified by local ranging could seat
     /// a link as an identity the transport had proven FALSE — a stranger's replay, a member's
     /// introduction the re-seat had already refused, or a seated link re-committed as somebody
     /// else — and every frame on it was then credited to that identity (removal votes cast "as"
@@ -13957,13 +13997,13 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         }
     }
 
-    /// The verified peer a coordinator is holding at a proximity gate, or nil when it is anywhere
+    /// The verified peer a coordinator is holding at its gate, or nil when it is anywhere
     /// else — before verification, already committed, or ended.
     ///
     /// - Parameter state: One slot coordinator's state.
     static func gatedPeer(of state: ProximityCoordinator.State) -> ProximityCoordinator.PeerIdentity? {
         switch state {
-        case .awaitingProximityCommit(let peer), .awaitingManualCommit(let peer):
+        case .awaitingProximityCommit(let peer), .awaitingManualCommit(let peer), .awaitingUserConfirmation(let peer):
             return peer
         default:
             return nil
@@ -13979,7 +14019,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// moment the identity introduction verifies and arms a five-minute proximity gate in its place
     /// (in `Engine/ProximityCoordinator.swift`), which is exactly the state a provisionally
     /// admitted stranger sits in. Charging that end to `MeshLinkTable.maxReproposalsPerEndpoint`,
-    /// which is never refilled, locks a pair who keep missing the 25 cm hold out of each other for
+    /// which is never refilled, locks a pair who keep missing the connect hold out of each other for
     /// the rest of the session on the sixth try — and D-4.3 Option 1 makes that reachable far more
     /// often, because a provisional stranger is seated and then timed out exactly this way. The
     /// refund the radio makes for it is itself capped (`MeshLinkTable.maxTimeoutRefundsPerEndpoint`),
@@ -14530,7 +14570,6 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             payloadHandler: self,
             trustPolicy: trustPolicy,
             replayCache: replayCache,
-            foregroundAnchor: NoopProximityForegroundAnchor(),
             displayName: displayName,
             timeoutSeconds: 0,
             now: envelopeClock
@@ -14680,7 +14719,7 @@ extension MeshNetworkManager: MeshContinuationRaising {}
 /// out on ``roster`` and the QUIC radio lets a peer nobody has vouched for complete the signed
 /// introduction; what it gets for that is a tunnel and an uncommitted slot, not a roster seat.
 /// Membership is still decided exactly where it was before this —
-/// ``maySeatVerifiedPeer(signingPublicKey:)`` at the identity introduction, the 25 cm dwell or the
+/// ``maySeatVerifiedPeer(signingPublicKey:)`` at the identity introduction, the connect hold or the
 /// in-session QR commit, and the admission grant (auto-granted for a founding pair, a prompt for
 /// anyone else). With the session closed — whether or not a descriptor exists yet — and under a
 /// hold, the roster is the only answer and a stranger is refused before any app frame, as before.
@@ -14957,9 +14996,7 @@ extension MeshNetworkManager {
     ///   a ledger already exists, the founder admission could not be signed, or the context could not
     ///   be sealed — each of which leaves the device exactly where it was.
     public func armFounderLedgerForHarness() -> Bool {
-        guard ProximityNamespaceGate.mayStart(
-            identityIsOfNamespace: identityIsOfNamespace, event: "mesh.identity.namespaceMismatch"
-        ), let mesh = currentMesh, membershipVerifier == nil else { return false }
+        guard mayStartMesh(), let mesh = currentMesh, membershipVerifier == nil else { return false }
         let founder = MeshMember(
             fingerprint: identity.localFingerprint,
             displayName: displayName,

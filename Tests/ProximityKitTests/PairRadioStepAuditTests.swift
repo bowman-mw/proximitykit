@@ -23,7 +23,7 @@ import Testing
     /// A radio under an audit area of this suite's own, started with its framework objects suppressed.
     private func makeRadio(area: String) throws -> NetworkPairSession {
         let profile = ProximityPairProfile(
-            auditArea: area, radio: ProximityNamespace.packageTest.family.radios.pair, advertisementMode: "pair")
+            auditArea: area, radio: ProximityNamespace.packageTest.family.radios.pair, advertisementMode: "pair", policy: .packagePair)
         let radio = NetworkPairSession(namespace: .packageTest, profile: profile)
         try radio.runWithoutRadiosForTesting()
         return radio

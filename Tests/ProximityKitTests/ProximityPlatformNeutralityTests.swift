@@ -55,8 +55,7 @@
 //      door in FernletSocial, which Fernlet's `ProximityPlatformBoundaryTests` holds to the same rule.
 //
 // The first three rules are exact both ways: a new use fails, and a use that goes away fails too,
-// until its row is deleted. Every row is permanent: `ProtectedSidecar.swift`'s guarded UIKit import
-// (the protected-data retry, compiled only where UIKit is) and the NearbyInteraction provider's file,
+// until its row is deleted. One row is left, permanent: the NearbyInteraction provider's file,
 // guarded whole by `#if os(iOS)`. There is no device-name row, no directory row and no host-fact
 // default. The wall landed at plan step A0.6.0 as a ratchet over the tree before anything moved, with
 // seven seam rows, a device-name row, a directory row and a host-fact default, and each transient row
@@ -192,9 +191,9 @@ import Testing
         "Dispatch", "Compression", "simd"
     ]
 
-    /// Every platform module a ProximityKit file imports, exactly, and both rows are permanent:
-    /// `ProtectedSidecar`'s protected-data retry, which observes UIKit's protected-data notification and
-    /// compiles out without it; and the NearbyInteraction provider, `NIRangingSession`, its whole file
+    /// Every platform module a ProximityKit file imports, exactly, and the one row is permanent (the
+    /// second, a file store's UIKit import, left for Fernlet with its file at 0.5.0):
+    /// the NearbyInteraction provider, `NIRangingSession`, its whole file
     /// under `#if os(iOS)` since A0.6.3 (NearbyInteraction's module ships in the macOS SDK with every
     /// type it declares unavailable there, so `canImport` would not keep it out of a macOS build). No
     /// transient row is left: the coordinator's, the mesh manager's and the recipe-share manager's
@@ -202,8 +201,6 @@ import Testing
     /// `UIDevice`, at A0.6.2, and the Live Activity reaper's ActivityKit, with the reaper, which is the
     /// app's, at A0.6.4.
     static let seamRows: [SeamRow] = [
-        SeamRow(path: "HeartSharing/ProtectedSidecar.swift", module: "UIKit",
-                guarded: .partial("canImport(UIKit)"), exit: nil),
         SeamRow(path: "Ranging/NIRangingSession.swift", module: "NearbyInteraction",
                 guarded: .wholeFile("os(iOS)"), exit: nil)
     ]
@@ -277,11 +274,11 @@ import Testing
     /// The facts only a host may state, which no `ProximityHost` extension in ProximityKit may default:
     /// the requirements `ProximityHost.swift` says are never defaulted (the namespace, the install
     /// binding, the trust policy, the identity, the routed rows and, since plan steps A0.6.2, A0.6.3 and
-    /// A0.6.6, the fallback name, the ranging provider and the storage root).
+    /// A0.6.6, the fallback name, the ranging provider and the storage root; and since 0.5.0 the tap rule).
     static let hostFacts: Set<String> = [
         "proximityNamespace", "proximityInstallBinding", "makeProximityTrustPolicy", "makeProximityIdentity",
         "meshRoutedTypeEntries", "proximityFallbackDisplayName", "makeProximityRangingProvider",
-        "proximitySupportDirectory"
+        "proximitySupportDirectory", "proximityMesh"
     ]
 
     /// Every host fact ProximityKit still defaults, exactly: none since plan step A0.6.6, when the
@@ -657,17 +654,22 @@ import Testing
         pairDoor
     ]
 
-    /// The pair session's door, which ranges nobody.
+    /// The pair session's door, which ranges only where its policy measures.
     static let pairDoor =
         Door(path: "Sources/ProximityKit/PairSession/ProximityPairSession.swift",
              signature: "private func handleChannelReady(")
 
-    /// The argument the pair session's door builds its coordinator's provider with.
-    static let pairRangingArgument = "ranging: NoopRangingProvider()"
+    /// The argument the pair session's door builds its coordinator's provider with: its host's, where its
+    /// profile lets a peer in by closeness, and none where it does not.
+    static let pairRangingArgument =
+        "ranging: profile.policy.hold == nil ? NoopRangingProvider() : store.makeProximityRangingProvider()"
 
     /// The argument every other door builds its coordinator's provider with: its host's answer, asked
     /// once per connection.
     static let hostRangingArgument = "ranging: store.makeProximityRangingProvider()"
+
+    /// The one policy each door may begin its coordinator under: the host's for the mesh, the profile's for a pair.
+    static let policySources = ["let policy = settings.policy", "let policy = profile.policy"]
 
     /// The providers no door may name: a door that builds one has made its host's decision for it.
     static let doorProviderNeedles: [Needle] = [
@@ -675,9 +677,10 @@ import Testing
     ]
 
     /// **W5.** Every channel-ready door in ProximityKit but the pair session's asks its host for each
-    /// connection's ranging provider, and the pair session's ranges nobody: each door's brace-matched body (``bracedBody(after:in:)``; comments dropped, literals
+    /// connection's ranging provider, and the pair session's does only where its policy measures: each door's brace-matched body (``bracedBody(after:in:)``; comments dropped, literals
     /// emptied) passes ``hostRangingArgument`` exactly once and names none of ``doorProviderNeedles``, the pair door
-    /// passes ``pairRangingArgument`` exactly once and names no provider besides,
+    /// passes ``pairRangingArgument`` exactly once and names no provider besides, both pass
+    /// begin under their own one of ``policySources``,
     /// and `NIRangingSession` is named in ProximityKit code only in its own file. Whether a connection
     /// ranges is its host's decision (a host on macOS cannot build NearbyInteraction's types at all, and
     /// one may want no ranging), so a door, or any other ProximityKit file, that builds the
@@ -689,10 +692,11 @@ import Testing
             let body = try #require(Self.bracedBody(after: door.signature, in: code),
                                     "\(door.path) no longer declares `\(door.signature)`")
             let isPairDoor = door.path == Self.pairDoor.path
+            #expect(Self.policySources.filter(body.contains) == [Self.policySources[isPairDoor ? 1 : 0]],
+                    "\(door.path)'s door begins under another policy than its own")
             let argument = isPairDoor ? Self.pairRangingArgument : Self.hostRangingArgument
             let asks = body.components(separatedBy: argument).count - 1
             #expect(asks == 1, "\(door.path)'s door passes `\(argument)` \(asks) times")
-            #expect(!isPairDoor || !body.contains("makeProximityRangingProvider"), "the pair door asks its host for ranging")
             // R2: bounded by the three needles.
             for needle in Self.doorProviderNeedles {
                 let expected = isPairDoor && needle.token == "NoopRangingProvider" ? 1 : 0

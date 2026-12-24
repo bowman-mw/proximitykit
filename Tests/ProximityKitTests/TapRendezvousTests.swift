@@ -15,12 +15,21 @@ import Testing
 // MARK: - Support
 
 /// The profile every cell uses: the package namespace's pair row under its own `tap` mode.
-private let tapProfile = ProximityTapRendezvousProfile(
-    pair: ProximityPairProfile(
-        auditArea: "tapTest", radio: ProximityNamespace.packageTest.family.radios.pair, advertisementMode: "tap"),
-    cardSignature: .featureSignature("pktest.feature.tap-card.v1", framing: .lengthPrefixed),
-    sealSalt: .featureKeyDerivationSalt("pktest.feature.tap-seal.v1")
-)
+private let tapProfile = rendezvousProfile(.packageMesh)
+
+/// That profile under another policy.
+private func rendezvousProfile(_ policy: ProximityConnectionPolicy) -> ProximityTapRendezvousProfile {
+    ProximityTapRendezvousProfile(
+        pair: ProximityPairProfile(
+            auditArea: "tapTest", radio: ProximityNamespace.packageTest.family.radios.pair, advertisementMode: "tap",
+            policy: policy),
+        cardSignature: .featureSignature("pktest.feature.tap-card.v1", framing: .lengthPrefixed),
+        sealSalt: .featureKeyDerivationSalt("pktest.feature.tap-seal.v1"),
+        questionSeconds: 120, closeDistanceMeters: 3)
+}
+
+/// The connect hold every link here taps on, unless its cell hands it another.
+private let tapConnect = ProximityTapHold.packageTest
 
 /// A person's long-term identity, in memory, with a count of how often it signed.
 @MainActor
@@ -68,9 +77,9 @@ private struct LinkPair {
     var outputsA: [TapRendezvousLinkOutput] = []
     var outputsB: [TapRendezvousLinkOutput] = []
 
-    init() {
-        a = TapRendezvousLink(secrets: .fresh(), profile: tapProfile)
-        b = TapRendezvousLink(secrets: .fresh(), profile: tapProfile)
+    init(connectA: ProximityTapHold = tapConnect, connectB: ProximityTapHold = tapConnect) {
+        a = TapRendezvousLink(secrets: .fresh(), profile: tapProfile, connect: connectA)
+        b = TapRendezvousLink(secrets: .fresh(), profile: tapProfile, connect: connectB)
     }
 
     /// Delivers every `.send` in `outputs` to the other side, and on, until nothing is left in flight.
@@ -179,6 +188,38 @@ struct TapRendezvousLinkTests {
         #expect(!taps(at: 0.26, for: 3.0))
     }
 
+    /// **Two apps with different rules: each phone measures its own whole hold, so both must be met.** The wider
+    /// phone taps alone and reveals itself; nobody is asked anything until the narrower, longer hold is met too.
+    /// What crosses before the tap is a ranging token alone: no distance, no hold.
+    @Test func twoPhonesWithDifferentRulesNeedBothMet() {
+        var pair = LinkPair(
+            connectA: ProximityTapHold(distanceMeters: 0.4, seconds: 0.5),
+            connectB: ProximityTapHold(distanceMeters: 0.1, seconds: 1.5))
+        pair.greetAndRange()
+        let start = Date(timeIntervalSince1970: 1_000)
+        /// Both phones read `meters` every tenth of a second over `steps`.
+        func hold(_ meters: Double, _ steps: Range<Int>) {
+            for step in steps {
+                let at = start.addingTimeInterval(Double(step) / 10)
+                pair.pump(pair.a.distance(meters, at: at) { ("Rae", Data()) }, fromA: true)
+                pair.pump(pair.b.distance(meters, at: at) { ("Sam", Data()) }, fromA: false)
+            }
+        }
+        func asked(_ outputs: [TapRendezvousLinkOutput]) -> Bool {
+            outputs.contains { if case .ask = $0 { true } else { false } }
+        }
+        #expect(pair.opened(fromA: true) == [
+            TapRendezvousMessage(kind: .range, sequence: 1, rangingToken: Data("token-a".utf8))
+        ])
+        hold(0.3, 0..<30)
+        #expect(pair.outputsA.contains(.tapped) && !pair.outputsB.contains(.tapped))
+        #expect(!asked(pair.outputsA) && !asked(pair.outputsB), "one phone's rule asked for both")
+        hold(0.05, 30..<45)
+        #expect(!pair.outputsB.contains(.tapped), "1.4 seconds met a hold of 1.5")
+        hold(0.05, 45..<47)
+        #expect(pair.outputsB.contains(.tapped) && asked(pair.outputsA) && asked(pair.outputsB))
+    }
+
     @Test func notNowSendsNoCardAndSignsNothing() {
         let rae = Person("Rae Okafor"), sam = Person("Sam Delacroix")
         var pair = LinkPair()
@@ -206,10 +247,10 @@ struct TapRendezvousLinkTests {
     }
 
     @Test func aRelayThatSwapsTheHellosReadsNothing() {
-        var a = TapRendezvousLink(secrets: .fresh(), profile: tapProfile)
-        var b = TapRendezvousLink(secrets: .fresh(), profile: tapProfile)
-        var relayToA = TapRendezvousLink(secrets: .fresh(), profile: tapProfile)
-        var relayToB = TapRendezvousLink(secrets: .fresh(), profile: tapProfile)
+        var a = TapRendezvousLink(secrets: .fresh(), profile: tapProfile, connect: tapConnect)
+        var b = TapRendezvousLink(secrets: .fresh(), profile: tapProfile, connect: tapConnect)
+        var relayToA = TapRendezvousLink(secrets: .fresh(), profile: tapProfile, connect: tapConnect)
+        var relayToB = TapRendezvousLink(secrets: .fresh(), profile: tapProfile, connect: tapConnect)
         guard case .send(let helloA) = a.begin().first, case .send(let helloRA) = relayToA.begin().first,
               case .send(let helloRB) = relayToB.begin().first else { Issue.record("no hello"); return }
         _ = a.receive(helloRA)
@@ -223,7 +264,7 @@ struct TapRendezvousLinkTests {
     }
 
     @Test func aReflectedHelloIsRefused() {
-        var a = TapRendezvousLink(secrets: .fresh(), profile: tapProfile)
+        var a = TapRendezvousLink(secrets: .fresh(), profile: tapProfile, connect: tapConnect)
         guard case .send(let hello) = a.begin().first else { Issue.record("no hello"); return }
         #expect(a.receive(hello) == [.end(.refused("a second, malformed or reflected hello"))])
     }
@@ -333,9 +374,15 @@ struct TapRendezvousRotationTests {
 
     @Test func theRotationIsAtMostPresencesEpochAndASlowQuestionCannotHoldItForever() {
         #expect(TapRendezvousFormat.rotationInterval <= 900)
-        #expect(ProximityTapRendezvous.questionTimeout < TapRendezvousFormat.rotationInterval)
-        #expect(TapRendezvousFormat.closeDistanceMeters == 3.0 && TapRendezvousFormat.tapDistanceMeters == 0.25)
-        #expect(TapRendezvousFormat.tapDwellSeconds == 1.0)
+        #expect(ProximityTapRendezvousProfile.questionSecondsRange.upperBound < TapRendezvousFormat.rotationInterval)
+        #expect(ProximityTapRendezvousProfile.closeDistanceRange.lowerBound >= ProximityTapHold.maximumDistanceMeters)
+        func kept(_ seconds: TimeInterval, _ meters: Double) -> [Double] {
+            let profile = ProximityTapRendezvousProfile(
+                pair: tapProfile.pair, cardSignature: tapProfile.cardSignature, sealSalt: tapProfile.sealSalt,
+                questionSeconds: seconds, closeDistanceMeters: meters)
+            return [profile.questionSeconds, profile.closeDistanceMeters]
+        }
+        #expect(kept(120, 3) == [120, 3] && kept(1, 0.2) == [15, 1] && kept(900, 50) == [300, 10] && kept(.nan, .nan) == [15, 1])
     }
 
     @Test func aStoppedRendezvousForgetsEverything() {
@@ -496,10 +543,10 @@ struct TapRendezvousStepAuditTests {
         var date = Date(timeIntervalSince1970: 1_000)
         private(set) var engine: ProximityTapRendezvous!
 
-        init(hardware: Bool = true) {
+        init(hardware: Bool = true, policy: ProximityConnectionPolicy = .packageMesh) {
             ranging = MockRangingProvider(isHardwareSupported: hardware)
             engine = ProximityTapRendezvous(
-                host: host, profile: tapProfile, makeRadio: { [radio] in radio },
+                host: host, profile: rendezvousProfile(policy), makeRadio: { [radio] in radio },
                 makeRanging: { [unowned self] in
                     ranging = MockRangingProvider(isHardwareSupported: hardware)
                     return ranging
@@ -525,7 +572,7 @@ struct TapRendezvousStepAuditTests {
 
         /// The other phone's hello and its sealed ranging token, as its own link writes them.
         func peerGreetsAndRanges(on channel: NetworkPeerChannel) throws {
-            var peer = TapRendezvousLink(secrets: .fresh(), profile: tapProfile)
+            var peer = TapRendezvousLink(secrets: .fresh(), profile: tapProfile, connect: tapConnect)
             var frames: [Data] = []
             for case .send(let bytes) in peer.begin() { frames.append(bytes) }
             _ = peer.receive(try TapRendezvousEnvelope.hello(engine.secrets.hello).encoded())
@@ -595,6 +642,44 @@ struct TapRendezvousStepAuditTests {
                 for secret in secrets { #expect(!value.contains(secret), "\(line.event) carries \(secret)") }
             }
         }
+        bench.engine.stop()
+    }
+
+    /// A rendezvous whose policy has no hold could never be tapped, so it never starts and says why.
+    @Test func aRendezvousWithoutAHoldNeverStarts() {
+        // R2: the two confirmations without a hold.
+        for policy in [ProximityConnectionPolicy.packagePair, .packageCoach] {
+            let bench = Bench(policy: policy)
+            bench.capture.marking { bench.engine.start() }
+            #expect(!bench.engine.isRunning && bench.events == ["profile.hasNoHold"], "\(bench.events)")
+        }
+    }
+
+    /// The engine taps on the hold of its profile's policy.
+    @Test func aLinkTapsOnItsProfilesHold() async throws {
+        let hold = ProximityTapHold(distanceMeters: 0.1, seconds: 1.5)
+        let bench = Bench(policy: .packageMesh(holding: hold))
+        var taps = 0
+        bench.engine.onTap = { taps += 1 }
+        let channel = bench.connect(bench.sight("!1"))
+        try await bench.wait(for: "ranging.tokenReady")
+        try bench.peerGreetsAndRanges(on: channel)
+        try await bench.wait(for: "ranging.started")
+
+        /// One reading, `seconds` on, and the main-actor hop it crosses waited out by the rings it moves.
+        func read(_ meters: Double, after seconds: Double) async throws {
+            bench.date = bench.date.addingTimeInterval(seconds)
+            bench.ranging.simulateDistance(meters)
+            let strength = 1 - meters / tapProfile.closeDistanceMeters
+            for _ in 0..<400 where bench.engine.closeness != strength { try await Task.sleep(for: .milliseconds(5)) }
+            try #require(bench.engine.closeness == strength, "the reading at \(meters) m was not taken")
+        }
+        for step in 0..<6 { try await read(0.2 + Double(step) / 1_000, after: 0.5) }
+        #expect(taps == 0, "20 cm tapped for an app that asks for 10")
+        for step in 0..<3 { try await read(0.05 + Double(step) / 1_000, after: 0.6) }
+        #expect(taps == 0, "1.2 seconds were a hold of 1.5")
+        try await read(0.054, after: 0.6)
+        #expect(taps == 1, "\(taps) taps")
         bench.engine.stop()
     }
 
@@ -772,7 +857,7 @@ struct TapRendezvousWaitingTests {
         engine.withdraw()
         engine.sweep()
         #expect(engine.isRunning && engine.question == nil && !engine.isWaitingForPeer)
-        #expect(ProximityTapRendezvous.questionTimeout <= 120)
+        #expect(tapProfile.questionSeconds <= 120)
         engine.stop()
     }
 }

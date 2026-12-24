@@ -225,9 +225,9 @@ public nonisolated struct MeshRoutedReentryReport: Equatable, Sendable {
     /// How many of this device's own recipient receipts the retry list filed.
     public let acksFiled: Int
 
-    /// How many heart-stage items are still awaiting a foreground ledger judgement. A **counted**
+    /// How many judged small items are still awaiting a foreground ledger judgement. A **counted**
     /// number, not an enforcement claim: P6 owns the unwrap and the ledger commit.
-    public let heartsPending: Int
+    public let smallItemsPending: Int
 
     /// Builds a report.
     ///
@@ -237,21 +237,21 @@ public nonisolated struct MeshRoutedReentryReport: Equatable, Sendable {
     ///   - committedCustodyCount: Items handed to the durable custody commit.
     ///   - sweptPeerCount: Peers whose suppressed sweep was spent.
     ///   - acksFiled: Own recipient receipts filed.
-    ///   - heartsPending: Heart-stage items still awaiting a judgement.
+    ///   - smallItemsPending: Judged small items still awaiting a judgement.
     public init(
         legs: MeshRoutedAccessEdge,
         restoredSession: Bool,
         committedCustodyCount: Int,
         sweptPeerCount: Int,
         acksFiled: Int,
-        heartsPending: Int
+        smallItemsPending: Int
     ) {
         self.legs = legs
         self.restoredSession = restoredSession
         self.committedCustodyCount = committedCustodyCount
         self.sweptPeerCount = sweptPeerCount
         self.acksFiled = acksFiled
-        self.heartsPending = heartsPending
+        self.smallItemsPending = smallItemsPending
     }
 }
 

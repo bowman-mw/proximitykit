@@ -4,20 +4,33 @@
 # I1 its format, I2 its row count, I4 each suite's home, I7 each row's declared tests and their sum. In the package's
 # own repository, CI's test-count floor (Scripts/test-count-floor.py) reads it: the floor is at least the cells' sum
 # and the suite count its rows', and in each xcodebuild lane's result bundle every suite named here runs at least one
-# case and no other suite runs.
+# case and no other suite runs. HostedSessionConnectionTests, whose cells open real connections, runs in a CI job of its
+# own: each job is held to its share of these rows, and `swift test` with no filter runs them all.
 # Columns, tab-separated: suite (the type Swift Testing reports); file (relative to the test target's folder);
 # cells (the suite's @Test attributes, summed over every file of the folder, an extension's included; a
 # parameterized test is one). Rows sorted by suite. A suite added, moved, renamed or deleted edits its row, and the
 # suite's measured row count and declared-test sum, in the same commit.
 suite	file	cells
 ClockDifferenceTests	ClockDifferenceTests.swift	5
-CrossVersionFixtureTests	CrossVersionFixtureTests.swift	33
+ConnectionPolicyTests	ConnectionPolicyTests.swift	15
+CrossVersionFixtureTests	CrossVersionFixtureTests.swift	32
 EphemeralMeshTLSIdentityTests	NetworkMeshTransportTests.swift	5
 ExampleNamespaceTests	ExampleNamespaceTests.swift	5
 FakePeerTransportTests	PeerTransportNeutralityTests.swift	10
 FernletFeatureGoldenTests	FernletFeatureGoldenTests.swift	2
+HostedFilePiecesTests	HostedFilePiecesTests.swift	7
+HostedJoinTests	HostedJoinTests.swift	7
+HostedListingTests	HostedListingTests.swift	6
+HostedLockedFileTests	HostedLockedFileTests.swift	13
+HostedPairTransferTests	HostedSessionRuleTests.swift	9
+HostedSealTests	HostedJoinTests.swift	5
+HostedSessionAttackTests	HostedSessionAttackTests.swift	18
+HostedSessionConnectionTests	HostedSessionConnectionTests.swift	6
+HostedSessionPublicAPITests	HostedSessionPublicAPITests.swift	1
+HostedSessionRuleTests	HostedSessionRuleTests.swift	19
 IdentityProvisioningReadTests	IdentityProvisioningReadTests.swift	1
 IdentityServiceTests	IdentityServiceTests.swift	16
+JoinMessageTests	JoinMessageTests.swift	3
 LastMemberPhotoReviewSourceWallTests	MeshLastMemberPhotoReviewTests.swift	1
 LocalizationBoundaryTests	LocalizationBoundaryTests.swift	16
 MeshChannelIntroductionTests	NetworkMeshTransportTests.swift	22
@@ -33,7 +46,7 @@ MeshDerivedRosterTests	MeshMembershipRecordsTests.swift	9
 MeshDialPolicyManagerTests	MeshDialPolicyTests.swift	6
 MeshDialPreferenceTests	NetworkMeshTransportTests.swift	3
 MeshDialProofTests	MeshDialProofTests.swift	6
-MeshDistanceCostTests	MeshDistanceCostTests.swift	4
+MeshDistanceCostTests	MeshDistanceCostTests.swift	8
 MeshEpochAcceptanceTests	MeshEpochModelTests.swift	4
 MeshEpochGraceTests	MeshRotationTriggerTests.swift	1
 MeshEpochKeyringTests	MeshEpochModelTests.swift	5
@@ -114,7 +127,7 @@ MeshRoutedStoreLoadTests	MeshRoutedStoreTests.swift	14
 MeshRoutedSweepTests	MeshRoutedCapacityTests.swift	6
 MeshRoutedVocabularyTests	MeshRoutedStoreTests.swift	6
 MeshSessionCeilingTests	MeshSessionStateMachineTests.swift	7
-MeshSessionFollowupsTests	MeshSessionFollowupsTests.swift	6
+MeshSessionFollowupsTests	MeshSessionFollowupsTests.swift	9
 MeshSessionIDClaimTests	MeshSessionIDClaimTests.swift	7
 MeshSessionRestoreMappingTests	MeshSessionStateMachineTests.swift	6
 MeshSessionStateMachineTests	MeshSessionStateMachineTests.swift	14
@@ -124,7 +137,8 @@ MeshStrangerDoorTests	TapRendezvousTests.swift	2
 MeshTransferStreamTableTests	NetworkMeshTransportTests.swift	19
 MeshTunnelConvergenceTests	NetworkMeshTransportTests.swift	11
 MeshTunnelEndReasonTests	NetworkMeshTransportTests.swift	3
-NearbyRangingSessionTests	NearbyRangingSessionTests.swift	9
+MeshlessNamespaceTests	MeshlessNamespaceTests.swift	6
+NearbyRangingSessionTests	NearbyRangingSessionTests.swift	10
 NetworkMeshSessionTests	NetworkMeshTransportTests.swift	15
 NetworkMeshWireTests	NetworkMeshTransportTests.swift	6
 ObservationLoopLifecycleTests	MemoryLifecycleTests.swift	3
@@ -158,9 +172,10 @@ RecipeShareTransferTests	RecipeShareTransferTests.swift	2
 ReplayCacheTests	ReplayCacheTests.swift	1
 RoutedShareRefusalCopyTests	RoutedShareRefusalCopyTests.swift	1
 SessionMessageTests	SessionMessageTests.swift	1
-TapRendezvousLinkTests	TapRendezvousTests.swift	7
+SmallItemTests	SmallItemTests.swift	4
+TapRendezvousLinkTests	TapRendezvousTests.swift	8
 TapRendezvousRelinkTests	TapRendezvousTests.swift	7
 TapRendezvousRotationTests	TapRendezvousTests.swift	3
-TapRendezvousStepAuditTests	TapRendezvousTests.swift	7
+TapRendezvousStepAuditTests	TapRendezvousTests.swift	9
 TapRendezvousWaitingTests	TapRendezvousTests.swift	1
 TransportNeutralityBoundaryTests	TransportNeutralityBoundaryTests.swift	3

@@ -73,7 +73,7 @@ nonisolated struct MeshSessionSealRefusal: Error, Equatable, Sendable {
 /// and nothing written.
 ///
 /// Deliberately coarse on the read side: any file read error is a deferral, never "absent". That
-/// asymmetry is the same one `ProtectedSidecar` documents — a `.completeFileProtection…` file
+/// asymmetry matters because a `.completeFileProtection…` file
 /// touched while the device is locked reads as an error, and treating an error as emptiness is how
 /// a store overwrites its own data.
 nonisolated struct MeshSessionDeferral: Equatable, Sendable {

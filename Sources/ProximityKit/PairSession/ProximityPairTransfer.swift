@@ -55,7 +55,7 @@ nonisolated enum ProximityPairDiscoveryGate {
         }
     }
 
-    /// The five things that happen to the recipe radio's discovery.
+    /// The five things that happen to the pair radio's discovery.
     enum Event: Equatable, Sendable {
 
         /// A connection record was just added (`registerConnection`), for either role.
@@ -285,7 +285,7 @@ nonisolated struct ProximityPairTransfer: Equatable, Sendable {
     /// recipe at ~693 KiB on the wire after base64 — sit on the same side of the floor either way.
     ///
     /// Projected rather than acted on. Pass 1 moves no bytes; the projection is what tells pass 2
-    /// that a recipe radio needs a per-transfer-stream acceptor, which the presence radio
+    /// that a pair radio needs a per-transfer-stream acceptor, which the presence radio
     /// deliberately has none of.
     var route: MeshTransferRoute? {
         guard wireByteCount > 0 else { return nil }

@@ -49,8 +49,8 @@ public nonisolated enum MeshRoutedAckStage: String, CaseIterable, Equatable, Sen
     ///
     /// The ACK RECORD is still what must be durable (plan §3.6): nothing is acknowledged before the
     /// index write recording it returned, so "immediate" is about the CONTENT condition being empty,
-    /// never about skipping the write. Reserved in increment 1 — no control type is registered
-    /// (see ``ProximityNamespace/RoutedTypes/control``).
+    /// never about skipping the write. No row of Fernlet's uses it: its control
+    /// type is one of its namespace's ``ProximityNamespace/RoutedTypes/reserved`` tokens.
     case immediate
     /// Final when this device durably holds the item's complete ciphertext — photos and text.
     ///
@@ -192,9 +192,9 @@ nonisolated enum MeshRoutedAckShortfall: Equatable, Sendable {
     case itemIncomplete(received: Int, expected: Int)
     /// Complete, but no durable custody commit stands — including one a repair undid.
     case custodyNotCommitted
-    /// A heart with no ledger judgement: no evidence was offered, or its legs did not hold.
+    /// A judged item with no judgement: no evidence was offered, or its legs did not hold.
     case ledgerJudgementMissing
-    /// The heart evidence names a different gift than this item.
+    /// The evidence names a different item than this one.
     case evidenceForAnotherItem
 
     /// Frozen English for the diagnostic surface. Never shown as user copy.
@@ -205,9 +205,9 @@ nonisolated enum MeshRoutedAckShortfall: Equatable, Sendable {
         case .custodyNotCommitted:
             return "No durable custody commit stands for the item."
         case .ledgerJudgementMissing:
-            return "The heart ledger has no durable judgement for this gift."
+            return "The judge has no durable judgement for this item."
         case .evidenceForAnotherItem:
-            return "The heart evidence names a different gift than this item."
+            return "The evidence names a different item than this one."
         }
     }
 }

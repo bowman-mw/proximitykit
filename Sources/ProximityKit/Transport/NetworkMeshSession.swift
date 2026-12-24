@@ -282,7 +282,7 @@ final class NetworkPeerChannel: ProximityPeerChannel {
 /// answers from the same posture its invitation gate has always answered from. Provisional means a
 /// tunnel and nothing more: the peer arrives at the owner as a channel, exactly as a
 /// MultipeerConnectivity peer did, and it becomes a *member* only at the three doors above this
-/// radio — the seat check at the identity introduction, the 25 cm dwell or the QR commit, and the
+/// radio — the seat check at the identity introduction, the connect hold or the QR commit, and the
 /// admission grant. The signature is still required of it, so its key is proven-held before any app
 /// frame, which is more than the retired MC radio ever asked of the same peer. Plan §7.2's "reject before any app frame … non-roster
 /// member" bullet is amended by this, and only by this: a non-roster peer may reach a *tunnel*,
@@ -610,14 +610,17 @@ final class NetworkMeshSession: NetworkChannelHost {
     ///
     /// - Parameter namespace: The host's protocol identity, as its manager holds it.
     init(namespace: ProximityNamespace) {
-        serviceType = namespace.family.radios.mesh.serviceType
-        alpn = namespace.family.radios.mesh.alpn
-        heartbeatDatagram = namespace.family.radios.meshHeartbeat
+        // Empty without a mesh, and `start` then refuses before it reads one.
+        serviceType = namespace.family.radios.mesh?.serviceType ?? ""
+        alpn = namespace.family.radios.mesh?.alpn ?? ""
+        heartbeatDatagram = namespace.family.radios.meshHeartbeat ?? Data()
         tlsExporterLabel = namespace.family.purposes.keyDerivation.meshTLSExporterV1
         purposes = namespace.family.purposes
         instanceNamePrefix = namespace.family.radios.meshInstanceNamePrefix
         tlsCommonName = namespace.family.radios.tlsCommonName
-        namespaceSoundness = namespace.soundness
+        // A sound namespace that runs no mesh is still nothing this radio may start under.
+        namespaceSoundness = namespace.family.hasMesh || namespace.soundness != .sound
+            ? namespace.soundness : .unsound([.incompleteMesh(field: "family.radios.mesh")])
         instanceName = MeshLinkAdvertisement.randomInstanceName(prefix: instanceNamePrefix)
         logger = Logger(subsystem: namespace.installation.logSubsystem, category: "proximity.transport.quic")
     }
@@ -648,7 +651,8 @@ final class NetworkMeshSession: NetworkChannelHost {
     ///
     /// Refuses first, under an unsound namespace (``namespaceSoundness``): it throws
     /// ``ProximityNamespaceError`` and audits `mesh.quic.namespaceUnsound` (at `start`) before it
-    /// mints, listens or advertises anything.
+    /// mints, listens or advertises anything. So does a namespace that runs no mesh, which its manager
+    /// has refused already.
     func start(discoveryInfo: [String: String]) throws {
         try ProximityNamespaceGate.refuseUnsound(
             namespaceSoundness, event: "mesh.quic.namespaceUnsound", at: .start)
@@ -1345,7 +1349,7 @@ nonisolated enum ProximityQUICParameters {
     /// back as 1, then 0, after its first two connections, each closed and ended before the next dial;
     /// the third and fourth were never handed over, and the third's dialer, watched for 30 s, never
     /// became ready and never failed. With no limit every dial was handed over. Until 0.1.1 each
-    /// radio set a finite one here (the mesh `MeshLinkTable.maxConcurrentLinks`, 8; the recipe radio
+    /// radio set a finite one here (the mesh `MeshLinkTable.maxConcurrentLinks`, 8; the pair radio
     /// its one tunnel plus its two pending places, 3; presence its four tunnels), so each went deaf
     /// after that many inbound connections since its listener was last built (refused, failed and
     /// ended ones included) until a start, resume, republish or epoch boundary built it again.

@@ -163,7 +163,7 @@ private enum PackageTestLiterals {
     static func meshToken(_ name: String) -> String { "pktest.mesh.\(name).v1" }
 
     /// The payload vocabulary: three session messages; the payload rules over those three, three
-    /// features' tokens and the thirty mesh messages, the notes, the sketches and the two verify
+    /// features' tokens and the twenty-nine mesh messages, the notes, the sketches and the two verify
     /// messages arriving sealed; three capabilities, the notes assumed for a legacy peer; the four
     /// record kinds; the four routed types; and the mesh messages.
     static let vocabulary = ProximityNamespace.Vocabulary(
@@ -187,8 +187,8 @@ private enum PackageTestLiterals {
             admission: "pktest.member.joined.v1", departure: "pktest.member.left.v1",
             removal: "pktest.member.removed.v1", termination: "pktest.group.ended.v1"),
         routedTypes: ProximityNamespace.RoutedTypes(
-            photo: "pktest.routed.picture.v1", tempMessage: "pktest.routed.note.v1",
-            heart: "pktest.routed.wave.v1", control: "pktest.routed.control.v1"),
+            tokens: ["pktest.routed.picture.v1", "pktest.routed.note.v1", "pktest.routed.wave.v1"],
+            reserved: ["pktest.routed.control.v1"]),
         mesh: .spelled(meshToken)
     )
 }

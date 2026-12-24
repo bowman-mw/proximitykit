@@ -23,7 +23,7 @@ nonisolated extension ProximityNamespace {
         public let keychain: Keychain
         /// The installation folder's name and the two mesh stores' on-disk names.
         public let storage: Storage
-        /// The `os.Logger` subsystem the three radios log under. Never on the wire.
+        /// The `os.Logger` subsystem the radios log under. Never on the wire.
         public let logSubsystem: String
         /// How this app shows a display name a peer supplied: the cap and the floor.
         public let peerNames: PeerNames
@@ -105,10 +105,13 @@ nonisolated extension ProximityNamespace {
 
         /// The device identity's rows.
         public let identity: IdentityRows
-        /// The row of the key that seals the mesh-session context file.
+        /// The row of the key that seals the mesh-session context file. For an app that runs no mesh it is a name
+        /// made from the identity's service, and nothing is ever kept under it.
         public let meshSessionSealKey: Row
-        /// The row of the key that seals the routed store.
+        /// The row of the key that seals the routed store; for an app that runs no mesh, as above.
         public let meshRoutedSealKey: Row
+        /// Whether the host named the two mesh rows itself, which a family with a mesh requires.
+        let statesMesh: Bool
 
         /// Names the identity's and the two mesh seal keys' keychain rows.
         ///
@@ -120,6 +123,18 @@ nonisolated extension ProximityNamespace {
             self.identity = identity
             self.meshSessionSealKey = meshSessionSealKey
             self.meshRoutedSealKey = meshRoutedSealKey
+            self.statesMesh = true
+        }
+
+        /// Names the keychain rows of an app that runs no mesh: the identity's alone. A family with a mesh is
+        /// refused with it (``ProximityNamespace/Violation/incompleteMesh(field:)``).
+        ///
+        /// - Parameter identity: The device identity's rows.
+        public init(identity: IdentityRows) {
+            self.identity = identity
+            self.meshSessionSealKey = Row(service: identity.service + ".unused-mesh-session", account: "unused")
+            self.meshRoutedSealKey = Row(service: identity.service + ".unused-mesh-routed", account: "unused")
+            self.statesMesh = false
         }
     }
 
@@ -141,12 +156,15 @@ nonisolated extension ProximityNamespace {
         /// (``ProximityNamespace/installationCollisions(with:)``), so two apps keep apart under one
         /// shared base.
         public let directoryName: String
-        /// The sealed mesh-session context file.
+        /// The sealed mesh-session context file. For an app that runs no mesh, this and the two names below are
+        /// fixed ones that no file is ever written under.
         public let meshSessionContextFileName: String
         /// The routed store's sealed index file.
         public let meshRoutedIndexFileName: String
         /// The directory holding the routed store's chunk files.
         public let meshRoutedChunkDirectoryName: String
+        /// Whether the host named the mesh stores' entries itself, which a family with a mesh requires.
+        let statesMesh: Bool
 
         /// Names the installation's folder and the two mesh stores' on-disk entries.
         ///
@@ -164,6 +182,19 @@ nonisolated extension ProximityNamespace {
             self.meshSessionContextFileName = meshSessionContextFileName
             self.meshRoutedIndexFileName = meshRoutedIndexFileName
             self.meshRoutedChunkDirectoryName = meshRoutedChunkDirectoryName
+            self.statesMesh = true
+        }
+
+        /// Names the folder of an app that runs no mesh. A family with a mesh is refused with it
+        /// (``ProximityNamespace/Violation/incompleteMesh(field:)``).
+        ///
+        /// - Parameter directoryName: The folder this installation's files live in, under a base its host picks.
+        public init(directoryName: String) {
+            self.directoryName = directoryName
+            self.meshSessionContextFileName = "unused-mesh-session"
+            self.meshRoutedIndexFileName = "unused-mesh-index"
+            self.meshRoutedChunkDirectoryName = "unused-mesh-chunks"
+            self.statesMesh = false
         }
 
         /// This installation's folder under `base`: `base/<directoryName>/`, a directory URL.
@@ -191,7 +222,7 @@ nonisolated extension ProximityNamespace {
     /// enters it (an envelope's sender, a roster row, the name display), and its public coercion,
     /// ``ProximityDisplayName/peerDisplayName(_:in:)``, applies it for the host's features (for
     /// Fernlet, FernletSocial's vouch list, chat, session hearts and photos, and presence); and it
-    /// caps the name the recipe radio advertises at ``maxLength`` too. ``ProximityNamespace/soundness``
+    /// caps the name the pair radio advertises at ``maxLength`` too. ``ProximityNamespace/soundness``
     /// holds the cap to at most 63 characters and
     /// at least the identifiers the name display hides in a name cut to it (a key fingerprint's 16
     /// characters and the family's mesh instance-name prefix), and the floor to a name the sanitizer

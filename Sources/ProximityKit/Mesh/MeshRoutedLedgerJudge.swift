@@ -26,8 +26,16 @@ import Foundation
 
 // MARK: - MeshRoutedLedgerJudge
 
-/// A host feature's judge for one routed type whose final ack is a durable ledger commit: the
-/// engine asks it whether it can judge right now and whether it admits an item's author, and hands
+/// A host feature's judge for one kind of **small item**: a short message, or a snippet such as JSON
+/// or text, sent to members of a mesh and counted as delivered only once its app says so.
+///
+/// **A snippet is data.** ProximityKit never interprets, renders or runs a body: it carries bytes to a
+/// judge. An app must not execute one either, whatever it says it is, and treats its text as it would any
+/// stranger's. What an item may weigh is its row's (``MeshRoutedTypeEntry/maxItemByteCount``), at most
+/// ``MeshRoutedTypeEntry/smallItemCeilingBytes``, refused at its signed manifest and before it is opened.
+/// ``MeshRoutedOpaqueBody`` is the body for an app that wants plain bytes.
+///
+/// Its routed type's final ack is a durable ledger commit: the engine asks it whether it can judge right now and whether it admits an item's author, and hands
 /// it the opened body to commit (plan step A0.5.3, S10).
 ///
 /// Registered under one routed type token with

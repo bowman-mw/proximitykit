@@ -276,7 +276,7 @@ public final class IdentityService {
         case .signature(.lengthPrefixed), .signature(.rawPrefix):
             return true
         case .signature(.absent), .hashDomain, .keyDerivationSalt, .columnSeal, .aeadAssociatedData,
-             .tlsExporterLabel:
+             .tlsExporterLabel, .unstated:
             return false
         }
     }

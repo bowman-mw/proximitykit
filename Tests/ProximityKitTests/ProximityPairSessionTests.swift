@@ -60,7 +60,7 @@ import Testing
     @Test func aPeerForgottenAtAOneSidedDisconnectIsListedAgainWhenTheResumedRadioBrowsesIt() throws {
         let host = PackageTestHost()
         let profile = ProximityPairProfile(
-            auditArea: "pktest.pair", radio: host.proximityNamespace.family.radios.pair, advertisementMode: "pair")
+            auditArea: "pktest.pair", radio: host.proximityNamespace.family.radios.pair, advertisementMode: "pair", policy: .packagePair)
         let radio = NetworkPairSession(namespace: host.proximityNamespace, profile: profile)
         try radio.runWithoutRadiosForTesting()
         let session = ProximityPairSession(host: host, profile: profile, makeRadio: { radio })
@@ -432,7 +432,7 @@ import Testing
         let blair = radio.handleForTesting(MeshLinkKey("blair-endpoint"))
         let coordinator = session.makeRetainedConnectionCoordinatorForTesting(
             peer: blair, transport: radio.channel(for: blair), ranging: NoopRangingProvider())
-        await coordinator.begin(role: .browser, mode: .friend)
+        await coordinator.begin(role: .browser, policy: .packageMesh)
         #expect(recorder.roles == [.browser], "the pairing's coordinator reported to no inspector: \(recorder.roles)")
         session.stop()
         try host.tearDown()
@@ -443,14 +443,14 @@ import Testing
     /// The pair profile every cell runs under: the host namespace's pair radio, TXT mode `pair`.
     private func pairProfile(for host: PackageTestHost) -> ProximityPairProfile {
         ProximityPairProfile(
-            auditArea: "pktest.pair", radio: host.proximityNamespace.family.radios.pair, advertisementMode: "pair")
+            auditArea: "pktest.pair", radio: host.proximityNamespace.family.radios.pair, advertisementMode: "pair", policy: .packagePair)
     }
 
     /// A radio under `.packageTest`'s pair profile, its framework objects suppressed, running, and the
     /// posture it wears.
     private func makeRadio() throws -> (radio: NetworkPairSession, posture: ProximityPairPosture) {
         let profile = ProximityPairProfile(
-            auditArea: "pktest.pair", radio: ProximityNamespace.packageTest.family.radios.pair, advertisementMode: "pair")
+            auditArea: "pktest.pair", radio: ProximityNamespace.packageTest.family.radios.pair, advertisementMode: "pair", policy: .packagePair)
         let radio = NetworkPairSession(namespace: .packageTest, profile: profile)
         let posture = try radio.runWithoutRadiosForTesting()
         return (radio, posture)
@@ -492,7 +492,7 @@ private final class SessionStartRecorder: ProximityInspectorRecording {
     private(set) var roles: [ProximityRole] = []
 
     /// Keeps the session's role.
-    func beginSession(role: ProximityRole, mode: ProximitySessionMode, localFingerprint: String) {
+    func beginSession(role: ProximityRole, policy: ProximityConnectionPolicy, localFingerprint: String) {
         roles.append(role)
     }
 

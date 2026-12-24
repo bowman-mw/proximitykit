@@ -109,7 +109,7 @@ extension MeshRoutedLockedDeviceTests {
         #expect(sources.count >= PackageSwiftFiles.sourceFloor, "the package source sweep found too few files")
         for predicate in ["var mayDecryptRoutedContent",
                           "var mayMutateCanonicalStoreWithRoutedContent",
-                          "var mayCommitRoutedHeartLedgerJudgement"] {
+                          "var mayCommitRoutedLedgerJudgement"] {
             let defined = sources.reduce(0) { $0 + Self.occurrences(of: predicate, in: $1.code) }
             #expect(defined == 1, "a routed access predicate is defined other than exactly once")
         }
@@ -195,7 +195,7 @@ extension MeshRoutedLockedDeviceTests {
     ///   the enum or on `MeshRoutedLedgerCommit` would put the spelling in `MeshRoutedAck.swift`,
     ///   which is in ``heartEvidenceHomes`` and therefore EXEMPT from the containment half, so the
     ///   mint would sit in a file the wall does not require to name
-    ///   `mayCommitRoutedHeartLedgerJudgement`, and it would move this pin; and a mint inside
+    ///   `mayCommitRoutedLedgerJudgement`, and it would move this pin; and a mint inside
     ///   `MeshRoutedDeliveryCommit.swift` — a `nonisolated extension MeshRoutedStore` that could
     ///   build the bare value but ask no judge — moves this pin too.
     private static let routedPlaintextSeams: [(needle: String, homes: Set<String>, pinned: Int)] = [
@@ -264,7 +264,7 @@ extension MeshRoutedLockedDeviceTests {
     /// W2's containment half: whoever moves a pin in ``routedPlaintextSeams`` must name the gating
     /// predicate in the same file — ``MeshNetworkManager/mayDecryptRoutedContent`` for a decrypt,
     /// ``MeshNetworkManager/mayMutateCanonicalStoreWithRoutedContent`` for a canonical mutation,
-    /// ``MeshNetworkManager/mayCommitRoutedHeartLedgerJudgement`` for a heart judgement.
+    /// ``MeshNetworkManager/mayCommitRoutedLedgerJudgement`` for a heart judgement.
     ///
     /// **The decrypt arm asks for a `guard`, not a mention** (P5 item 13, D-13.3 amended). A
     /// decorative occurrence of the identifier would satisfy a `contains` while the file that
@@ -322,7 +322,7 @@ extension MeshRoutedLockedDeviceTests {
                 || source.code.contains(".judgeRoutedItem(")
                 || source.code.contains(".openThenJudge(")
             guard mutates else { continue }
-            #expect(source.code.contains("mayCommitRoutedHeartLedgerJudgement"),
+            #expect(source.code.contains("mayCommitRoutedLedgerJudgement"),
                     "a routed heart judgement appeared in a file that never names its predicate")
         }
     }

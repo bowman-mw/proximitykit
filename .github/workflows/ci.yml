@@ -15,7 +15,7 @@
 #     (`scheme://`), no web view or in-app browser, no pasteboard and no UserDefaults, @AppStorage
 #     or iCloud key-value store, each permit set empty (what the Fernlet repository's whole-tree
 #     scans held this code to until that repository consumed this package's tag);
-#   * local-link-scan.py: Network.framework's local-link API only in the three radio files, never in
+#   * local-link-scan.py: Network.framework's local-link API only in the four radio files, never in
 #     the example app;
 #   * manifest-scan.py: Package.swift carries no unsafe flags and no warnings setting, declares no
 #     resource but the test target's fixture folder, copied whole, and exists once the sources do;
@@ -42,7 +42,15 @@
 # Xcode 16.4 without a word and fail on every run. If hosted images ever fall behind the floors,
 # point `runs-on` at a self-hosted label.
 #
-# Make this a REQUIRED status check in branch protection, so a wall cannot be merged around.
+# TWO JOBS. Make `Walls, build and test` a REQUIRED status check in branch protection, so a wall cannot
+# be merged around. Never require `Real connections (not required)`: it runs the six tests of
+# HostedSessionConnectionTests, which open a real listener and connect to it on the same machine, and
+# GitHub's macOS runners may refuse a test runner the local network with no way to allow it
+# (https://github.com/actions/runner-images/issues/10924). The required job leaves that one suite out by
+# name in each of its three test steps, and nothing else; the other job runs that suite alone, on the
+# same three lanes. Each job has floors of its own and accepts no skipped test, so a red result there
+# is a real one: it says those six did not pass on that runner. They must pass on a Mac before every
+# release (README, "Before a release").
 
 name: CI
 
@@ -323,74 +331,54 @@ jobs:
     # PairNameDisclosureTests (4 -> 7); no new suite. ARITHMETIC CHECK: 1082 + 3 = 1085.
     # RAISED 1085 -> 1086 at the pair session's key question on a Mac, 2026-12-19, for one cell of
     # PairIntroductionTests (9 -> 10); no new suite. ARITHMETIC CHECK: 1085 + 1 = 1086.
+    # RAISED 1086 -> 1094 at 0.5.0's host tap rule on a Mac, 2026-12-24, for five cells of MeshDistanceCostTests
+    # (4 -> 9) and one each of NearbyRangingSessionTests, TapRendezvousLinkTests (7 -> 8) and
+    # TapRendezvousStepAuditTests (7 -> 8); no new suite. ARITHMETIC CHECK: 1086 + 5 + 3 = 1094.
+    # MOVED at 0.5.0's connection policy (2026-12-24): tests 1094 -> 1103, suites 154 -> 155, for
+    # MeshDistanceCostTests (9 -> 8), TapRendezvousStepAuditTests (8 -> 9), ConnectionPolicyTests (0 -> 9).
+    # MOVED at 0.5.0's typed session problems (2026-12-24): tests 1103 -> 1104, suites 155 -> 155, for
+    # MeshSessionFollowupsTests (6 -> 7).
+    # MOVED at 0.5.0's app-set waits (2026-12-24): tests 1104 -> 1105, suites 155 -> 155, for
+    # MeshSessionFollowupsTests (7 -> 8).
+    # MOVED at 0.5.0's app-named meshes (2026-12-24): tests 1105 -> 1106, suites 155 -> 155, for
+    # MeshSessionFollowupsTests (8 -> 9).
+    # MOVED at 0.5.0's files that left for their app (2026-12-24): tests 1106 -> 1105, suites 155 -> 155, for
+    # CrossVersionFixtureTests (33 -> 32).
+    # MOVED at 0.5.0's small items (2026-12-24): tests 1105 -> 1108, suites 155 -> 156, for SmallItemTests (0 -> 3).
+    # MOVED at 0.5.0's a row under a reserved token (2026-12-24): tests 1108 -> 1109, suites 156 -> 156, for
+    # SmallItemTests (3 -> 4).
+    # MOVED at 0.5.0's join messages (2026-12-24): tests 1109 -> 1112, suites 156 -> 157, for JoinMessageTests (0 ->
+    # 3).
+    # MOVED at 0.5.0's optional mesh (2026-12-24): tests 1112 -> 1115, suites 157 -> 158, for MeshlessNamespaceTests
+    # (0 -> 3).
+    # MOVED at 0.5.0's review fixes (2026-12-24): tests 1115 -> 1121, suites 158 -> 158, for ConnectionPolicyTests (9
+    # -> 15).
+    # RAISED 1121 -> 1195 and 158 -> 167 at 0.5.0's hosted session (2026-12-24), for its nine NEW suites
+    # (HostedFilePiecesTests 6, HostedJoinTests 7, HostedListingTests 6, HostedLockedFileTests 8, HostedPairTransferTests 9,
+    # HostedSealTests 5, HostedSessionAttackTests 13, HostedSessionPublicAPITests 7, HostedSessionRuleTests 13).
+    # ARITHMETIC CHECK: 1121 + 74 = 1195 and 158 + 9 = 167.
+    # MOVED at 0.5.0's optional mesh beside the hosted session (2026-12-24): tests 1195 -> 1198, suites 167 -> 167,
+    # for MeshlessNamespaceTests (3 -> 6).
+    # RAISED 1198 -> 1207 at the hosted session's second review (2026-12-24), for HostedFilePiecesTests (6 -> 7),
+    # HostedLockedFileTests (8 -> 13) and HostedSessionAttackTests (13 -> 16); no new suite.
+    # ARITHMETIC CHECK: 1198 + 1 + 5 + 3 = 1207.
+    # RAISED 1207 -> 1214 at the hosted session's redial (2026-12-24), for HostedSessionAttackTests (16 -> 18) and
+    # HostedSessionRuleTests (13 -> 18); no new suite. ARITHMETIC CHECK: 1207 + 2 + 5 = 1214.
+    # RAISED 1214 -> 1215 at the guest's app-set redials (2026-12-24), for HostedSessionRuleTests (18 -> 19); no new
+    # suite. ARITHMETIC CHECK: 1214 + 1 = 1215.
+    # SPLIT at the connection tests' own job (2026-12-24): tests 1215 -> 1209, suites 167 -> 167. The six connecting
+    # cells of HostedSessionPublicAPITests (7 -> 1) are now HostedSessionConnectionTests, counted by the job below
+    # (MIN_CONNECTION_TESTS, MIN_CONNECTION_SUITES). No test was dropped. ARITHMETIC CHECK: 1209 + 6 = 1215 and
+    # 167 + 1 = 168, the inventory's sum and rows.
     env:
-      MIN_TESTS: 1086
-      MIN_SUITES: 154
+      MIN_TESTS: 1209
+      MIN_SUITES: 167
     steps:
       - uses: actions/checkout@v4
 
-      # Picks the newest Xcode 26+ and exports it for every later step, the way the Fernlet
-      # repository's s3-wall.yml does. Deliberately a floor and never a pin: the exact minor version
-      # does not matter, being able to read Swift tools 6.2 and build against the 26 SDKs does.
-      # A missing toolchain is a hard failure, never a silent fallback.
+      # Exports the newest Xcode 26+ on the image for every later step, or fails.
       - name: Select the newest Xcode 26+ (floors Swift 6.2, iOS and macOS 26 SDKs)
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          best_version=""; best_dir=""
-          for app in /Applications/Xcode*.app; do
-            version="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' \
-              "$app/Contents/Info.plist" 2>/dev/null)" || continue
-            [ -n "$version" ] || continue
-            major="${version%%.*}"
-            case "$major" in ''|*[!0-9]*) continue ;; esac
-            [ "$major" -ge 26 ] || continue
-            if [ -z "$best_version" ] || \
-               [ "$(printf '%s\n%s\n' "$best_version" "$version" | sort -V | tail -1)" = "$version" ]; then
-              best_version="$version"; best_dir="$app/Contents/Developer"
-            fi
-          done
-          if [ -z "$best_dir" ]; then
-            echo "::error::No Xcode 26 or newer on this runner. ProximityKit needs Swift tools 6.2 and the iOS 26 and macOS 26 SDKs."
-            ls -d /Applications/Xcode*.app || true
-            exit 1
-          fi
-          echo "Selected Xcode $best_version ($best_dir)"
-          echo "DEVELOPER_DIR=$best_dir" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$best_dir" xcodebuild -version
-
-          # Package.swift says swift-tools-version 6.2 and uses .defaultIsolation(MainActor.self), so
-          # an older toolchain cannot even load the manifest. Xcode 26 ships Swift 6.2, but read the
-          # toolchain's own answer instead of trusting that pairing, and fail here, naming the floor.
-          required_swift="6.2"
-          swift_out="$(DEVELOPER_DIR="$best_dir" swift --version 2>&1)"
-          printf '%s\n' "$swift_out"
-          if [[ "$swift_out" =~ Swift\ version\ ([0-9]+)\.([0-9]+) ]]; then
-            swift_version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
-          else
-            echo "::error::Could not read a Swift version from 'swift --version'. ProximityKit needs Swift $required_swift or newer."
-            exit 1
-          fi
-          echo "Swift: $swift_version (require >= $required_swift)"
-          if [ "$(printf '%s\n%s\n' "$required_swift" "$swift_version" | sort -V | head -1)" != "$required_swift" ]; then
-            echo "::error::Swift $swift_version is older than $required_swift, the package's tools version. Use a runner image with Xcode 26 or newer, or a self-hosted runner."
-            exit 1
-          fi
-
-          # The package declares iOS 26 and macOS 26, and Xcode 26 installs the iOS platform as a
-          # separate component. Check both SDKs now, so a broken image fails in seconds naming the
-          # missing SDK instead of minutes into a build. Raise required_sdk if the code ever needs
-          # API from a later SDK.
-          required_sdk="26.0"
-          for sdk_name in iphonesimulator macosx; do
-            sdk="$(DEVELOPER_DIR="$best_dir" xcodebuild -version -sdk "$sdk_name" SDKVersion 2>/dev/null)" || sdk=""
-            echo "$sdk_name SDK: ${sdk:-missing} (require >= $required_sdk)"
-            if [ -z "$sdk" ] || \
-               [ "$(printf '%s\n%s\n' "$required_sdk" "$sdk" | sort -V | head -1)" != "$required_sdk" ]; then
-              echo "::error::The $sdk_name SDK is missing or older than $required_sdk. Use a runner image with Xcode 26 or newer and its iOS platform installed, or a self-hosted runner."
-              exit 1
-            fi
-          done
+        run: Scripts/select-xcode.sh
 
       # Runs on every push and pull request, before any build. Every wall runs even when one
       # fails, so a single run reports every wall that broke. The last is the test-count floor's
@@ -473,11 +461,14 @@ jobs:
       # per-suite counts, as the iOS test leg does. Each test leg's output goes through `tee` under
       # pipefail, so the leg's own status still decides the step, and the test-count floor reads
       # what ran right after it (Scripts/ci-scan.py holds every leg to that shape).
+      # Each of this job's test steps leaves out HostedSessionConnectionTests, by name and openly: GitHub's
+      # macOS runners may refuse a test runner the local network
+      # (https://github.com/actions/runner-images/issues/10924). The job below runs it.
       - name: Test on macOS (swift test)
         if: steps.describe.outputs.tests == 'true'
         run: |
           set -euo pipefail
-          swift test -Xswiftc -warnings-as-errors 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+          swift test -Xswiftc -warnings-as-errors --skip HostedSessionConnectionTests 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
           python3 Scripts/test-count-floor.py swift-test "$RUNNER_TEMP/swift-test.log"
 
       - name: Test on macOS (xcodebuild test)
@@ -486,6 +477,7 @@ jobs:
           set -euo pipefail
           xcodebuild test -scheme ProximityKit -destination 'platform=macOS' \
             -resultBundlePath "$RUNNER_TEMP/macos-test.xcresult" \
+            -skip-testing:ProximityKitTests/HostedSessionConnectionTests \
             SUPPRESS_WARNINGS=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES \
             2>&1 | tee "$RUNNER_TEMP/macos-test.log"
           python3 Scripts/test-count-floor.py xcresult "$RUNNER_TEMP/macos-test.xcresult" \
@@ -543,7 +535,55 @@ jobs:
           set -euo pipefail
           xcodebuild test -scheme ProximityKit -destination "$PROXIMITYKIT_DESTINATION" \
             -resultBundlePath "$RUNNER_TEMP/ios-test.xcresult" \
+            -skip-testing:ProximityKitTests/HostedSessionConnectionTests \
             SUPPRESS_WARNINGS=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES \
             2>&1 | tee "$RUNNER_TEMP/ios-test.log"
           python3 Scripts/test-count-floor.py xcresult "$RUNNER_TEMP/ios-test.xcresult" \
             --log "$RUNNER_TEMP/ios-test.log"
+
+  # The six tests that open real connections. Not a required check: see TWO JOBS above. Each lane runs
+  # whatever the one before it did (`!cancelled()`), so one run shows all three.
+  connections:
+    name: Real connections (not required)
+    runs-on: macos-26
+    timeout-minutes: 45
+    # This job's floors, held by Scripts/test-count-floor.py to the suite's row in the inventory.
+    env:
+      MIN_CONNECTION_TESTS: 6
+      MIN_CONNECTION_SUITES: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select the newest Xcode 26+ (floors Swift 6.2, iOS and macOS 26 SDKs)
+        run: Scripts/select-xcode.sh
+
+      - name: Connect on macOS (swift test)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          swift test -Xswiftc -warnings-as-errors --filter HostedSessionConnectionTests 2>&1 | tee "$RUNNER_TEMP/swift-connect.log"
+          python3 Scripts/test-count-floor.py swift-test "$RUNNER_TEMP/swift-connect.log" --connections
+
+      - name: Connect on macOS (xcodebuild test)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          xcodebuild test -scheme ProximityKit -destination 'platform=macOS' \
+            -resultBundlePath "$RUNNER_TEMP/macos-connect.xcresult" \
+            -only-testing:ProximityKitTests/HostedSessionConnectionTests \
+            SUPPRESS_WARNINGS=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES \
+            2>&1 | tee "$RUNNER_TEMP/macos-connect.log"
+          python3 Scripts/test-count-floor.py xcresult "$RUNNER_TEMP/macos-connect.xcresult" \
+            --log "$RUNNER_TEMP/macos-connect.log" --connections
+
+      - name: Connect on the iOS Simulator (iPhone 17)
+        if: ${{ !cancelled() }}
+        run: |
+          set -euo pipefail
+          xcodebuild test -scheme ProximityKit -destination 'platform=iOS Simulator,name=iPhone 17' \
+            -resultBundlePath "$RUNNER_TEMP/ios-connect.xcresult" \
+            -only-testing:ProximityKitTests/HostedSessionConnectionTests \
+            SUPPRESS_WARNINGS=NO SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES \
+            2>&1 | tee "$RUNNER_TEMP/ios-connect.log"
+          python3 Scripts/test-count-floor.py xcresult "$RUNNER_TEMP/ios-connect.xcresult" \
+            --log "$RUNNER_TEMP/ios-connect.log" --connections

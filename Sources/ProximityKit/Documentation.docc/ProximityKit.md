@@ -20,8 +20,8 @@ in FernletKit (plan step A1.0). ``IdentityService`` signs and verifies only unde
 ``ProximityCryptographicPurpose`` values, a host's own signature labels among them, minted with
 ``ProximityCryptographicPurpose/featureSignature(_:framing:)`` (`FernletSocial`'s feature labels and
 the app's duress and probe labels; see "Protocol namespace" below), so it has no `FernletCrypto`
-edge; its session mode is its own (``ProximitySessionMode``), which Fernlet converts to the
-`ProximityMode` it persists, so it has no `FernletDomainModel` edge. `ProximityNamespaceBoundaryTests`
+edge; what a connection does is its own ``ProximityConnectionPolicy``, whose label Fernlet reads the
+`ProximityMode` it persists from, so it has no `FernletDomainModel` edge. `ProximityNamespaceBoundaryTests`
 pins the empty list, so none of `FernletCrypto`, `FernletDomainModel`, `FernletFoundation` and
 `PrivateMediaStore` can come back unseen. It sits on the *protected* side of the S3 privacy wall: the walled `AIProviders` / `CloudKitSync` targets can never
 import it (nor it them: its manifest names no dependency, and its own platform wall refuses CloudKit by
@@ -69,7 +69,7 @@ internal `applySessionEvent(_:)`, spoken only by the app's continuation driver w
 `BGContinuedProcessingTask`. They are the first shipping raiser `MeshSessionEvent.backgrounded` /
 `.foregrounded` ever had, so ``MeshSessionState/continuingInBackground`` becomes reachable outside a
 test — and with it plan §24.1's deliberate disagreement: that state closes
-``MeshNetworkManager/mayCommitRoutedHeartLedgerJudgement``, because a mesh continued in the
+``MeshNetworkManager/mayCommitRoutedLedgerJudgement``, because a mesh continued in the
 background holds routed ciphertext and judges no heart, while the routed access gate's foreground
 leg is a separate fact the app pushes from `ScenePhase`. Neither leg is written in terms of the
 other, and neither raise touches a radio. The pair is also the whole of
@@ -81,24 +81,9 @@ continuation half. Item 6 added the one narrow READ beside them,
 monotonic elapsed seconds, this run's ceiling budget and the connected-friend count, nil when no
 ceiling is armed. It is not a field on ``MeshSessionPollReport`` because that value says what one
 poll DID and exists only on a tick, while the app reads this at two sites — the submission, whose
-request subtitle carries the count, and the tick, whose progress bar carries the fraction. Item 6
-also stopped the mesh raising ``ProximityForegroundAnchor``'s Live Activity at all: a continued mesh
-presents the system's own continued-processing card, §14 forbids the duplicate, and the mesh seats
-up to five coordinators — so the mesh path was ATTEMPTING one `Activity.request` per committed slot.
-None of those could render, which is the honest reason the suppression is unconditional and costs a
-person nothing: the proximity activity's attributes type, `ProximityConnectionActivityAttributes`,
-was internal to this module and no widget in `App/FernletWidgets` declares an `ActivityConfiguration`
-for it, so each request either threw (audited) or made an activity nothing draws while spending the
-per-app Live Activity ceiling. **P9 item 5 then took the decision item 6 deferred** — the 1:1
-recipe-share and presence anchors were RETIRED, not given a widget. The ActivityKit conformer is
-deleted and ``ProximityCoordinator``'s default anchor is `NoopProximityForegroundAnchor`
-unconditionally on every platform, which is what the three shipping sites that omit the argument now
-get. Nothing in the app requests a proximity Live Activity; ``ProximityForegroundAnchoring`` survives
-as the seam a future widget would conform and the one tests inject through, and the once-per-launch
-orphan reaper is untouched — the only code that names the attributes type, which is why that type
-outlives its requester. Since plan step A0.6 the reaper and the attributes type are the app's
-(`ProximityLiveActivityReaper`, in `App/Fernlet/ProximityLiveActivityReaper.swift`), unchanged in
-behaviour, so this module holds no ActivityKit code.
+request subtitle carries the count, and the tick, whose progress bar carries the fraction. This module
+raises no Live Activity and holds no ActivityKit code: a continued mesh has the system's own card, and
+the foreground anchor, a seam that did nothing in any build after P9 item 5, left at 0.5.0.
 All three resolve the display name they advertise the same way
 (host preference, else the host's fallback name, Fernlet's device name), and the peer-supplied
 names that reach chat, hearts, vouches, and the keep-as-friend rows pass one sanitize-or-floor coercion
@@ -113,7 +98,8 @@ token, advertised capability tokens, and optionally the host's prekey bundle,
 through a ``RangingProvider`` its host builds for that connection
 (``ProximityHost/makeProximityRangingProvider()``: ``NIRangingSession`` on iOS,
 ``NoopRangingProvider`` without ranging), and gates the commit on
-physical closeness: a 25 cm / 1 s UWB dwell measured by ``ProximityCommitDetector``, a manual
+physical closeness: the app's hold (``ProximityConnectionPolicy/Confirmation/whenClose(_:)``) measured over UWB by
+``ProximityCommitDetector``, a manual
 confirm on non-UWB hardware, or the QR verification ceremony (``ProximityVerifyQR``) which
 upgrades a manual commit to ceremony grade. That gate is the consent ceremony for a **first
 meeting**; a member of the live mesh coming back over a re-dialed link is not asked again
@@ -135,11 +121,11 @@ authorization; only blocked keys ban) and `CoachSessionTrustPolicy` for the futu
 (only a remembered `.trainer` pairing auto-confirms), and `ProximityTrustVault`, Fernlet's too and in
 `FernletConnections`, is the persistent record store behind both, holding the
 friend/removed/blocked/reported lifecycle and the audit trail. What the device remembers about a
-peer, whichever session is running, Fernlet's features ask the host's ``ProximityTrustStore``
+peer, whichever session is running, Fernlet's features ask the host's `ProximityTrustStore`
 (the `proximityTrustStore` requirement of `FernletSocial`'s host refinement, `FernletSocialHost`):
 whether a key is a remembered, unrevoked peer and whether it is blocked, before a friend-state
-payload, a moderation report or a heart crosses; this module declares the protocol and asks it
-nothing itself, and Fernlet's app answers with that vault. The coordinator records its audit events through the same policy, in this
+payload, a moderation report or a heart crosses; the protocol is Fernlet's too since
+0.5.0, and Fernlet's app answers with that vault. The coordinator records its audit events through the same policy, in this
 module's own ``ProximitySessionAudit``, and names no host's record: Fernlet's policies convert each
 into the persisted `TrainerAuditEvent` the vault keeps.
 
@@ -152,7 +138,7 @@ bound to this connection's TLS exporter, which cannot
 (`MeshTransportSession.verifiedSigningPublicKey(for:)`). The coordinator accepts a second
 introduction in any state, `.connected` included, and re-gates to it, and a commit takes whatever
 identity it holds; the re-seat above judged the transport only for the slots it asked to commit. So
-a tap on a slot row, the QR ceremony or a 25 cm dwell could seat a link as an identity the transport
+a tap on a slot row, the QR ceremony or the connect hold could seat a link as an identity the transport
 had proven false — a stranger's replay, a member's introduction the re-seat had already refused, or a
 seated link re-committed as somebody else — and every frame on it was then credited to that
 identity (removal votes cast "as" another member). Now **every** seat, whoever asked for it, must
@@ -216,7 +202,7 @@ friend" into the descriptor, whose merge keeps the first entry.
 routed items through the origination door (``MeshNetworkManager/originateRoutedItem(body:typeToken:itemID:audience:now:)``)
 — and calls what they register: a projection handler (``MeshRoutedProjectionHandler``) or a ledger
 judge (``MeshRoutedLedgerJudge``) for each routed type's token, one ``MeshSessionObserver``, the
-capability-list provider and the ``MeshVouchListExchange``. Fernlet's are `FernletSocial`'s, built
+capability-list provider and the join messages (``MeshNetworkManager/registerJoinMessage(forToken:content:handler:)``). Fernlet's are `FernletSocial`'s, built
 and registered by its `FernletMeshFeatures` composition over the identity the mesh holds: disposable
 camera photos (`MeshSessionPhotos`: quota-capped, HELD in the sealed pending corpus until the person
 chooses, then cached metadata-only on the `PrivateMediaStore` wall), the in-person clothing shop
@@ -362,7 +348,7 @@ its frozen `heartDropPrekeyBundle` key: the coordinator encodes what its owner's
 ``ProximityCoordinator/introductionPrekeyBundleProvider`` returns and hands a verified
 introduction's bundle to ``ProximityCoordinator/onIntroductionPrekeyBundle``, reading no field, and
 the mesh manager and `FernletSocial`'s presence manager wire those two from their own
-`heartDropBundleProvider` and `onPeerPrekeyBundle`. Whether a heart from or to a peer may be
+`prekeyBundleProvider` and `onPeerPrekeyBundle`. Whether a heart from or to a peer may be
 recorded is one predicate, `FernletSocial`'s: its host refinement's
 `FernletSocialHost.isTrustedUnblockedPeer(signingPublicKey:fingerprint:)` — the host's trust store
 remembers the key and has not removed it, does not hold it blocked, and the host's fingerprint
@@ -403,10 +389,10 @@ cross-platform stable; the legacy JSON encoder is retained verify-only). Persist
 stance throughout: small device-local files under the root the host states (Fernlet's
 `Application Support/Fernlet`), with `.completeFileProtection` on iOS,
 never synced. This module's own two durable surfaces, the mesh session context and the routed store,
-are sealed (see "Two durable surfaces" below); data of record a host's feature keeps loads through
-``ProtectedSidecar``, which classifies read failures so a locked-device read can never be mistaken
+are sealed (see "Two durable surfaces" below); data of record Fernlet's features keep loads through
+`FernletSocial`'s `ProtectedSidecar` (this module's until 0.5.0), which classifies read failures so a locked-device read can never be mistaken
 for "empty" and overwrite real data — `FernletSocial`'s heart ledger and its three heart-drop
-sidecars, the last sealed at rest through the ``SidecarSeal`` hooks by that module's
+sidecars, the last sealed at rest through its `SidecarSeal` hooks by that module's
 `HeartDropSidecarSeal` — while `FernletSocial`'s best-effort stores share that module's own naive
 JSON sidecar, `JSONSidecarFile`. Key
 material lives in the keychain, ThisDeviceOnly. Keys a host keeps beside the identity's rows, under
@@ -444,11 +430,7 @@ The heart-drop sidecars sit on the same root and need one thing more, which `Fer
 `HeartDropStorageScope` carries: they are SEALED, and their key lives under the heart-drop keychain
 service, so isolating them means a (directory, keychain service) pair, always both (that module's
 landing page says why, and how the format's retired `FSC1` generation is refused by name yet still
-classified). The mechanism stays here: ``SidecarSeal``'s `isSealed` predicate is what splits a file
-into "sealed" and "legacy plaintext v0 — read it as JSON and re-seal it", and bytes whose open
-throws ``SidecarSeal/SealError/legacyFormatRetired`` meet ``ProtectedSidecar``'s unopenable-sealed
-policy (quarantined or deleted, as the store chose, the loss latched), never the corrupt-plaintext
-path.
+classified).
 
 Before changing anything here, read the wire-compatibility notes on the type you are touching:
 canonical signing bytes, sealed-payload framing (``SealedPayloadFraming``), the freeze/park
@@ -499,7 +481,7 @@ in this module's own tests `PackageTestTreeWallTests` holds the same rule over i
 
 ### Localization: nothing on the wire is display copy
 
-The module ships no string catalog and no copy vault: nothing it hands out is resolved display text. The one resolved line the mesh carries, the camera's hold-failure line that `FernletSocial`'s session photos publish on the engine's `meshError`, is that module's (`FernletSocialCopy.Camera`, over `FernletSocial`'s own catalog). The name placeholders a person reads when ``PeerNameDisplay`` refuses a name are the host's, not this module's: Fernlet's two ("Someone nearby", "Someone you met") are `FernletConnections`' extension of the type and resolve against that module's catalog (`FernletConnectionsCopy.Peer`, keys `proximity.peer.someoneNearby` and `proximity.peer.someoneYouMet`). A placeholder is resolved display text and never a token: it must not be persisted, put in a roster or vault row, or sent. The three SwiftUI surfaces the review needs — the friend-photo review sheet, the keep-friends prompt, and the photo-save failure alert — and their 28 keys are `FernletProximityUI`'s (`FernletProximityUICopy` and that module's own catalog). Those strings were bare literals once, and a `LocalizedStringKey` literal inside an SPM module resolves against `Bundle.main`, which never consults the module's catalog: untranslatable English with a clean build. Six of them were hiding inside ternaries (`Button(isKept ? "Keeping" : "Keep")`) or in `LocalizedStringKey`-typed properties, where no call-site scan could see them; `LocalizationBoundaryTests.packageDisplayLiteralsPassModuleBundle()` now catches both shapes. **A copy vault is display copy only.** Nothing below may go in one.
+The module ships no string catalog and no copy vault: nothing it hands out is resolved display text. What goes wrong inside a session is a typed ``MeshSessionProblem`` on ``MeshNetworkManager/meshProblem``, for the app to word. The name placeholders a person reads when ``PeerNameDisplay`` refuses a name are the host's, not this module's: Fernlet's two ("Someone nearby", "Someone you met") are `FernletConnections`' extension of the type and resolve against that module's catalog (`FernletConnectionsCopy.Peer`, keys `proximity.peer.someoneNearby` and `proximity.peer.someoneYouMet`). A placeholder is resolved display text and never a token: it must not be persisted, put in a roster or vault row, or sent. The three SwiftUI surfaces the review needs — the friend-photo review sheet, the keep-friends prompt, and the photo-save failure alert — and their 28 keys are `FernletProximityUI`'s (`FernletProximityUICopy` and that module's own catalog). Those strings were bare literals once, and a `LocalizedStringKey` literal inside an SPM module resolves against `Bundle.main`, which never consults the module's catalog: untranslatable English with a clean build. Six of them were hiding inside ternaries (`Button(isKept ? "Keeping" : "Keep")`) or in `LocalizedStringKey`-typed properties, where no call-site scan could see them; `LocalizationBoundaryTests.packageDisplayLiteralsPassModuleBundle()` now catches both shapes. **A copy vault is display copy only.** Nothing below may go in one.
 
 This module, and the host's namespace and features over it, ship English sentences that a bulk
 localization pass will read as UI strings and that must never become `String(localized:)`. Every
@@ -565,11 +547,13 @@ certificates' common name), the verify QR's URL scheme, and the payload vocabula
 (``ProximityNamespace/Vocabulary``: the coordinator's three session messages with their signed
 summary titles, every payload token the host dispatches and those that must arrive sealed, the
 capability tokens with the wire2 token and what a peer that lists none is taken to support, the four
-membership record kinds, the routed-type tokens and the mesh engine's thirty messages). Tokens are
+membership record kinds, the routed-type tokens and the mesh engine's twenty-nine messages). A family that runs no mesh states no mesh radio, heartbeat, label,
+record kind, routed type or message (``ProximityNamespace/Family/hasMesh``), and a ``MeshNetworkManager`` on
+it starts nothing (``MeshSessionProblem/namespaceHasNoMesh``). Tokens are
 plain `String`s, wire data rather than labels, and decoding never produces one. Its
 ``ProximityNamespace/Installation`` is what belongs to one app on one device: the identity's
 keychain service and its four accounts, the two seal-key rows, the default directory name and the
-three storage names, the radios' log subsystem, and how it shows a peer's name
+three storage names (an app without a mesh names neither the rows nor the three names), the radios' log subsystem, and how it shows a peer's name
 (``ProximityNamespace/PeerNames``: the most characters a peer's sanitized name keeps and the floor
 shown for one that sanitizes to nothing). Two apps that share a family speak one wire and
 still never share a key, a file or a log stream. What names a format rather than an app stays this
@@ -660,7 +644,8 @@ protocol extension, as are the display name, `isBlockedFingerprint(_:)`,
 `blockProximityPeer(signingPublicKey:)`, the name an unnamed device goes by,
 ``ProximityHost/proximityFallbackDisplayName``, the per-connection trust policy,
 ``ProximityHost/makeProximityTrustPolicy()``, the per-connection ranging provider,
-``ProximityHost/makeProximityRangingProvider()``, the identity a manager builds when it is handed none,
+``ProximityHost/makeProximityRangingProvider()``, what it decides about its mesh,
+``ProximityHost/proximityMesh``, the identity a manager builds when it is handed none,
 ``ProximityHost/makeProximityIdentity()``, the routed-type rows the mesh registers,
 ``ProximityHost/meshRoutedTypeEntries``, and the root of the installation's files,
 ``ProximityHost/proximitySupportDirectory``. Both are among those it will never default, because each
@@ -756,7 +741,7 @@ spells it (the DEBUG launch-environment keys this module reads are its own, `PRO
 FernletDomainModel's `PayloadType`, `ProximityCapability`, `ProximityMode`, `ItemNameModeration`,
 `ProximityTrustedPeerRecord`, `TrainerAuditEvent` and `ConnectionSessionLog` are named only on an
 exact per-file, per-type allowlist, which is empty: the seven types are named nowhere (the
-coordinator's session mode is ``ProximitySessionMode``, and Fernlet's typed view of the envelope's
+coordinator takes a ``ProximityConnectionPolicy``, and Fernlet's typed view of the envelope's
 token is `FernletConnections`');
 `package` is declared nowhere: its list is empty (see "Package doors" below); no type that
 left this module for `FernletSocial` or the app (the heart dead-drop's, presence's, moderation's,
@@ -871,8 +856,8 @@ mesh features its `FernletMeshFeatures` composes over this module's engine — t
 chat with the content layer's first half, the session hearts with the heart ledger, and the session
 photos with their review — each through the engine's public seams (the payload token door and
 captured-slot send, the host's routed-type rows, the origination door, a projection handler or a
-ledger judge per routed type, the session observer, the capability-list provider and the vouch-list
-exchange); the sealed-backup escrow is the app's (`SealedBackupEscrowKey`, the provisioning
+ledger judge per routed type, the session observer, the capability-list provider and the join
+messages); the sealed-backup escrow is the app's (`SealedBackupEscrowKey`, the provisioning
 participant every identity the app builds carries, with the escrow's two feature labels); and so,
 since plan step A0.6, is the Live Activity reaper (`ProximityLiveActivityReaper`, with the attributes
 type it enumerates), which only cleans up after Fernlet's own earlier builds.
@@ -892,8 +877,8 @@ dependencies to none (plan step A1.0). What still ties this module to Fernlet le
   and admission after the identity handshake, a confirmation timeout long enough for pairing, a
   sealed send before confirmation that fails closed, an introduction bound to the channel, and the
   radio's `pair.quic.*` labels, pinned in a golden before they are parameterized. The coordinator's
-  `Mode`, ``ProximitySessionMode`` (a session profile, not a token; its raw values are frozen),
-  generalizes then into the session policy that profile brings, the first other than friend.
+  two session modes became the ``ProximityConnectionPolicy`` every profile brings at 0.5.0, a person's
+  yes and its longer answer time among them.
 
 ### Package doors
 
@@ -936,8 +921,6 @@ where its framework is usable:
   only: its whole file is under `#if os(iOS)`. NearbyInteraction's module ships in the macOS SDK with
   every type it declares unavailable there, so `canImport` would not keep it out of a Mac build. A host
   without ranging answers ``NoopRangingProvider``.
-- ``ProtectedSidecar``'s protected-data retry observes UIKit's protected-data notification under
-  `#if canImport(UIKit)` and compiles out without it, so on a Mac a read retries on access only.
 
 **The gate.** `Scripts/macos-build-check.sh` builds the package's `MacReady` product, which names the
 Mac-ready set: this module, and `FernletFoundation`, `FernletCrypto` and `FernletDomainModel`, which a
@@ -973,7 +956,7 @@ checks them; plan step P0.2 and A1's device lanes prove them on hardware.
 | Local network | `NSLocalNetworkUsageDescription`, and `NSBonjourServices` listing its namespace's service types (Fernlet's are in `App/Fernlet/Info.plist`); when sandboxed, `com.apple.security.network.client` and `com.apple.security.network.server`, because the radios both listen and dial. |
 | Routed access gate | ``MeshNetworkManager``'s gate starts ``MeshRoutedAccessGate/closed``, and its three facts are iOS-shaped. A Mac host answers each in the same meaning, `protectedDataAvailable` (the user's session is unlocked and the host's keys are readable), `appIsForeground` (the app is active) and `duressActive` (its own lock's duress session, or `false`), and pushes them through ``MeshNetworkManager/applyRoutedAccessGate(_:now:)`` on every change; otherwise nothing routed is ever decrypted. |
 | Lifecycle | macOS never suspends a process, while Fernlet's run policy (the app's) leans on iOS suspension, so a Mac host stops or holds the radios itself. App Nap can stretch the mesh radio's 1 s poll and its 30 s heartbeat past the 90 s QUIC idle reap, so a Mac host holds a user-initiated `ProcessInfo` activity while a session is live. |
-| Protected data | ``ProtectedSidecar``'s retry observer compiles out without UIKit, so its reads retry on access only. Data protection's file-protection classes are iOS's; on a Mac, the sealed stores carry the at-rest guarantee. |
+| Protected data | Data protection's file-protection classes are iOS's; on a Mac, the sealed stores carry the at-rest guarantee. |
 | Peer-to-peer | The mesh radio asks for peer-to-peer Wi-Fi everywhere but the simulator, macOS included, so a Mac uses AWDL beside its other interfaces; the cellular ban is moot there. Untested on a Mac until plan step P0.2. |
 | Ranging | Answer ``NoopRangingProvider`` from ``ProximityHost/makeProximityRangingProvider()``, so every session commits by hand or by the QR ceremony. An iOS host that answers ``NIRangingSession`` must declare `NSNearbyInteractionUsageDescription`. |
 | Name | ``ProximityHost/proximityFallbackDisplayName`` is a generic word, a token that is never localized, and never the Computer Name (`Host.current().localizedName`, `SCDynamicStoreCopyComputerName`, `ProcessInfo.processInfo.hostName`), because it rides the recipe radio's unauthenticated TXT record. |
@@ -1084,7 +1067,7 @@ capture reads and a check that a line was not logged is never vacuous, and which
 its scope admits: those whose context holds the capture's context pairs (a rig's own label) and, for a
 capture built `markedOnly`, those logged inside its own `marking(_:)`, for a line that names no rig.
 The bundle's host is `PackageTestHost` (`PackageTestHost.swift`), a ``ProximityHost`` built from this
-module's public API alone that states all thirteen requirements itself, since nothing in the target
+module's public API alone that states all fourteen requirements itself, since nothing in the target
 extends ``ProximityHost`` (`PackageTestHygieneTests` holds that): the namespace it is handed, `.packageTest` by default; a scratch root,
 `PackageTestHost-<UUID>` directly under the temporary directory and never Application Support, which
 nothing creates until a store opens and `tearDown()` removes; both storage scopes on that root, under
@@ -1384,7 +1367,7 @@ rows, every signature verifies under its label through the verifiers a receiver 
 with the keys the rows hold, the routed store's delivery map restores in its frozen spelling, the
 deterministic encodings and the verification transcripts re-encode byte for byte, today's
 ``ProximityVerifyQR/makeURL(identity:now:)`` writes the QR a 0.1.0 scanner reads and today's
-``CoachVerificationCeremony`` challenges 0.1.0's QR, accepts a response signed over 0.1.0's transcript
+``ProximityPeerVerificationCeremony`` challenges 0.1.0's QR, accepts a response signed over 0.1.0's transcript
 and signs that transcript, the layout read from the fixture, each verification payload holds every key
 and value 0.1.0 wrote (a fresh nonce or signature aside, and a key added since is an addition), the
 derived ids (epoch, chunk and receipt ids, the content and chunk hashes, the membership and routed
@@ -1454,7 +1437,7 @@ A host's features ride the engine through these public seams rather than living 
 observer and the moments it is told, the projection handler or ledger judge a routed type's token
 registers and what the engine hands it (the opened body, the delivery, the author, the verdicts and
 the judgement), the content-scope column of a host's routed-type row, the origination door's
-audience, the vouch-list exchange, the canonical byte writer a feature's signed transcript is built
+audience, the join messages, the canonical byte writer a feature's signed transcript is built
 with, and the generic content set a feature's merged records union through. Fernlet's mesh features
 are `FernletSocial`'s, composed by its `FernletMeshFeatures`: the session photos and their review,
 chat with its transcript store, the session hearts with the heart ledger, the clothing shop,
@@ -1473,7 +1456,6 @@ activities, the moderation report relay and friend state.
 - ``MeshRoutedJudgement``
 - ``MeshRoutedContentScope``
 - ``MeshRoutedAudience``
-- ``MeshVouchListExchange``
 - ``CanonicalByteWriter``
 - ``MeshContentSet``
 - ``MeshContentOrder``
@@ -1508,19 +1490,20 @@ activities, the moderation report relay and friend state.
 
 A coordinator reports its session to the ``ProximityInspectorRecording`` its owner attaches in this
 module's own value types (an envelope record, a distance sample, the peer line, transport events
-stamped with the coordinator's own clock, the role, the ranging mode and the session mode) and names
+stamped with the coordinator's own clock, the role, the ranging mode and the connection's policy) and names
 no host's log: a host that keeps one converts each value into its own record, as Fernlet's app-side
 `ConnectionInspector` does into its persisted `ConnectionSessionLog`, which keeps its own copies of
-the role and ranging mode, and FernletDomainModel's `ProximityMode` for the session mode, with the
-same raw values.
+the role and ranging mode, and reads FernletDomainModel's `ProximityMode` from the policy's label.
 
 - ``ProximityCoordinator``
+- ``ProximityConnectionPolicy``
+- ``ProximityTapHold``
+- ``ProximityMeshSettings``
 - ``ProximityCommitDetector``
 - ``ProximityPayloadHandling``
 - ``ObservationLoop``
 - ``ProximityRole``
 - ``ProximityRangingMode``
-- ``ProximitySessionMode``
 - ``ProximityInspectorRecording``
 - ``ProximityInspectorEventRecorder``
 - ``ProximityInspectorEnvelope``
@@ -2078,6 +2061,125 @@ introduction (a reused nonce, a flipped signature bit) or adds keys to the roste
 every switch can only cause a *refusal* that would not otherwise happen, never an admission. In a
 Release build the environment-reading half is compiled out entirely.
 
+### The hosted session
+
+``ProximityHostedSession`` lists one device under a name and a number; ``ProximityGuestSession`` browses,
+and dials the row its person picks. Each has a ``ProximityHostedPair`` for messages and files. It is for two
+devices that have never met and share no identity: it uses no ``IdentityService``, no
+``ProximityIdentityEnvelope`` and no trust policy, and runs on a radio and labels of its own,
+``ProximityNamespace/HostedSession``, which a family declares or leaves nil, with or without a mesh. Without that group, or on a
+namespace that is not sound, a session refuses to start.
+
+**The listing** holds a version, a random id, the name and the number, and no key or fingerprint. The app
+picks the number or asks for a drawn one. Anyone can list any name and number, so a row says nothing about
+whose device it is; the comparison below does.
+
+**The join commits first.** The guest sends a hash over its throwaway X25519 key and a random value; the
+host answers with its own key and random value; only then does the guest reveal, and a reveal that does not
+match is refused. The secret comes from the key agreement and the whole transcript, listing included. A
+device in the middle must therefore choose its keys before it can see what the numbers would be, and the
+six digits of ``ProximityHostedPair/checkNumber`` match on the two screens only by a one in a million
+chance. It gets more than one try, because it can work out a join's number before it finishes and break
+off. So each side counts the joins that were answered and not finished, those under way included, and stops
+at ten: the host leaves the air as ``ProximityHostedError/tooManyUnfinishedJoins`` until its app starts it
+again, and the guest refuses to dial until its app stops browsing and starts again. Against one dial that
+is a chance of one in 100,000; against a person who dials ten times over, all broken off, one in 10,000. A
+stranger can use the ten up to end an open session, which is the price of the count. A guest that leaves
+without a word is counted too, but one that says a word first is not, so a person, never the app by itself,
+should call ``ProximityHostedSession/admitAnother()``. Until two people have compared them, an app does not
+know whom it joined. ``ProximityHostedPair/binding`` is 32 bytes from the same secret for a later pairing
+step to sign.
+
+**Everything after the join is sealed** by `HostedSeal`. TLS here accepts any certificate and protects
+nothing by itself. There is one key a direction, fresh for each connection; the nonce is the stream and a
+counter, so a repeated, missing or moved frame does not open; the stream and the frame's kind are
+authenticated. A length is held to its ceiling before one byte of the frame is read.
+
+**Who is in.** The first guest whose join is complete and whose first sealed frame has opened. The listing
+is withdrawn at that moment and anyone else at the door is refused, for good: a connection is only ever let
+in through the listing it came in on. Four may be at the door at once, and one that says nothing makes
+room. ``ProximityHostedSession/admitAnother()`` ends the pair and lists again under the same name and
+number.
+
+**After a drop** the host lists a mark only its guest can recognize, without name or number. Only the
+holder of the secret returns, under fresh keys. The secret is in memory alone: an app that is ended has
+lost it. A goodbye ends the pair for good. Silence for ten seconds is a drop; each side sends a beat every
+two. Anyone can list a copy of the mark's listing, so the guest tries each in turn and never breaks a try
+off while its listing is there.
+
+**A connection that carries nothing** is given up when the app says. A radio that changes its road can
+finish a connection's handshake and then lose all of it for many seconds, while a fresh one gets through.
+How long that is worth waiting for is a matter of the app and its people, so ``ProximityGuestPatience`` has
+no default:
+
+```swift
+// Give a silent connection up after 4 seconds, at most 3 times, within 20 seconds in all.
+let patience = ProximityGuestPatience(dial: .seconds(20), answer: .seconds(4), extraDials: 3, return: .seconds(60))
+```
+
+ProximityKit keeps the limits and the rules. ``ProximityGuestPatience/answer`` is at least two seconds and
+at most the dial's own time, and there are at most three ``ProximityGuestPatience/extraDials``; 0 stays on
+the first connection. Each one has fresh keys and a fresh commitment, and all of them are one dial to the
+app. Once the host has answered, the guest stays on that connection and reveals on no other, and the host
+lets one in, so one dial is still one guess for a device in the middle. A host whose answer was lost counts
+an unfinished join, because that device could claim the same: each extra dial can cost one of the host's
+ten.
+
+A try to return is given up after the same wait, and the next one follows.
+``ProximityGuestPatience/extraDials`` does not bound those, 0 included: ``ProximityGuestPatience/return``
+does, and since only the pair's secret gets back in, they cost the host nothing.
+
+**A listing that goes away under a dial** is replaced by the one new listing with the same name and number,
+at once, and only once it has gone; with none within two seconds the dial ends as
+``ProximityGuestEnd/listingWithdrawn``. **A listener that dies** is started again up to three times, and
+again when the app calls ``ProximityHostedSession/appBecameActive()``, with the same phase, number and
+secret. The guest has the same method. An app calls both whenever it becomes active; this module reads no
+app lifecycle.
+
+**Files** go disk to disk in pieces of 1 MiB with one in memory, each try on a stream of its own. The
+receiving app gets a ``ProximityFileOffer`` and answers with a ``ProximityFileDestination`` of its own
+choosing or refuses; the offered name is a token that can never be a path. After a drop a file carries on
+from its last whole piece. The whole is checked against its SHA-256 before it appears at the destination,
+and a wrong one is deleted. A send that waits when its connection drops never returns, so nothing waits for
+it: each try has a number, and a late one is ignored. A stream that arrives before a side takes streams is
+lost, so the guest takes them from the start of a connection and holds them until its join is done.
+
+**A device that locks** makes files under complete protection unreadable and unwritable until it is
+unlocked. Either side then holds the transfer and tells the other, which holds it too; both show
+``ProximityFileTransfer/State/waiting``, with ``ProximityFileTransfer/waitingFor`` saying which device it
+is, and nothing that is here is deleted. The side that held it tries again three times, a second apart, and
+starts over with each piece that moves, each return after a drop and each `appBecameActive()`. A locked
+file is told apart by the error, not permitted, on a file whose protection locks, while an empty file made
+to find out cannot be opened again either. Refused with the device unlocked, it ends after those three
+tries as ``ProximityFileTransfer/Failure/notPermitted``: a Mac may never grant complete protection, and
+less than the app asked for is never taken in its place. A full disk, a missing folder, a taken destination
+or a file with other permissions ends the transfer at once. Every refusal is logged as
+`hosted.file.stepFailed`, with its error's domain and code. A made-up file system has shown all this. An
+iPhone locked while it received has shown the hold, and the file carrying on once it was unlocked.
+
+**An app that is ended while it receives** leaves the unfinished file behind. ProximityKit cannot remove it
+safely, since it knows neither the folder nor whether another process is receiving there, so the app does,
+before it starts a session: ``ProximityFileDestination/isPartialFile(_:)`` tells which files.
+
+**Limits.** ``ProximityHostedLimits`` and ``ProximityGuestPatience`` are the app's, under ceilings it cannot
+raise (256 KiB a message, 4 GiB a file). All wording is the app's: states and errors carry no text for a
+person.
+
+- ``ProximityHostedSession``
+- ``ProximityGuestSession``
+- ``ProximityHostedPair``
+- ``ProximityHostedListing``
+- ``ProximityHostedNumber``
+- ``ProximityHostedLimits``
+- ``ProximityGuestPatience``
+- ``ProximityGuestEnd``
+- ``ProximityHostedError``
+- ``ProximityHostedRoute``
+- ``ProximityFileOffer``
+- ``ProximityFileAnswer``
+- ``ProximityFileDestination``
+- ``ProximityFileTransfer``
+
 ### Ranging
 
 Each connection's provider is its host's (``ProximityHost/makeProximityRangingProvider()``, no default):
@@ -2091,31 +2193,21 @@ Each connection's provider is its host's (``ProximityHost/makeProximityRangingPr
 - ``RangingState``
 - ``RangingPeerRemoval``
 
-### Foreground anchor
-
-- ``ProximityForegroundAnchoring`` — the seam. Since P9 item 5 its only shipping conformer is the
-  no-op, which is ``ProximityCoordinator``'s unconditional default: the app raises no proximity Live
-  Activity, because no widget ever declared an `ActivityConfiguration` for its attributes. The
-  launch-time reaper of the activities earlier builds stranded is the app's since plan step A0.6.
-
 ### Trust and verification
 
 The session trust policies, the coach session contract, the keep-as-friend review and the trainer
 export body are Fernlet's rules, and the trust vault holds Fernlet's records, so they live in
-`FernletConnections`. The managers ask the host's records their two trust questions through
-``ProximityTrustStore``, which Fernlet's vault answers; a manager gets each
-connection's policy from ``ProximityHost/makeProximityTrustPolicy()``, and a trainer-mode
-coordinator refuses any inbound blob over ``ProximityCoordinator/maxTrainerModeInboundBytes`` before
-decoding it. A coordinator records its audit events through its policy as ``ProximitySessionAudit``
+`FernletConnections`. A manager gets each
+connection's policy from ``ProximityHost/makeProximityTrustPolicy()``, and a
+coordinator refuses any inbound message over its policy's
+``ProximityConnectionPolicy/maximumInboundBytes`` before decoding it. A coordinator records its audit events through its policy as ``ProximitySessionAudit``
 values, which carry an envelope's payload token as a plain string and name no host's record; a
 policy that keeps an audit trail converts each into its own row (Fernlet's, in `FernletConnections`,
 into the `TrainerAuditEvent` the vault keeps). The vault is not itself a policy.
 
 - ``ProximityTrustPolicy``
 - ``ProximitySessionAudit``
-- ``ProximityTrustStore``
-- ``CoachVerificationCeremony``
-- ``FriendsDiscoveryEntry``
+- ``ProximityPeerVerificationCeremony``
 - ``ProximityVerifyQR``
 - ``ProximityVerifySignature``
 - ``VerifyChallengePayload``
@@ -2490,7 +2582,7 @@ a projection.** Four things landed together.
   the two honest costs (`.staged` ≠ delivered; a recipient's refusal does not refund the cooldown)
   are named rather than hidden.
 - **The ack ceremony has ONE call site**, resolved inside `commitLocalDelivery` — the single door
-  both the live path and re-entry job 4 already reach — so `mayCommitRoutedHeartLedgerJudgement`
+  both the live path and re-entry job 4 already reach — so `mayCommitRoutedLedgerJudgement`
   stays defined once and the live door judges an in-person heart in the same pass instead of waiting
   for a rising access edge. The heart stage's extra leg (`sessionState == .activeForeground`) is
   **not inert**: `.linksLost` moves the machine to `.partitioned`, so a link blip defers a heart —
@@ -2499,7 +2591,7 @@ a projection.** Four things landed together.
   `joining` and raises no further `peerCommitted`, so `recordVerifiedAdmissionDurably` re-asserts
   that one commit (`reassertCommitIntoAdoptedMesh()`, fix review P1-1) — without it the yielding
   half of every pairwise founding judged no heart for the whole session. FINAL refusals (not a friend, a removed or locally BLOCKED origin, a
-  malformed body) are marked in a memory-only `routedHeartRefusedKeys`; the retryable ones (a closed
+  malformed body) are marked in a memory-only `routedJudgementRefusedKeys`; the retryable ones (a closed
   predicate, hearts off, an unloaded ledger, the ledger's own five-minute receive cooldown) are not,
   so a flip or a foreground return heals for free. The ceremony is generic over the ledger judge
   the row's token registered (``MeshRoutedLedgerJudge``; Fernlet's is the session hearts', in
@@ -3260,7 +3352,7 @@ only the transport is conditional, so a solo member's capture is silent rather t
 ``MeshRoutedShareRefusal`` names what a failed mint failed at, published as a frozen token on the
 manager's observed `routedShareRefusal` (a sender reports one through
 ``MeshNetworkManager/noteRoutedShareRefusal(_:error:)``) for the app to fork into localized copy (the P5 review's
-finding 5 retired the in-package `meshError` sentence). Wrap keys come from **handshake-verified** sources only — a live slot's verified key, or the
+finding 5 retired the in-package sentence). Wrap keys come from **handshake-verified** sources only — a live slot's verified key, or the
 session-roster entry written from that same value — so a destination with neither refuses the whole
 mint by name: the stated outage covers a star topology, a roster above the slot cap and any
 resumption, and the real fix is a signed key-advertisement frame, handed forward.
@@ -3510,6 +3602,8 @@ back out of the ledger**. A developed, departed or terminated mesh is barred fro
 - ``MeshRoutedItemBodyFormat``
 - ``MeshRoutedShareSkip``
 - ``MeshRoutedShareRefusal``
+- ``MeshSessionProblem``
+- ``MeshRoutedOpaqueBody``
 - ``MeshRoutedOriginationOutcome``
 - ``MeshRoutedDeliveryError``
 - ``MeshRoutedOriginQuotaKey``
@@ -3614,7 +3708,6 @@ back out of the ledger**. A developed, departed or terminated mesh is barred fro
 - ``MeshAdmissionToken``
 - ``MeshRemovalProposalPayload``
 - ``MeshRemovalSecondPayload``
-- ``MeshFriendVouchListPayload``
 - ``MeshKeyRotationPayload``
 - ``MeshKeyAckPayload``
 - ``MeshRotationSyncPayload``
@@ -3637,6 +3730,23 @@ presence tags are `FernletSocial`'s.
 - ``PresenceEpochPosture``
 - ``PresencePostureError``
 
+**A connection has no kinds, only a policy.** ``ProximityConnectionPolicy`` is what the app says about one
+connection: its own word for it, what lets a verified peer in (closeness, a person's yes, or nothing more),
+whether a lost link comes back, and how large a message it takes, up to 16 MiB. No field has a default. A mesh
+takes its host's (``ProximityMeshSettings/policy``), a pair session and a tap rendezvous their profile's
+(``ProximityPairProfile/policy``). It is never sent, and each side runs under its own.
+
+**How near is near enough** is the app's: a ``ProximityTapHold``, with no default and never sent.
+ProximityKit bounds it because closeness stands for consent: at most one
+metre (a larger distance is cut to it), at most two seconds, and a value that is not finite or not above
+zero, or a longer hold, is refused: such a hold never connects anyone, and `proximity.tapHold.refused` is
+logged for each connection begun over it. Each phone measures for itself. Between two phones whose holds
+differ, the tap rendezvous needs both whole holds. The friend mesh needs a reading inside each phone's own
+distance, but only the first phone's hold time counts: when that hold completes, the other phone connects
+too if its own reading is no more than three seconds old, however much of its own hold is left. Those three seconds are ProximityKit's fixed limit, not the
+app's: they keep a peer's message from standing in for this phone's own closeness, which is why a hold may
+not come near them.
+
 ### Hearts
 
 The heart dead-drop, its sealer, prekey store and sealed sidecars, the heart ledger with its
@@ -3645,16 +3755,11 @@ bundle the signed identity introduction carries is this module's wire type.
 
 - ``ProximityPrekeyBundle``
 
-### Protected sidecar persistence
-
-- ``ProtectedSidecar``
-- ``SidecarSeal``
-
 ### Tap rendezvous
 
 Meeting someone new by tapping phones, with nothing identifying sent before both people say yes:
 ephemeral hellos, then sealed messages in a fixed order (ranging token, the reveal after this phone's
-own 25 cm dwell, the answer, and the long-term keys only after both said yes). It rotates at every start
+own connect hold, the answer, and the long-term keys only after both said yes). It rotates at every start
 and at least every 900 s. A host that meets people this way narrows the mesh's join doors with
 ``MeshNetworkManager/admissibleStrangerSigningKeys``.
 
@@ -3670,7 +3775,7 @@ system's error text.
 | `dial.timedOut` | the dial did not connect in 10 s | none |
 | `dialer.refused` | this phone would not take the other's dial (the radio's `pair.quic.helloRefused` then reads `ownerRefused`) | `reason`: `notRunning`, `linkUp`, `cooling`, `connecting`, `unknownPeer` |
 | `link.opened` | a link is up on this side; the dialing side's opens when its hello is written, before the other phone has ruled on it | `role`: `dialed`, `accepted` |
-| `link.notTaken` | a channel came up that this engine ended at once | `reason`: `notRunning`, `linkUp`, `unknownPeer` |
+| `link.notTaken` | a channel came up that this engine ended at once | `reason`: `notRunning`, `linkUp`, `unknownPeer`, `hostGone` |
 | `ranging.tokenReady` | the provider minted this side's ranging token | none |
 | `ranging.tokenFailed` | it could not, so the other phone never ranges against this one | `error` |
 | `ranging.tokenSent` | the token was sealed and handed to the link (both hellos had crossed) | none |
@@ -3679,11 +3784,11 @@ system's error text.
 | `ranging.didNotStart` | the provider threw | `error` |
 | `ranging.unsupported` | the provider reports no ranging hardware, once a link | none |
 | `ranging.noDistanceYet` | the first reading with no distance, before any distance | `seconds` since the link opened |
-| `ranging.firstDistance` | the first distance read on the link | `close` (within 3 m), `seconds` |
+| `ranging.firstDistance` | the first distance read on the link | `close` (within the profile's near distance), `seconds` |
 | `ranging.suspended`, `ranging.resumed` | the provider's session was suspended, and ran again | none |
 | `ranging.peerRemoved` | the provider dropped the other phone; a timeout is measured again, on the same link | `reason`: `timedOut`, `peerEnded`, `unknown`; `measured`, `seconds` |
 | `ranging.invalidated` | the provider's session was invalidated; nothing restarts it on this link | `error`, the framework's code and text |
-| `link.ended` | the link ended | `reason`: `idle` (no reading within 3 m for 30 s), `measuringEnded` (the provider's session was invalidated), `peerStoppedMeasuring`, `silent` (within 3 m, then no reading for 8 s), `disconnected`, `leftTheAir`, `sendFailed`, `declinedHere`, `declinedThere`, `questionTimedOut`, `peerAnswerTimedOut`, `withdrawn`, `refused` (with `detail`, the rule that broke), `matched`, `rotated`, `stopped`; `measured`, `close`, `tapped`; `seconds` |
+| `link.ended` | the link ended | `reason`: `idle` (no near reading for 30 s), `measuringEnded` (the provider's session was invalidated), `peerStoppedMeasuring`, `silent` (near, then no reading for 8 s), `disconnected`, `leftTheAir`, `sendFailed`, `declinedHere`, `declinedThere`, `questionTimedOut`, `peerAnswerTimedOut`, `withdrawn`, `refused` (with `detail`, the rule that broke), `matched`, `rotated`, `stopped`; `measured`, `close`, `tapped`; `seconds` |
 
 - ``ProximityTapRendezvous``
 - ``ProximityTapRendezvousProfile``
@@ -3702,8 +3807,12 @@ believes, and the area its own audit events go under. Fernlet's recipe profile i
 repository's example app, `Examples/ProximityPing`, builds one from this module's public API alone,
 on a namespace of its own, and trades a sealed ping and pong over it. The session owns its radio, this
 device's identity cache and a replay cache; holds at most one verified pairing, under the two-device
-cap's four layers; builds each pairing's ``ProximityCoordinator`` over a trust policy it retains and no
-ranging provider (since 0.3.0 a pairing hands out no ranging token), begun in friend mode and committed at the proximity gate with no user step;
+cap's four layers; builds each pairing's ``ProximityCoordinator`` over a trust policy it retains and,
+unless its profile's policy lets a peer in by closeness, no ranging provider (since 0.3.0 such a pairing hands out
+no ranging token), begun under that policy, whose person, if it asks one, answers through
+``ProximityPairSession/answerPairing(_:to:)``, naming the ``ProximityPairCandidate`` it answers, within five
+minutes of the peer being verified; hands the app nothing from a peer that was not let in, keeping a little of
+what such a peer sends until the answer (``ProximityPairSession/payloadHandler``);
 and sends through the coordinator's public token send, sealed to the verified peer. It checks its
 profile against its namespace at construction and refuses one that is not of it, under
 `<auditArea>.profile.namespaceMismatch`, as it refuses an identity of another namespace.

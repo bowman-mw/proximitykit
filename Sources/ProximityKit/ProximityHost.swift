@@ -14,7 +14,8 @@ import Foundation
 /// fact, not the mechanism's: the host's protocol identity, ``proximityNamespace``, its install
 /// binding, ``proximityInstallBinding``, the session trust policy every connection's coordinator
 /// consults, ``makeProximityTrustPolicy()``, the ranging provider each connection's coordinator
-/// measures distance with, ``makeProximityRangingProvider()``, the device identity a manager holds,
+/// measures distance with, ``makeProximityRangingProvider()``, what the app decides about its
+/// mesh, ``proximityMesh``, the device identity a manager holds,
 /// ``makeProximityIdentity()``, the routed types its features carry, ``meshRoutedTypeEntries``, the
 /// name this device goes by when its user set none, ``proximityFallbackDisplayName``, and where its
 /// installation keeps its files, ``proximitySupportDirectory``. The
@@ -32,7 +33,7 @@ public protocol ProximityHost: AnyObject {
     ///
     /// **No default, because what a device is called is a platform fact**, and ProximityKit reads
     /// none: a host that supplies none fails to compile. The name goes on the air before any identity
-    /// is verified (the recipe radio's unauthenticated TXT `name`), so it must never identify the
+    /// is verified (the pair radio's unauthenticated TXT `name`), so it must never identify the
     /// person. On iPhone and iPad, `UIDevice.current.name` is the generic model name ("iPhone") for an
     /// app without the user-assigned-device-name entitlement, and Fernlet's app answers it in
     /// `ProximityHostAdapter.swift`. On a Mac every system source of the device's name is the user's
@@ -203,6 +204,18 @@ public protocol ProximityHost: AnyObject {
     /// would let one session's end stop the other's ranging.
     func makeProximityRangingProvider() -> any RangingProvider
 
+    /// What the app decides about its mesh: how its connections behave (how near two phones must come, and for how
+    /// long, among it) how long it waits for people, and what a mesh nobody named is called.
+    ///
+    /// **No default, because it is consent** and belongs to the app: a host that supplies none fails to compile. Read
+    /// once, as a ``MeshNetworkManager`` is built, and never sent. ProximityKit only bounds it
+    /// (``ProximityMeshSettings``, ``ProximityConnectionPolicy``, ``ProximityTapHold``). A host that draws "close enough"
+    /// asks its own hold's ``ProximityTapHold/contains(_:)`` about ``ProximityCoordinator/lastKnownDistance``.
+    ///
+    /// A pair session and a tap rendezvous take their profile's policy, not this one, so nothing reads it on a host
+    /// that runs no mesh.
+    var proximityMesh: ProximityMeshSettings { get }
+
     /// A fresh device identity for a manager that was handed none: the identity
     /// ``MeshNetworkManager``, ``ProximityPairSession`` and FernletSocial's `PresenceManager`
     /// build by default, once each, at construction.
@@ -245,8 +258,8 @@ public protocol ProximityHost: AnyObject {
     ///
     /// Read once, by ``MeshNetworkManager``'s initializer, which builds its one routed type registry
     /// from these rows alone. What the engine itself applies to a row is exactly this: at most sixteen
-    /// rows are read, a token's first row wins, and a row is registered only when its relay retention is
-    /// one the engine implements, its cap is at least 1 byte and its cap is at most the wire bound
+    /// rows are read, a token's first row wins, and a row is registered only when its token is
+    /// not one its namespace reserves, its relay retention is one the engine implements, its cap is at least 1 byte and its cap is at most the wire bound
     /// (`MeshRoutedManifestFormat.maxContentByteCount`); any other row is dropped, its token then
     /// refused at every door. The widest accepted row's cap is the one resident bound the engine's
     /// seal, open and projection guard share. Every door that admits, resolves, acknowledges or

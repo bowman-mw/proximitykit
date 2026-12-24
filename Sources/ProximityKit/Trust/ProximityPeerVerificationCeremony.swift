@@ -1,24 +1,25 @@
 import Foundation
 
-/// Verification ceremony for the in-person coach session (Increment 10 of
-/// Docs/Plan-Prekeys-ProtectedLoad-CoachMesh-2026-07-26.md).
+/// Verification ceremony for a session with exactly one peer: one phone shows a signed QR, the other
+/// scans it, and each ends with proof of who it is talking to. Its audit events keep the `coach.verify`
+/// spelling of the first session that used it: they are tokens a host may have kept.
 ///
 /// The friend mesh's QR ceremony is structurally bound to `PeerSlot`s
 /// (`MeshNetworkManager.beginQRVerification` takes the scanning row's slot id and keys
-/// `pendingQRVerifications` by it) — a coach session has no slot, so this is a fresh
+/// `pendingQRVerifications` by it) — a one-peer session has no slot, so this is a fresh
 /// implementation over the SAME wire primitives (`ProximityVerifyQR`, `VerifyChallengePayload`,
 /// `VerifyResponsePayload`, `ProximityVerifySignature` — all slot-independent, and the
 /// `.verifyChallenge`/`.verifyResponse` payload types already exist and are sealing-required).
-/// A coach session is single-peer, so the binding is to the PEER'S SIGNING KEY instead of a slot.
+/// The binding is to the PEER'S SIGNING KEY instead of a slot.
 ///
 /// Carried forward from the 2026-07-25 review round — the defect that is easy to reintroduce in
-/// a fresh implementation, and whose blast radius is larger on a coach channel:
+/// a fresh implementation, and whose blast radius is larger where one peer is all there is:
 ///  1. the displayed nonce is bound to the SPECIFIC peer the sheet was opened for;
 ///  2. the response is signed only AFTER that binding check passes;
 ///  3. a wrong-peer challenge is dropped WITHOUT clearing the nonce — burning it is exactly how
 ///     a racing third party would deny the named peer their genuine round.
 @MainActor
-public final class CoachVerificationCeremony {
+public final class ProximityPeerVerificationCeremony {
 
     /// What to do with an inbound challenge (displayer side). Only `.respond` carries a
     /// signature — every drop verdict is produced BEFORE any signing happens.
@@ -49,7 +50,7 @@ public final class CoachVerificationCeremony {
 
     // MARK: - Displayer side
 
-    /// The signed QR for the named peer to scan. The sheet says "Verify with <coach>", so the
+    /// The signed QR for the named peer to scan. The sheet says "Verify with <name>", so the
     /// binding is minted here, at display time — never guessed at challenge time.
     public func makeDisplayURL(forPeerSigningKey peerSigningKey: Data) -> URL? {
         guard !peerSigningKey.isEmpty,
@@ -118,8 +119,8 @@ public final class CoachVerificationCeremony {
 
     // MARK: - Scanner side
 
-    /// A `fernlet://verify` QR was scanned during a coach session. Validates signature +
-    /// freshness AND that the QR belongs to the SESSION PEER — a coach session has exactly one
+    /// A `fernlet://verify` QR was scanned during the session. Validates signature +
+    /// freshness AND that the QR belongs to the SESSION PEER — the session has exactly one
     /// counterpart, so a valid QR from anyone else is refused outright rather than searched for.
     /// Returns the sealed challenge to send, or nil when nothing should be sent.
     public func beginVerification(

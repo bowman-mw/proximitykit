@@ -238,30 +238,6 @@ public nonisolated struct MeshAdmissionToken: Codable, Equatable, Sendable {
     }
 }
 
-/// Sent after a successful trusted handshake so peers can label strangers as "Friend of Aisha"
-/// in the mesh roster.
-///
-/// ``MeshNetworkManager`` caches vouches in memory only — never persisted across app launches —
-/// and the cache expires after 2 hours.
-public nonisolated struct MeshFriendVouchListPayload: Codable, Equatable, Sendable {
-    public let voucherFingerprint: String
-    public let voucherDisplayName: String
-    public let trustedFingerprints: [String]
-    public let expiresAt: Date
-
-    public init(
-        voucherFingerprint: String,
-        voucherDisplayName: String,
-        trustedFingerprints: [String],
-        expiresAt: Date
-    ) {
-        self.voucherFingerprint = voucherFingerprint
-        self.voucherDisplayName = voucherDisplayName
-        self.trustedFingerprints = trustedFingerprints
-        self.expiresAt = expiresAt
-    }
-}
-
 // MARK: - Phase 3 Group Encryption Payloads
 
 /// Why a key rotation is happening (network migration P3 item 5, plan §8.3).

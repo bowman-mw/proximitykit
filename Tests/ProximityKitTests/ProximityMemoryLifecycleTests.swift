@@ -66,24 +66,27 @@ import Testing
     }
 
     /// **ML2.** Every file of the module that registers a block-based observer
-    /// (``FileFacts/addsBlockObserver``) removes it, and at least ``minimumObserverFiles`` such files are
-    /// read, over every Swift file of the module at the walk's floor.
+    /// (``FileFacts/addsBlockObserver``) removes it, over every
+    /// Swift file of the module at the walk's floor. None registers one since 0.5.0, so a planted file that never
+    /// removes its observer is read beside them and must be the one violation: a matcher that stops seeing it
+    /// fails here, as the module's own registrar was once the floor.
     @Test func ml2EveryBlockObserverIsRemoved() throws {
         let files = try Self.scan()
         #expect(files.count >= PackageSwiftFiles.sourceFloor, """
             the lifecycle scan read \(files.count) ProximityKit files (floor \(PackageSwiftFiles.sourceFloor)): \
             the walk is broken, not the module clean
             """)
-        let registrars = files.filter(\.addsBlockObserver)
-        #expect(registrars.count >= Self.minimumObserverFiles, """
-            Found only \(registrars.count) block-observer files in ProximityKit (floor \(Self.minimumObserverFiles)) \
-            — the observer matcher has stopped matching
+        let planted = Self.facts(for: "Planted.swift", source: """
+            token = NotificationCenter.default.addObserver(
+                forName: .x, object: nil, queue: .main) { [weak self] _ in self?.reload() }
             """)
-        let violations = registrars.filter { !$0.removesObserver }.map { Self.printed($0.path) }
+        let found = (files + [planted]).filter { $0.addsBlockObserver && !$0.removesObserver }.map(\.path)
+        #expect(found.contains(planted.path), "the observer matcher has stopped matching")
+        let violations = found.filter { $0 != planted.path }.map { Self.printed($0) }
         #expect(violations.isEmpty, """
             ML2: these ProximityKit files register a block-based NotificationCenter observer (the center \
             retains the block and everything it captures) but never removeObserver it. Hold the token and \
-            remove it in an isolated deinit, as ProtectedSidecar does; ProximityKit's code holds no exemption \
+            remove it in an isolated deinit; ProximityKit's code holds no exemption \
             from this rule:
             \(violations.joined(separator: "\n"))
             """)
@@ -208,11 +211,6 @@ import Testing
     /// `isolated deinit`). A wall that finds fewer has stopped looking; a new holder raises the count
     /// and is held to ML1.
     static let minimumTaskHolderFiles = 6
-
-    /// Files of the module with a block-based observer, MEASURED at ProximityKit plan step A1.1.17
-    /// (2026-10-14): one, `HeartSharing/ProtectedSidecar.swift`, which removes it. A wall that finds fewer
-    /// has stopped looking.
-    static let minimumObserverFiles = 1
 
     /// Files of the module holding an `unowned` `ProximityHost`, MEASURED at ProximityKit plan step
     /// A1.1.17 (2026-10-14): two, `Mesh/MeshNetworkManager.swift` and

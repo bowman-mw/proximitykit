@@ -31,6 +31,10 @@ public nonisolated struct ProximityPairProfile: Hashable, Sendable {
     /// before 0.3.1 wrote. A plain claim, as every TXT field is, never evidence. Each token is 1 to 16
     /// lowercase ASCII letters or digits, at most four of them, or the session refuses the profile.
     public let advertisedFeatures: Set<String>
+    /// How this kind of connection behaves: what lets the other person in, whether a lost link comes back and
+    /// how large a message it takes. A profile whose person already picked the other device from a list says
+    /// ``ProximityConnectionPolicy/Confirmation/onceVerified``.
+    public let policy: ProximityConnectionPolicy
 
     /// A profile.
     ///
@@ -39,14 +43,16 @@ public nonisolated struct ProximityPairProfile: Hashable, Sendable {
     ///   - radio: The pair-session radio of the host's namespace the session runs on.
     ///   - advertisementMode: The TXT record's `mode` value.
     ///   - advertisedFeatures: What the connection says it takes besides; none by default.
+    ///   - policy: How the connection behaves. It has no default.
     public init(
         auditArea: String, radio: ProximityNamespace.Radio, advertisementMode: String,
-        advertisedFeatures: Set<String> = []
+        advertisedFeatures: Set<String> = [], policy: ProximityConnectionPolicy
     ) {
         self.auditArea = auditArea
         self.radio = radio
         self.advertisementMode = advertisementMode
         self.advertisedFeatures = advertisedFeatures
+        self.policy = policy
     }
 }
 
@@ -88,12 +94,27 @@ public struct ProximityPairPeer: Identifiable, Equatable {
     }
 }
 
+/// A verified peer that waits to be let in (``ProximityPairSession/Event/confirming(_:)``): what the app shows
+/// the person, and what their answer must name (``ProximityPairSession/answerPairing(_:to:)``).
+public nonisolated struct ProximityPairCandidate: Identifiable, Equatable, Sendable {
+    /// This one connection, new each time, so an answer that comes late is never taken for the next peer's,
+    /// even the same device's.
+    public let id: UUID
+    /// The verified fingerprint of the peer's signing key: the only part of a candidate that is proven.
+    public let fingerprint: String
+    /// The name its picker row shows: a kept friend's own when the host recognized one, else what the device
+    /// advertised, or the host's floor. Not proven: a peer discloses its signed name only once it said yes.
+    public let name: String
+}
+
 /// One live pairing: the peer, its channel + coordinator, and (once the handshake completes) the
 /// verified fingerprint and KA key.
 ///
 /// Under the hard 2-device cap the session holds at most one of these at a time.
 private struct PairConnection: Identifiable {
     let id: UUID
+    /// Names this one connection to the app (``ProximityPairCandidate/id``); `id` is the device's handle.
+    let candidateID = UUID()
     let peer: PeerHandle
     let channel: NetworkPeerChannel
     let coordinator: ProximityCoordinator
@@ -106,6 +127,8 @@ private struct PairConnection: Identifiable {
     let trustPolicy: any ProximityTrustPolicy
     /// Whether the peer was introduced to a throwaway identity and no name (``PairIntroduction/stranger``).
     var isAnonymous = false
+    /// Whether ``ProximityPairSession/Event/confirming(_:)`` was reported for it.
+    var wasSeenAtItsGate = false
     /// Whether this device opened the tunnel, read when the channel came up, so a payload that arrives as
     /// the tunnel closes is still judged by it (``ProximityPairSession/peerKeyMayBeTemporary(on:)``).
     let wasDialedHere: Bool
@@ -167,11 +190,12 @@ private struct LiveSend {
 ///
 /// It owns its radio (a ``ProximityPairRadioSession``, the QUIC ``NetworkPairSession`` in
 /// production, on the profile's row), this device's ``IdentityService`` cache and a ``ReplayCache``.
-/// Each pairing is a ``ProximityCoordinator`` over no ranging and a trust policy the
+/// Each pairing is a ``ProximityCoordinator`` over a trust policy the
 /// session retains for the pairing's life, ``ProximityHost/makeProximityTrustPolicy()`` (the
 /// coordinator's trust ref is `weak` — dropping the retention silently disables the revoked/blocked
-/// drops), begun in friend mode as the browser on both ends and committed at the proximity gate
-/// without a user step; its verified payloads go to ``payloadHandler``, and its diagnostics to the
+/// drops), begun as the browser on both ends under the profile's ``ProximityPairProfile/policy``, which
+/// says what lets the other device in; where that is a person, ``answerPairing(_:to:)`` is their answer. It
+/// ranges only where the policy lets a peer in by closeness; its verified payloads go to ``payloadHandler``, and its diagnostics to the
 /// ``inspector`` the host bound at construction, if any. The hard 2-device cap is
 /// enforced at four layers: the inbound dialer gate, the outbound send guard, the connecting-window
 /// check, and the belt-and-braces channel admission — with the radio PAUSED while paired
@@ -294,8 +318,10 @@ public final class ProximityPairSession {
         case channelOpened(name: String)
         /// A pairing was registered and discovery closed; the paired device's name.
         case closedToOthers(pairedWith: String)
-        /// A pairing reached the proximity gate and is being committed.
-        case confirming
+        /// A pairing's peer is verified and waits to be let in: a moment under
+        /// ``ProximityConnectionPolicy/Confirmation/onceVerified``, and otherwise until the phones were held
+        /// together or the person answered (``ProximityPairSession/answerPairing(_:to:)``). It names who waits.
+        case confirming(ProximityPairCandidate)
         /// A pairing's identity verified; the verified name, or the fingerprint when none was disclosed.
         case verified(name: String)
         /// The last pairing's record was evicted and discovery reopened.
@@ -1125,9 +1151,9 @@ public final class ProximityPairSession {
         let coordinator = ProximityCoordinator(
             identity: shownIdentity,
             transport: channel,
-            // A pair session commits by itself and reads no distance, so it hands nobody a ranging token
-            // and measures nobody, whatever provider the host's other connections use.
-            ranging: NoopRangingProvider(),
+            // Where closeness does not decide, nobody is handed a ranging token and nobody is measured,
+            // whatever provider the host's other connections use.
+            ranging: profile.policy.hold == nil ? NoopRangingProvider() : store.makeProximityRangingProvider(),
             inspector: inspector,
             payloadHandler: payloadHandler,
             trustPolicy: trustPolicy,
@@ -1137,6 +1163,7 @@ public final class ProximityPairSession {
             timeoutSeconds: 25
         )
         coordinator.hearOnlyTheIntroducedPeer()
+        coordinator.holdPayloadsUntilLetIn()
         if let friend = introduction.friend {
             coordinator.sealEveryFrame(toPeerSigningWith: friend.signingPublicKey)
         }
@@ -1163,8 +1190,9 @@ public final class ProximityPairSession {
         )
         registerConnection(connection)
 
+        let policy = profile.policy
         spawnHostPinned { [weak self] in
-            await coordinator.begin(role: .browser, mode: .friend)
+            await coordinator.begin(role: .browser, policy: policy)
             channel.notifyConnected()
             self?.checkCoordinatorStates()
         }
@@ -1250,21 +1278,55 @@ public final class ProximityPairSession {
         )
     }
 
+    /// The person's answer to the peer that waits to be let in (``Event/confirming(_:)``): yes lets it in, no
+    /// ends the pairing and reopens discovery.
+    ///
+    /// What the peer sent the app meanwhile is handed to ``payloadHandler`` on a yes, and thrown away on a no,
+    /// a timeout or a stop.
+    ///
+    /// - Parameters:
+    ///   - yes: Whether the person said yes.
+    ///   - candidate: Whom they were asked about (``ProximityPairCandidate/id``).
+    /// - Returns: Whether the answer was taken: `false`, and nothing happens, when that connection is gone or no
+    ///   longer waits.
+    @discardableResult
+    public func answerPairing(_ yes: Bool, to candidate: ProximityPairCandidate.ID) -> Bool {
+        guard let connection = connections.first(where: { $0.candidateID == candidate }),
+              Self.peerAtItsGate(connection.coordinator.state) != nil else { return false }
+        let coordinator = connection.coordinator
+        // host-pin: exempt — coordinator/channel only, no `self`, no host read
+        Task { yes ? await coordinator.confirmOnScreen() : await coordinator.cancel() }
+        return true
+    }
+
+    /// The verified peer `state` keeps waiting to be let in, or nil when it keeps nobody.
+    private static func peerAtItsGate(_ state: ProximityCoordinator.State) -> ProximityCoordinator.PeerIdentity? {
+        switch state {
+        case .awaitingManualCommit(let peer), .awaitingProximityCommit(let peer), .awaitingUserConfirmation(let peer):
+            return peer
+        default:
+            return nil
+        }
+    }
+
+    /// Tells the owner that `peer` waits on `connection`.
+    private func emitConfirming(_ peer: ProximityCoordinator.PeerIdentity, on connection: PairConnection) {
+        emit(.confirming(ProximityPairCandidate(
+            id: connection.candidateID, fingerprint: peer.fingerprint, name: displayName(for: connection))))
+    }
+
     private func checkCoordinatorStates() {
         for index in connections.indices {
-            switch connections[index].coordinator.state {
-            case .awaitingManualCommit, .awaitingProximityCommit:
-                let coordinator = connections[index].coordinator
-                emit(.confirming)
-                // host-pin: exempt — coordinator/channel only, no `self`, no host read
-                Task { await coordinator.commitManualProximity() }
-            default:
-                break
+            if let peer = Self.peerAtItsGate(connections[index].coordinator.state) {
+                connections[index].wasSeenAtItsGate = true
+                emitConfirming(peer, on: connections[index])
             }
 
             if case .connected(let peerIdentity) = connections[index].coordinator.state {
                 let fingerprint = peerIdentity.fingerprint
                 if connections[index].fingerprint != fingerprint {
+                    // A gate that opened between two looks was still passed.
+                    if !connections[index].wasSeenAtItsGate { emitConfirming(peerIdentity, on: connections[index]) }
                     connections[index].fingerprint = fingerprint
                     connections[index].verifiedKeyAgreementPublicKey = peerIdentity.keyAgreementPublicKey
                     ensureRecipient(for: connections[index], identity: peerIdentity)
@@ -1684,7 +1746,7 @@ public final class ProximityPairSession {
     /// Applies ``ProximityPairDiscoveryGate``'s verdict for `event` to the radio and tells the live
     /// exchange which way the door moved.
     ///
-    /// The two bare pause/resume call sites the recipe radio's owner used to hold are one table, so the
+    /// The two bare pause/resume call sites the pair radio's owner used to hold are one table, so the
     /// QUIC session can be bound to the contract rather than to a reading of two guard chains. The
     /// verdict is returned rather than swallowed because the resume's diagnostic line is conditional
     /// on it and the pause's is not — exactly as they are today.
@@ -1775,10 +1837,10 @@ public final class ProximityPairSession {
             payloadHandler: payloadHandler,
             trustPolicy: trustPolicy,
             replayCache: replayCache,
-            foregroundAnchor: NoopProximityForegroundAnchor(),
             displayName: displayName,
             timeoutSeconds: 0
         )
+        coordinator.holdPayloadsUntilLetIn()
         let connection = PairConnection(
             id: peer.id,
             peer: peer,
@@ -1802,6 +1864,9 @@ public final class ProximityPairSession {
     var radioForTesting: any ProximityPairRadioSession { session }
 
     var connectionCountForTesting: Int { connections.count }
+
+    /// The live pairings' coordinators, for the cells that read what the channel-ready door built.
+    var coordinatorsForTesting: [ProximityCoordinator] { connections.map(\.coordinator) }
 
     /// The run flag, exposed so the transport-error recovery tests can pin that a failed
     /// discovery (re)start flips it false — the property `start()`'s idempotence gate reads.

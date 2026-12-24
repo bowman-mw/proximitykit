@@ -3,8 +3,9 @@
 //
 // The rules a namespace is judged by: alone, once, when it is built (`soundness`), and against
 // another app's namespace (`familyCollisions(with:)`, `installationCollisions(with:)`). Every loop runs
-// over the namespace's fixed shape — at most 39 protocol labels, three radios, three keychain
-// services, four storage names, forty-six vocabulary fields — or over one value whose length a guard
+// over the namespace's fixed shape — at most 39 protocol labels and a hosted session's four, three
+// radios and a hosted session's one, three keychain services, four storage names, forty-one vocabulary
+// fields and the routed types the host listed — or over one value whose length a guard
 // has already bounded, or a string, token list or feature group the host wrote (its declared feature
 // labels are judged beside the protocol's).
 
@@ -59,7 +60,7 @@ nonisolated extension ProximityNamespace {
     static let maximumCommonNameBytes = 64
 
     /// The most characters a peer-name cap may allow: a name is a short label, and the loops that walk
-    /// one a character at a time (the recipe radio's advertised-name trim) are bounded by the cap.
+    /// one a character at a time (the pair radio's advertised-name trim) are bounded by the cap.
     static let maximumPeerNameLength = 63
 
     /// The characters of a key fingerprint, the shape this module's name filter,
@@ -80,8 +81,8 @@ nonisolated extension ProximityNamespace {
     ///   - installation: The installation to judge.
     /// - Returns: ``Soundness/sound``, or every violation in rule order.
     static func judge(family: Family, installation: Installation) -> Soundness {
-        var violations = labelViolations(family.purposes.labelRows(under: purposesPath))
-        violations += radioViolations(family.radios)
+        var violations = labelViolations(family.labelRows)
+        violations += radioViolations(family)
         if !isWellFormedURLScheme(family.verifyQR.urlScheme) {
             violations.append(.malformedURLScheme)
         }
@@ -94,7 +95,38 @@ nonisolated extension ProximityNamespace {
         violations += presentationViolations(family.radios)
         violations += peerNameViolations(
             installation.peerNames, meshInstanceNamePrefix: family.radios.meshInstanceNamePrefix)
+        violations += incompleteMeshViolations(family, installation)
         return violations.isEmpty ? .sound : .unsound(violations)
+    }
+
+    // MARK: Mesh
+
+    /// The mesh's six places in a family, stated all or none, and with them its two in the installation: a mesh
+    /// with some of them would sign, seal, store or listen under a value nobody wrote. An installation may name
+    /// the mesh's rows and files without a mesh; nothing is kept under them.
+    ///
+    /// - Parameters:
+    ///   - family: The family to judge.
+    ///   - installation: The installation to judge.
+    /// - Returns: The places left out, in field order, when the family states any.
+    private static func incompleteMeshViolations(_ family: Family, _ installation: Installation) -> [Violation] {
+        let purposes = family.purposes
+        let places: [(field: String, isStated: Bool)] = [
+            (field: "family.purposes.signature", isStated: purposes.signature.meshAdmissionTokenV2.role != .unstated),
+            (field: "family.purposes.keyDerivation", isStated: purposes.keyDerivation.meshTLSExporterV1.role != .unstated),
+            (field: "family.purposes.aead", isStated: purposes.aead.meshRoutedItemV1.role != .unstated),
+            (field: "family.purposes.hash", isStated: purposes.hash.meshEpochIDV1.role != .unstated),
+            (field: "family.radios.mesh", isStated: family.radios.mesh != nil),
+            (field: "family.vocabulary.mesh", isStated: family.vocabulary.mesh != nil)
+        ]
+        // R2: six places.
+        guard places.contains(where: { $0.isStated }) else { return [] }
+        let kept: [(field: String, isStated: Bool)] = [
+            (field: "installation.keychain", isStated: installation.keychain.statesMesh),
+            (field: "installation.storage", isStated: installation.storage.statesMesh)
+        ]
+        // R2: eight places.
+        return (places + kept).filter { !$0.isStated }.map { Violation.incompleteMesh(field: $0.field) }
     }
 
     // MARK: Labels
@@ -107,8 +139,9 @@ nonisolated extension ProximityNamespace {
         var violations = rows
             .filter { !isWellFormedLabel($0.purpose.data) }
             .map { Violation.malformedLabel(field: $0.field) }
-        // R2: every unordered pair once, over at most 39 protocol labels plus the feature labels the
-        // host declared: n(n−1)/2 comparisons, 741 for 39 alone and 820 with Fernlet's two salts.
+        // R2: every unordered pair once, over at most 39 protocol labels, a hosted session's
+        // four and the feature labels the host declared: n(n−1)/2 comparisons, 741 for 39 alone and
+        // 820 with Fernlet's two salts.
         for (index, row) in rows.enumerated() {
             for other in rows.dropFirst(index + 1) {
                 guard let violation = labelPairViolation(row, other) else { continue }
@@ -153,13 +186,13 @@ nonisolated extension ProximityNamespace {
     /// Radios: every service type and ALPN well-formed, the service types distinct, the ALPNs distinct,
     /// and the heartbeat well-formed.
     ///
-    /// - Parameter radios: The family's radios.
+    /// - Parameter family: The family, its hosted session's radio judged after its three others.
     /// - Returns: Each radio's malformed values in radio order, then duplicate service types, duplicate
     ///   ALPNs, and the heartbeat.
-    private static func radioViolations(_ radios: Radios) -> [Violation] {
+    private static func radioViolations(_ family: Family) -> [Violation] {
         var violations: [Violation] = []
-        // R2: three radios.
-        for (serviceType, alpn) in zip(radios.serviceTypeFields, radios.alpnFields) {
+        // R2: at most three radios, and the hosted session's.
+        for (serviceType, alpn) in zip(family.serviceTypeFields, family.alpnFields) {
             if !isWellFormedServiceType(serviceType.value) {
                 violations.append(.malformedServiceType(field: serviceType.field))
             }
@@ -167,9 +200,9 @@ nonisolated extension ProximityNamespace {
                 violations.append(.malformedALPN(field: alpn.field))
             }
         }
-        violations += duplicatePairs(radios.serviceTypeFields, Violation.duplicateRadioValue(field:otherField:))
-        violations += duplicatePairs(radios.alpnFields, Violation.duplicateRadioValue(field:otherField:))
-        if !isWellFormedHeartbeat(radios.meshHeartbeat) {
+        violations += duplicatePairs(family.serviceTypeFields, Violation.duplicateRadioValue(field:otherField:))
+        violations += duplicatePairs(family.alpnFields, Violation.duplicateRadioValue(field:otherField:))
+        if let heartbeat = family.radios.meshHeartbeat, !isWellFormedHeartbeat(heartbeat) {
             violations.append(.malformedHeartbeat)
         }
         return violations
@@ -278,7 +311,7 @@ nonisolated extension ProximityNamespace {
     /// - Returns: Malformed tokens, then duplicate tokens, then unknown tokens, then malformed summary
     ///   titles, each in declaration order.
     private static func vocabularyViolations(_ vocabulary: Vocabulary) -> [Violation] {
-        // R2: forty-six token fields, a set's or list's members bounded by the tokens the host listed.
+        // R2: forty-one token fields and the routed types, a set's or list's members bounded by the tokens the host listed.
         var violations = vocabulary.tokenFields
             .filter { field in
                 !field.tokens.allSatisfy { isWellFormedToken($0, maximumBytes: field.maximumBytes) }
@@ -294,7 +327,7 @@ nonisolated extension ProximityNamespace {
     }
 
     /// Tokens repeated within a group: the three session payload tokens, the capability tokens, the
-    /// four record kinds, the four routed types, the thirty mesh messages, and the session and mesh
+    /// four record kinds, the routed types with the reserved ones, the twenty-nine mesh messages, and the session and mesh
     /// messages together, which the coordinator and the mesh manager dispatch on one after the other.
     /// Other groups may share a token, as a record kind may spell the payload token of the message
     /// that carries its record.
@@ -306,12 +339,13 @@ nonisolated extension ProximityNamespace {
         let duplicate = Violation.duplicateToken(field:otherField:)
         var violations = duplicatePairs(vocabulary.session.payloadTypeFields, duplicate)
         violations += duplicatePairs(vocabulary.capabilities.knownFields, duplicate)
-        violations += duplicatePairs(vocabulary.membershipRecordKinds.fields, duplicate)
-        violations += duplicatePairs(vocabulary.routedTypes.fields, duplicate)
-        violations += duplicatePairs(vocabulary.mesh.fields, duplicate)
-        // R2: three session tokens by thirty mesh messages.
+        violations += duplicatePairs(vocabulary.membershipRecordKinds?.fields ?? [], duplicate)
+        violations += duplicatePairs(vocabulary.routedTypes?.fields ?? [], duplicate)
+        let messages = vocabulary.mesh?.fields ?? []
+        violations += duplicatePairs(messages, duplicate)
+        // R2: three session tokens by twenty-nine mesh messages.
         for session in vocabulary.session.payloadTypeFields {
-            for mesh in vocabulary.mesh.fields where mesh.value == session.value {
+            for mesh in messages where mesh.value == session.value {
                 violations.append(duplicate(session.field, mesh.field))
             }
         }
@@ -342,8 +376,8 @@ nonisolated extension ProximityNamespace {
         if !knownCapabilities.isSuperset(of: capabilities.assumedForLegacyPeers) {
             violations.append(.unknownToken(field: Capabilities.assumedForLegacyPeersField))
         }
-        // R2: thirty mesh messages.
-        violations += vocabulary.mesh.fields
+        // R2: twenty-nine mesh messages.
+        violations += (vocabulary.mesh?.fields ?? [])
             .filter { !payloads.known.contains($0.value) }
             .map { Violation.unknownToken(field: $0.field) }
         return violations
@@ -442,8 +476,8 @@ nonisolated extension ProximityNamespace {
     /// One violation per unordered pair of equal values, the earlier field first.
     ///
     /// - Parameters:
-    ///   - named: Fields and their values, in declaration order (at most thirty, or the capability
-    ///     tokens the host listed).
+    ///   - named: Fields and their values, in declaration order (at most twenty-nine, or the capability
+    ///     tokens or routed types the host listed).
     ///   - violation: Builds the violation from the earlier and the later field.
     /// - Returns: The violations, in pair order.
     private static func duplicatePairs(
@@ -451,8 +485,8 @@ nonisolated extension ProximityNamespace {
         _ violation: (String, String) -> Violation
     ) -> [Violation] {
         var violations: [Violation] = []
-        // R2: every unordered pair once, over at most thirty values (435 comparisons) or the
-        // capability tokens the host listed.
+        // R2: every unordered pair once, over at most twenty-nine values (406 comparisons) or the
+        // capability tokens or routed types the host listed.
         for (index, first) in named.enumerated() {
             for second in named.dropFirst(index + 1) where first.value == second.value {
                 violations.append(violation(first.field, second.field))
@@ -494,9 +528,9 @@ nonisolated extension ProximityNamespace {
         let scheme = (field: "family.verifyQR.urlScheme", value: family.verifyQR.urlScheme.lowercased())
         let otherScheme = (field: scheme.field, value: other.family.verifyQR.urlScheme.lowercased())
         var collisions = Self.labelCollisions(labelRows, other.labelRows)
-        collisions += Self.equalPairs(radios.serviceTypeFields, otherRadios.serviceTypeFields)
-        collisions += Self.equalPairs(radios.alpnFields, otherRadios.alpnFields)
-        collisions += Self.equalPairs([radios.heartbeatField], [otherRadios.heartbeatField])
+        collisions += Self.equalPairs(family.serviceTypeFields, other.family.serviceTypeFields)
+        collisions += Self.equalPairs(family.alpnFields, other.family.alpnFields)
+        collisions += Self.equalPairs(radios.heartbeatFields, otherRadios.heartbeatFields)
         collisions += Self.equalPairs([scheme], [otherScheme])
         return collisions
     }
@@ -534,8 +568,8 @@ nonisolated extension ProximityNamespace {
     /// - Returns: The overlaps, in `mine`-then-`theirs` order.
     private static func labelCollisions(_ mine: [LabelRow], _ theirs: [LabelRow]) -> [Collision] {
         var collisions: [Collision] = []
-        // R2: bounded by the two label lists, each at most 39 protocol labels plus the feature labels
-        // its host declared: one list's length times the other's.
+        // R2: bounded by the two label lists, each at most 39 protocol labels, a hosted
+        // session's four and the feature labels its host declared: one list's length times the other's.
         for own in mine {
             for other in theirs {
                 guard let kind = overlap(own.purpose.data, other.purpose.data) else { continue }
@@ -563,7 +597,7 @@ nonisolated extension ProximityNamespace {
         _ theirs: [(field: String, value: Value)]
     ) -> [Collision] {
         var collisions: [Collision] = []
-        // R2: bounded by the two fixed lists, at most three values each.
+        // R2: bounded by the two fixed lists, at most four values each.
         for own in mine {
             for other in theirs where own.value == other.value {
                 collisions.append(Collision(field: own.field, otherField: other.field, kind: .equal))
@@ -577,27 +611,26 @@ nonisolated extension ProximityNamespace {
 
 nonisolated extension ProximityNamespace.Radios {
 
-    /// The three service types with their paths from the namespace root, in declaration order.
+    /// The service types with their paths from the namespace root, in declaration order: three, or two
+    /// without a mesh.
     var serviceTypeFields: [(field: String, value: String)] {
-        [
-            (field: "family.radios.mesh.serviceType", value: mesh.serviceType),
+        (mesh.map { [(field: "family.radios.mesh.serviceType", value: $0.serviceType)] } ?? []) + [
             (field: "family.radios.presence.serviceType", value: presence.serviceType),
             (field: "family.radios.pair.serviceType", value: pair.serviceType)
         ]
     }
 
-    /// The three ALPNs with their paths from the namespace root, in declaration order.
+    /// The ALPNs with their paths from the namespace root, in declaration order: three, or two without a mesh.
     var alpnFields: [(field: String, value: String)] {
-        [
-            (field: "family.radios.mesh.alpn", value: mesh.alpn),
+        (mesh.map { [(field: "family.radios.mesh.alpn", value: $0.alpn)] } ?? []) + [
             (field: "family.radios.presence.alpn", value: presence.alpn),
             (field: "family.radios.pair.alpn", value: pair.alpn)
         ]
     }
 
-    /// The mesh heartbeat with its path from the namespace root.
-    var heartbeatField: (field: String, value: Data) {
-        (field: "family.radios.meshHeartbeat", value: meshHeartbeat)
+    /// The mesh heartbeat with its path from the namespace root; none without a mesh.
+    var heartbeatFields: [(field: String, value: Data)] {
+        meshHeartbeat.map { [(field: "family.radios.meshHeartbeat", value: $0)] } ?? []
     }
 
     /// The two instance-name prefixes with their paths from the namespace root, in declaration order,
@@ -615,7 +648,7 @@ nonisolated extension ProximityNamespace.Radios {
 
 nonisolated extension ProximityNamespace.Vocabulary {
 
-    /// The forty-six token fields with their paths from the namespace root, in declaration order:
+    /// The forty-one fixed token fields and each routed type, with their paths from the namespace root, in declaration order:
     /// each with its token or, for a set or list, every member, and the most bytes its group's
     /// receivers accept. A mesh message is a payload token that the mesh also signs as its frame's
     /// summary title, so it takes the shorter of the two bounds; a well-formed token is printable
@@ -636,9 +669,9 @@ nonisolated extension ProximityNamespace.Vocabulary {
                        tokens: [capabilities.wire2], maximumBytes: capabilityBytes))
         fields.append((field: ProximityNamespace.Capabilities.assumedForLegacyPeersField,
                        tokens: capabilities.assumedForLegacyPeers, maximumBytes: capabilityBytes))
-        fields += Self.singleTokenFields(membershipRecordKinds.fields, maximumBytes: payloadBytes)
-        fields += Self.singleTokenFields(routedTypes.fields, maximumBytes: routedBytes)
-        fields += Self.singleTokenFields(mesh.fields, maximumBytes: meshBytes)
+        fields += Self.singleTokenFields(membershipRecordKinds?.fields ?? [], maximumBytes: payloadBytes)
+        fields += Self.singleTokenFields(routedTypes?.fields ?? [], maximumBytes: routedBytes)
+        fields += Self.singleTokenFields(mesh?.fields ?? [], maximumBytes: meshBytes)
         return fields
     }
 
@@ -647,7 +680,7 @@ nonisolated extension ProximityNamespace.Vocabulary {
         _ named: [(field: String, value: String)],
         maximumBytes: Int
     ) -> [(field: String, tokens: [String], maximumBytes: Int)] {
-        // R2: at most thirty fields.
+        // R2: at most twenty-nine fields, or the routed types the host listed.
         named.map { (field: $0.field, tokens: [$0.value], maximumBytes: maximumBytes) }
     }
 }
@@ -720,20 +753,18 @@ nonisolated extension ProximityNamespace.MembershipRecordKinds {
 
 nonisolated extension ProximityNamespace.RoutedTypes {
 
-    /// The four routed-type tokens with their paths from the namespace root, in declaration order.
+    /// Each listed token, then each reserved one, with its path from the namespace root, `tokens[0]` first.
     var fields: [(field: String, value: String)] {
-        [
-            (field: "family.vocabulary.routedTypes.photo", value: photo),
-            (field: "family.vocabulary.routedTypes.tempMessage", value: tempMessage),
-            (field: "family.vocabulary.routedTypes.heart", value: heart),
-            (field: "family.vocabulary.routedTypes.control", value: control)
-        ]
+        let path = "family.vocabulary.routedTypes."
+        // R2: bounded by the tokens the host listed.
+        return tokens.enumerated().map { (field: path + "tokens[\($0.offset)]", value: $0.element) }
+            + reserved.enumerated().map { (field: path + "reserved[\($0.offset)]", value: $0.element) }
     }
 }
 
 nonisolated extension ProximityNamespace.MeshMessages {
 
-    /// The thirty mesh messages with their paths from the namespace root, in declaration order.
+    /// The twenty-nine mesh messages with their paths from the namespace root, in declaration order.
     var fields: [(field: String, value: String)] {
         let path = "family.vocabulary.mesh."
         return [
@@ -741,7 +772,6 @@ nonisolated extension ProximityNamespace.MeshMessages {
             (field: path + "admissionGrant", value: admissionGrant),
             (field: path + "admissionRequest", value: admissionRequest),
             (field: path + "stateChange", value: stateChange),
-            (field: path + "friendVouchList", value: friendVouchList),
             (field: path + "removalProposal", value: removalProposal),
             (field: path + "removalSecond", value: removalSecond),
             (field: path + "memberDeparture", value: memberDeparture),
@@ -773,10 +803,13 @@ nonisolated extension ProximityNamespace.MeshMessages {
 
 nonisolated extension ProximityNamespace.Keychain {
 
-    /// The three services with their paths from the namespace root, in declaration order.
+    /// The services the host named, with their paths from the namespace root, in declaration order: three, or the
+    /// identity's alone without a mesh.
     var serviceFields: [(field: String, value: String)] {
-        [
-            (field: "installation.keychain.identity.service", value: identity.service),
+        let own = (field: "installation.keychain.identity.service", value: identity.service)
+        guard statesMesh else { return [own] }
+        return [
+            own,
             (field: "installation.keychain.meshSessionSealKey.service", value: meshSessionSealKey.service),
             (field: "installation.keychain.meshRoutedSealKey.service", value: meshRoutedSealKey.service)
         ]
@@ -793,9 +826,10 @@ nonisolated extension ProximityNamespace.Keychain {
         ]
     }
 
-    /// The two seal-key accounts with their paths from the namespace root, in declaration order.
+    /// The two seal-key accounts with their paths from the namespace root, in declaration order; none without a mesh.
     var sealKeyAccountFields: [(field: String, value: String)] {
-        [
+        guard statesMesh else { return [] }
+        return [
             (field: "installation.keychain.meshSessionSealKey.account", value: meshSessionSealKey.account),
             (field: "installation.keychain.meshRoutedSealKey.account", value: meshRoutedSealKey.account)
         ]
@@ -810,9 +844,10 @@ nonisolated extension ProximityNamespace.Storage {
     }
 
     /// The three names inside the directory with their paths from the namespace root, in declaration
-    /// order.
+    /// order; none without a mesh.
     var entryFields: [(field: String, value: String)] {
-        [
+        guard statesMesh else { return [] }
+        return [
             (field: "installation.storage.meshSessionContextFileName", value: meshSessionContextFileName),
             (field: "installation.storage.meshRoutedIndexFileName", value: meshRoutedIndexFileName),
             (field: "installation.storage.meshRoutedChunkDirectoryName", value: meshRoutedChunkDirectoryName)

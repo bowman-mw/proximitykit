@@ -1,8 +1,8 @@
 // ProximityRadioListenerTests.swift
 // ProximityKitTests
 //
-// The three radios' listeners (the mesh's `NetworkMeshSession`, the recipe radio's `NetworkPairSession`
-// and presence's `NetworkPresenceSession`), and what bounds the inbound connections each one hands its
+// The four radios' listeners (the mesh's `NetworkMeshSession`, the recipe radio's `NetworkPairSession`,
+// presence's `NetworkPresenceSession` and the hosted session's `HostedNetworkListener`), and what bounds the inbound connections each one hands its
 // radio (0.1.1).
 //
 // Each radio used to build its listener with a finite new-connection limit (the mesh 8, the recipe
@@ -21,13 +21,13 @@
 // only reaper was meant to be that idle timeout, kept a silent connection's pending place until it
 // stopped.
 //
-// The package's tests cannot run that listener: they import no `Network` (rule I11 of
-// `PackageTestHygieneTests`), and a radio's listener advertises over Bonjour, which no cell may start. So
+// The package's tests cannot count what a listener creates: they import no `Network` (rule I11 of
+// `PackageTestHygieneTests`), and only the hosted session's suite starts a radio's listener at all. So
 // the limit is held in source, and the admission that bounds a flood in its place by the radios' caps and
 // presence's new deadline, driven through the production booking on instants each cell hands in:
 //
 //   - no listener in the module is built with a finite limit, or has one set on it later: every
-//     `newConnectionLimit` in its code is the three radios' `startListener()` handing the factory's one
+//     `newConnectionLimit` in its code is the four radios' `startListener()` handing the factory's one
 //     unlimited value, `ProximityQUICParameters.listenerNewConnectionLimit`, the framework's infinite
 //     marker;
 //   - each radio caps what it holds pending and reaps what stays silent: the recipe radio and presence
@@ -44,11 +44,13 @@ import Testing
 /// inbound connections it holds pending in the listener's place: three cells.
 @Suite @MainActor struct ProximityRadioListenerTests {
 
-    /// The three radios' files, by path under the package root.
+    /// The radios' files, by path under the package root: the mesh, the recipe radio, presence, and the
+    /// hosted session, whose own caps and deadlines `HostedSessionRuleTests` holds.
     static let radioPaths = [
         "Sources/ProximityKit/Transport/NetworkMeshSession.swift",
         "Sources/ProximityKit/Transport/NetworkPairSession.swift",
-        "Sources/ProximityKit/Transport/NetworkPresenceSession.swift"
+        "Sources/ProximityKit/Transport/NetworkPresenceSession.swift",
+        "Sources/ProximityKit/HostedSession/HostedNetworkTransport.swift"
     ]
 
     /// The one spelling a listener's limit may take: the factory's unlimited value.
@@ -82,9 +84,9 @@ import Testing
                 homes.append(file.path)
             }
         }
-        #expect(homes.sorted() == Self.radioPaths.map { String($0.dropFirst("Sources/ProximityKit/".count)) },
+        #expect(homes.sorted() == Self.radioPaths.map { String($0.dropFirst("Sources/ProximityKit/".count)) }.sorted(),
                 "each radio's listener names the limit once, and nothing else names it: \(homes)")
-        // R2: bounded by the three radios.
+        // R2: bounded by the four radios.
         for path in Self.radioPaths {
             let code = MeshRoutedSourceScan.codeOnly(try PackageRoot.source(path))
             let body = try #require(

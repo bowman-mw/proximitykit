@@ -27,7 +27,7 @@ import Testing
     @Test func aDialThatFailsBeforeItsChannelOpensListsThePeerAgain() throws {
         let host = PackageTestHost()
         let profile = ProximityPairProfile(
-            auditArea: "pktest.pair", radio: host.proximityNamespace.family.radios.pair, advertisementMode: "pair")
+            auditArea: "pktest.pair", radio: host.proximityNamespace.family.radios.pair, advertisementMode: "pair", policy: .packagePair)
         let radio = NetworkPairSession(namespace: host.proximityNamespace, profile: profile)
         try radio.runWithoutRadiosForTesting()
         let session = ProximityPairSession(host: host, profile: profile, makeRadio: { radio })
@@ -58,7 +58,7 @@ import Testing
     @Test func aPeerLostWhileItsTunnelIsUpIsAnnouncedWhenItReturns() throws {
         let host = PackageTestHost()
         let profile = ProximityPairProfile(
-            auditArea: "pktest.pair", radio: host.proximityNamespace.family.radios.pair, advertisementMode: "pair")
+            auditArea: "pktest.pair", radio: host.proximityNamespace.family.radios.pair, advertisementMode: "pair", policy: .packagePair)
         let radio = NetworkPairSession(namespace: host.proximityNamespace, profile: profile)
         try radio.runWithoutRadiosForTesting()
         var sightings = 0, losses = 0

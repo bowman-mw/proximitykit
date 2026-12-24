@@ -100,8 +100,34 @@ struct NearbyRangingSessionTests {
         #expect(result == false)
     }
 
+    /// A host's hold is bounded: a distance past a metre is cut to it, and a value that is not finite, not above
+    /// zero or longer than the longest hold is refused, so a detector over it never fires and says so once.
+    @Test func aHoldIsCutToAMetreAndABadOneNeverConnects() {
+        let far = ProximityTapHold(distanceMeters: 5, seconds: 1)
+        #expect(far.isUsable && far.distanceMeters == 1 && !far.contains(1) && far.contains(0.99))
+        #expect(ProximityTapHold(distanceMeters: 0.25, seconds: ProximityTapHold.maximumSeconds).isUsable)
+        let bad: [(meters: Double, seconds: Double)] = [
+            (0, 1), (-0.25, 1), (.nan, 1), (.infinity, 1),
+            (0.25, 0), (0.25, -1), (0.25, .nan), (0.25, .infinity), (0.25, ProximityTapHold.maximumSeconds.nextUp)
+        ]
+        for value in bad {
+            let hold = ProximityTapHold(distanceMeters: value.meters, seconds: value.seconds)
+            #expect(!hold.isUsable && hold.distanceMeters == 0 && hold.seconds == 0, "\(value) was taken")
+            let capture = PackageAuditCapture(markedOnly: true)
+            let detector = capture.marking { ProximityCommitDetector(hold: hold) }
+            #expect(capture.lines.map(\.event) == ["proximity.tapHold.refused"], "\(value) was refused silently")
+            _ = capture.stop()
+            let start = Date()
+            // Ten seconds touching, and a reading below zero: closer than any distance, still no yes.
+            for step in 0..<20 {
+                let meters = step.isMultiple(of: 2) ? 0 : -1.0
+                #expect(!detector.ingest(distanceMeters: meters, at: start.addingTimeInterval(Double(step) / 2)))
+            }
+        }
+    }
+
     private func makeTapGateDetector() -> ProximityCommitDetector {
-        ProximityCommitDetector(proximityThreshold: 0.05, dwellSeconds: 1.0, minimumSamples: 3)
+        ProximityCommitDetector(hold: ProximityTapHold(distanceMeters: 0.05, seconds: 1))
     }
 
     @Test func tokenArchiveRoundTrip() throws {

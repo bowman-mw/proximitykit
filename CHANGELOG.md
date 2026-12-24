@@ -14,6 +14,120 @@ ceremony, through today's QR writer and ceremony on both sides (each JSON payloa
 value the tag wrote, a fresh nonce or signature aside); a format a tag's table marks "no fixture" is
 not held.
 
+## 0.5.0 — unreleased
+
+ProximityKit's own choices about what an app's connections do become the app's, so y moves. **No wire or on-disk
+change to anything 0.4.x has; 0.4.x and 0.5.0 phones meet on every radio.** The hosted session is a new radio of its
+own, off unless a family states it, and writes nothing to disk but the files an app accepts. No new on-disk format, so
+no fixture folder.
+
+### Changed
+
+- **A connection has no kinds, only a policy its app hands it.** `ProximityConnectionPolicy` replaces
+  `ProximitySessionMode` and the coordinator's `Mode`: a `label` (the app's own word, written where the mode's name
+  was), a `confirmation` (`whenClose(_:)`, `byPerson(rememberedPeersSkip:)` or `onceVerified`), `reconnects`, and
+  `maximumInboundBytes`, at most 16 MiB. No field has a default.
+  - `ProximityCoordinator.begin(role:policy:)` replaces `begin(role:mode:)`, `beginJoin(policy:)` replaces
+    `beginFriendJoin()`, and an inspector's `beginSession` is handed the policy.
+  - `ProximityHost` gains `proximityMesh`, a `ProximityMeshSettings` with the policy, with no default. `ProximityPairProfile` gains `policy`, with none.
+  - To stay as 0.4.x was: friend mode is `whenClose` 0.25 m for 1 s, reconnecting, at `inboundCeilingBytes`; the pair
+    session is the same with `onceVerified`; trainer mode is `byPerson(rememberedPeersSkip: true)`, not
+    reconnecting, at 4 MiB.
+- **ProximityKit bounds what it is told about closeness, because it stands for consent** (`ProximityTapHold`). A
+  distance over 1 m is cut to 1 m. A value that is not finite or not above zero, or a hold over 2 seconds, is refused:
+  closeness then never connects anyone, and `proximity.tapHold.refused` is logged. The three seconds within which
+  this phone must itself have read the peer close, before a peer's message may complete a connection, stay
+  ProximityKit's own and do not follow the hold.
+- **Two phones whose holds differ each measure by their own.** In the mesh each phone needs a reading inside its own
+  distance, no more than three seconds old, but only the first phone's hold time counts: when its hold completes, the
+  other phone connects too, however long its own app asked for. In the tap rendezvous both whole holds are needed, each
+  phone's distance and time.
+- A tap rendezvous taps on the hold of its pair profile's policy, and one without a hold never starts
+  (`<auditArea>.profile.hasNoHold`).
+- **How long a mesh waits is the app's, within limits.** `ProximityMeshSettings.searchGiveUpSeconds` and
+  `.joinRequestSeconds`, each kept between half a minute and an hour, replace
+  `MeshNetworkManager.discoveryGiveUpInterval` and `.admissionRequestLifetime` (five minutes each). A manager reads them
+  once, when it is built, and shows them as `settings`.
+- **A mesh nobody named is called what the app says** (`ProximityMeshSettings.newMeshName`), kept to 40 characters on one
+  line. ProximityKit's own list of word pairs is gone.
+- **How long a tap's question waits and how near shows are the app's, within limits**: `ProximityTapRendezvousProfile`
+  gains `questionSeconds` (15 to 300; it was 120) and `closeDistanceMeters` (1 to 10; it was 3).
+- **`CoachVerificationCeremony` is `ProximityPeerVerificationCeremony`**, the QR ceremony of any session with one peer,
+  every rule and audit event as it was. The pair radio's error and log sentences say "pair", not "recipe".
+- **Heart words leave the API**: `MeshRoutedReentryReport.heartsPending` is `smallItemsPending`, and
+  `MeshNetworkManager.heartDropBundleProvider` is `prekeyBundleProvider`. The introduction's JSON key
+  `heartDropPrekeyBundle` and every audit event and key stay as they were.
+- **The routed types are the app's own list.** `ProximityNamespace.RoutedTypes(tokens:reserved:)` replaces the four
+  fields `photo`, `tempMessage`, `heart` and `control`. The list may be empty; every token on it is held to the same
+  rules, and a violation names it by place (`family.vocabulary.routedTypes.tokens[0]`). A row under a reserved token is
+  now refused by the mesh, not only by custom. An app that keeps its spellings keeps its bytes.
+- **What a host says to a person who joins is the host's message.** `MeshNetworkManager.registerJoinMessage(forToken:content:handler:)`
+  replaces `vouchListExchange` and the `MeshVouchListExchange` protocol, `MeshFriendVouchListPayload` and the mesh
+  message `friendVouchList`. ProximityKit still says when it goes out (after each verified commit, and to everyone when a
+  mesh is founded), signs it, and reads one from committed members only, under the audit line it had
+  (`mesh.vouchList.droppedUncommittedSlot`). An app that registers the same token over the same fields sends the same bytes.
+- `ProximityCommitDetector`'s initializer is `init(hold:)`.
+- **What goes wrong inside a mesh is a reason, not an English sentence.** `MeshNetworkManager.meshProblem`, a
+  `MeshSessionProblem`, replaces `meshError`; `clearMeshProblem()` dismisses it. An app that wrote its own sentences into
+  `meshError` publishes them itself.
+
+### Added
+
+- **The hosted session.** One device lists a name and a number, one other finds it and joins:
+  `ProximityHostedSession` and `ProximityGuestSession`, and the `ProximityHostedPair` both hold. There are no
+  identities and nothing to set up. The join commits to a throwaway key before either side shows its own, and
+  gives both people the same six digits to compare and both apps the same binding value to sign in a later
+  pairing step; everything after it is sealed. The listing is withdrawn once someone is in. After a drop only
+  the same guest gets back in, by a secret that lives in memory. A dial follows a listing that is replaced
+  under it, and a listener that dies while the app is away is back when the app says it is active again.
+  The app says in `ProximityGuestPatience` how long a dial and a return may take, how long to wait for the
+  host's `answer` on one connection, and how many `extraDials` to make when a connection carries nothing (0 for
+  none). ProximityKit keeps `answer` at two seconds or more and `extraDials` at three or fewer, and never dials again
+  once the host has answered.
+  A host answers at most ten joins that are then broken off, and a guest gives up after ten such dials
+  (`ProximityHostedError.tooManyUnfinishedJoins`), so nobody can try numbers until two match.
+- **Large files over a hosted session,** disk to disk in 1 MiB pieces: the receiving app is asked first, a drop
+  carries on from the last whole piece, and a file whose SHA-256 is wrong is deleted. A device that locks a
+  protected file in the middle only holds the transfer, on both sides.
+  `waitingFor` says which device it waits for. A file the device refuses though it is not locked ends as `notPermitted`, and `ProximityFileDestination.isPartialFile(_:)`
+  tells an app which unfinished files to delete when it starts.
+- **`ProximityNamespace.Family.hostedSession`,** an optional group, nil by default: a radio and four labels,
+  judged for soundness and collisions with all the others. An app that uses it also lists the group's service
+  type under `NSBonjourServices`.
+- **A mesh is optional.** An app that runs none states none of it: `ProximityNamespace`'s `Signature`, `KeyDerivation`,
+  `AEAD`, `Purposes`, `Radios` and `Vocabulary` each gain an initializer without the mesh's part. `Family.hasMesh` says
+  which kind it is, and `Radios.mesh`, `Radios.meshHeartbeat` and the vocabulary's `mesh`, `routedTypes` and
+  `membershipRecordKinds` are optional. A mesh is stated whole or not at all (`Violation.incompleteMesh(field:)`). A
+  `MeshNetworkManager` on a namespace without one starts nothing: `meshProblem` is `namespaceHasNoMesh`, and
+  `mesh.namespace.hasNoMesh` is logged. A pair session, a tap rendezvous and presence work as before. The example app's
+  namespace now states five labels where it stated thirty-seven. Nor does such an app name the two mesh keychain rows or
+  the three mesh file names: `Keychain(identity:)` and `Storage(directoryName:)`, which a family with a mesh is refused with.
+- **Small items are any app's**, a short message or a snippet such as JSON, sent to a mesh and delivered only when the
+  app's `MeshRoutedLedgerJudge` accepts it. Its row says how large one may be, at most
+  `MeshRoutedTypeEntry.smallItemCeilingBytes` (64 KiB); a larger row is cut to it. `MeshRoutedOpaqueBody` is a ready body
+  of plain bytes. ProximityKit never reads or runs one, and a snippet is data an app must never execute.
+- `ProximityPairSession.answerPairing(_:to:)`, for a pair profile whose policy waits for closeness or a person. The
+  answer names the connection it is for, the `id` of the `ProximityPairCandidate` that `Event.confirming(_:)` now carries
+  with the peer's verified fingerprint and its row's name; any other answer does nothing. The person has five minutes
+  from the moment the peer is verified, and a peer that never says who it is keeps the 25 seconds it had. A profile
+  that measures closeness ranges with the host's provider.
+- **A pair session hands the app nothing from a peer that was not let in.** What such a peer sends while it waits is kept,
+  at most eight payloads and a mebibyte of them past the first, delivered in order on a yes and thrown away on a no, a
+  timeout, a lost link or a stop, with one `proximity.heldPayloads` line. A sender's `sent` still means only that it was
+  handed to the transport. Under `onceVerified` a verified peer is in, so a share arrives as it did.
+- `MeshNetworkManager.pendingManualCommits` and `commitManualProximity(slotID:)` also serve a policy that asks a person.
+
+### Removed
+
+- **The foreground anchor**: `ProximityForegroundAnchoring` and `ProximityCoordinator`'s `foregroundAnchor:` parameter. It
+  did nothing in any build.
+- **What only one app used**: `ProtectedSidecar` with `SidecarSeal`, `ProximityTrustStore` and `FriendsDiscoveryEntry`
+  are that app's files now. ProximityKit asked none of them anything. The 0.1.0 fixture of a sidecar stays in the folder.
+- `ProximityCommitDetector.commitDistanceMeters` and `.commitDwellSeconds`. An app that draws "close enough" asks its
+  own hold: `hold.contains(meters)`.
+- `ProximityCoordinator.maxTrainerModeInboundBytes`: the size is the policy's.
+- Trainer mode's second, 5 cm gate. It never fired: distance is measured only after the introduction it stood before.
+
 ## 0.4.1 — proposed 2026-12-19 (not tagged)
 
 Additions and fixes, so z moves. **No wire or on-disk change; 0.4.0 and 0.4.1 phones meet on every radio.**
