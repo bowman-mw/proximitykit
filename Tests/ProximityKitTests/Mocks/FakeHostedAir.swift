@@ -79,6 +79,8 @@ import Synchronization
     private(set) var dialed: [String] = []
     /// Whether every new connection starts with its sends held on both sides.
     var holdsNewCables = false
+    /// Prepares each new connection, given how many were made before it, before the host hears of it.
+    var onDial: ((FakeHostedCable, Int) -> Void)?
     /// Whether every new listener fails to start.
     var refusesListeners = false
 
@@ -151,6 +153,7 @@ import Synchronization
         cables.append(cable)
         dialed.append(endpointID)
         if holdsNewCables { cable.held = [.guest, .host] }
+        onDial?(cable, cables.count - 1)
         if let target = listings.first(where: { $0.endpointID == endpointID }), target.isAlive {
             target.onConnection(cable.hostEnd)
         } else {

@@ -23,9 +23,9 @@ HostedListingTests	HostedListingTests.swift	6
 HostedLockedFileTests	HostedLockedFileTests.swift	13
 HostedPairTransferTests	HostedSessionRuleTests.swift	9
 HostedSealTests	HostedJoinTests.swift	5
-HostedSessionAttackTests	HostedSessionAttackTests.swift	16
+HostedSessionAttackTests	HostedSessionAttackTests.swift	18
 HostedSessionPublicAPITests	HostedSessionPublicAPITests.swift	7
-HostedSessionRuleTests	HostedSessionRuleTests.swift	13
+HostedSessionRuleTests	HostedSessionRuleTests.swift	18
 IdentityProvisioningReadTests	IdentityProvisioningReadTests.swift	1
 IdentityServiceTests	IdentityServiceTests.swift	16
 JoinMessageTests	JoinMessageTests.swift	3

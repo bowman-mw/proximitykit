@@ -69,7 +69,7 @@ public final class ProximityHostedSession {
     @ObservationIgnored private var relistTask: Task<Void, Never>?
     @ObservationIgnored private var relistsLeft = HostedRetry.maximum
     /// Joins that were answered and then broken off since the start. Nothing but a new start resets it.
-    @ObservationIgnored private var unfinishedJoins = 0
+    @ObservationIgnored private(set) var unfinishedJoins = 0
 
     /// A session that is not started.
     ///

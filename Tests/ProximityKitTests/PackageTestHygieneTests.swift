@@ -2207,8 +2207,9 @@ import Testing
     /// MOVED at 0.5.0's optional mesh beside the hosted session (2026-12-24): tests 1195 -> 1198, suites 167 -> 167,
     /// for MeshlessNamespaceTests (3 -> 6).
     /// RAISED at the hosted session's second review (2026-12-24): 1198 → 1207 for nine cells of three suites.
+    /// RAISED at the hosted session's redial (2026-12-24): 1207 → 1214 for seven cells of two suites.
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1207
+    static let measuredDeclaredTests = 1214
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three

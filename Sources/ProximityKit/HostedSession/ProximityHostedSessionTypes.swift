@@ -169,6 +169,8 @@ nonisolated struct HostedTiming: Sendable {
     var returnProof: Duration = .seconds(2)
     /// How long to wait for the replacement of a listing that went away while it was dialed.
     var replacementGrace: Duration = .seconds(2)
+    /// How long a guest waits for a host's first answer before it dials again on a fresh connection.
+    var answerWait: Duration = .seconds(4)
     /// How long one attempt to return may take.
     var returnAttempt: Duration = .seconds(8)
     /// The pause before a listener, a browse, a return or a file that broke is tried again.

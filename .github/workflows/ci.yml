@@ -354,8 +354,10 @@ jobs:
     # RAISED 1198 -> 1207 at the hosted session's second review (2026-12-24), for HostedFilePiecesTests (6 -> 7),
     # HostedLockedFileTests (8 -> 13) and HostedSessionAttackTests (13 -> 16); no new suite.
     # ARITHMETIC CHECK: 1198 + 1 + 5 + 3 = 1207.
+    # RAISED 1207 -> 1214 at the hosted session's redial (2026-12-24), for HostedSessionAttackTests (16 -> 18) and
+    # HostedSessionRuleTests (13 -> 18); no new suite. ARITHMETIC CHECK: 1207 + 2 + 5 = 1214.
     env:
-      MIN_TESTS: 1207
+      MIN_TESTS: 1214
       MIN_SUITES: 167
     steps:
       - uses: actions/checkout@v4
