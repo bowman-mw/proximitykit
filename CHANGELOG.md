@@ -16,30 +16,44 @@ not held.
 
 ## 0.5.0 — unreleased
 
-A host must state one requirement more, and two public names go, so y moves. **No wire or on-disk change; 0.4.x and
-0.5.0 phones meet on every radio.** It writes no new format, so it adds no fixture folder.
+ProximityKit's own choices about what an app's connections do become the app's, so y moves. **No wire or on-disk
+change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, so it adds no fixture folder.
 
 ### Changed
 
-- **How near two phones must come to connect, and for how long, is the app's to say.** `ProximityHost` gains
-  `proximityTapRule`, with no default: a `ProximityTapRule` of two `ProximityTapHold`s, `connect` (the friend mesh's
-  commit and the tap rendezvous alike) and `trainerTap` (the trainer mode's tighter tap). It is read once per
-  connection and never sent. A host that answers 0.25 m for 1 s and 0.05 m for 1 s behaves as 0.4.x did.
-- **ProximityKit bounds what it is told, because closeness stands for consent.** A distance over 1 m is cut to 1 m. A
-  value that is not finite or not above zero, or a hold over 2 seconds, is refused: closeness then never connects
-  anyone, and `proximity.tapHold.refused` is logged for each connection built over it. The three seconds within which
+- **A connection has no kinds, only a policy its app hands it.** `ProximityConnectionPolicy` replaces
+  `ProximitySessionMode` and the coordinator's `Mode`: a `label` (the app's own word, written where the mode's name
+  was), a `confirmation` (`whenClose(_:)`, `byPerson(rememberedPeersSkip:)` or `onceVerified`), `reconnects`, and
+  `maximumInboundBytes`, at most 16 MiB. No field has a default.
+  - `ProximityCoordinator.begin(role:policy:)` replaces `begin(role:mode:)`, `beginJoin(policy:)` replaces
+    `beginFriendJoin()`, and an inspector's `beginSession` is handed the policy.
+  - `ProximityHost` gains `proximityMeshPolicy`, with no default. `ProximityPairProfile` gains `policy`, with none.
+  - To stay as 0.4.x was: friend mode is `whenClose` 0.25 m for 1 s, reconnecting, at `inboundCeilingBytes`; the pair
+    session is the same with `onceVerified`; trainer mode is `byPerson(rememberedPeersSkip: true)`, not
+    reconnecting, at 4 MiB.
+- **ProximityKit bounds what it is told about closeness, because it stands for consent** (`ProximityTapHold`). A
+  distance over 1 m is cut to 1 m. A value that is not finite or not above zero, or a hold over 2 seconds, is refused:
+  closeness then never connects anyone, and `proximity.tapHold.refused` is logged. The three seconds within which
   this phone must itself have read the peer close, before a peer's message may complete a connection, stay
   ProximityKit's own and do not follow the hold.
-- **Two phones whose rules differ each measure by their own**, so both must be satisfied: each phone's whole hold in the
-  tap rendezvous; in the friend mesh each phone's own distance, where the first hold to complete carries both, as before.
-- `ProximityCoordinator`'s initializer takes `tapRule:`, after `ranging:`, with no default, and
-  `ProximityCommitDetector`'s is `init(hold:)`.
-- The rendezvous's `link.notTaken` audit line may give the reason `hostGone`: a channel came up after its host was gone.
+- **Two phones whose holds differ each measure by their own**, so both must be satisfied: each phone's whole hold in the
+  tap rendezvous; in the mesh each phone's own distance, where the first hold to complete carries both, as before.
+- A tap rendezvous taps on the hold of its pair profile's policy, and one without a hold never starts
+  (`<auditArea>.profile.hasNoHold`).
+- `ProximityCommitDetector`'s initializer is `init(hold:)`.
+
+### Added
+
+- `ProximityPairSession.answerPairing(_:)`, for a pair profile whose policy waits for closeness or a person. Such a
+  profile's person has five minutes; one that measures closeness ranges with the host's provider.
+- `MeshNetworkManager.pendingManualCommits` and `commitManualProximity(slotID:)` also serve a policy that asks a person.
 
 ### Removed
 
-- `ProximityCommitDetector.commitDistanceMeters` and `.commitDwellSeconds`. A host that draws "close enough" asks its
-  own rule: `proximityTapRule.connect.contains(meters)`.
+- `ProximityCommitDetector.commitDistanceMeters` and `.commitDwellSeconds`. An app that draws "close enough" asks its
+  own hold: `hold.contains(meters)`.
+- `ProximityCoordinator.maxTrainerModeInboundBytes`: the size is the policy's.
+- Trainer mode's second, 5 cm gate. It never fired: distance is measured only after the introduction it stood before.
 
 ## 0.4.1 — proposed 2026-12-19 (not tagged)
 

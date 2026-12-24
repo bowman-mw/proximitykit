@@ -433,6 +433,9 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// Delay before re-inviting a peer whose channel dropped pre-commit.
     private static let reinviteDelaySeconds: TimeInterval = 2
 
+    /// How long a policy that asks a person gives them to answer, handshake included.
+    private static let personAnswerSeconds: TimeInterval = 5 * 60
+
     private static let maxActiveSlots = 3
     private static let maxLightweightSlots = 2
     private static let maxTotalSlots = 5
@@ -1638,7 +1641,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
 
     /// Entry point for the Connect-tab proximity-join flow.
     /// Advertises + browses `fernlet-friend`, auto-invites every discovered peer,
-    /// and gates commit on the host's connect hold (``ProximityHost/proximityTapRule``) via ProximityCommitDetector.
+    /// and lets each peer in as the host's policy says (``ProximityHost/proximityMeshPolicy``).
     public func startJoin() {
         isProximityJoin = true
         sessionEnteredByProximityJoin = true
@@ -11162,12 +11165,13 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         let isOverflowCandidate = slots.count >= Self.maxTotalSlots
         let kind: SlotKind = activeSlots.count < Self.maxActiveSlots ? .active : .lightweight
         let trustPolicy = store.makeProximityTrustPolicy()
+        // Read once, here: the slot keeps this policy for its life.
+        let policy = store.proximityMeshPolicy
 
         let coordinator = ProximityCoordinator(
             identity: identity,
             transport: channel,
             ranging: store.makeProximityRangingProvider(),
-            tapRule: store.proximityTapRule,
             payloadHandler: self,
             trustPolicy: trustPolicy,
             replayCache: replayCache,
@@ -11197,7 +11201,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             foregroundAnchor: NoopProximityForegroundAnchor(),
             displayName: displayName,
             capabilities: localCapabilities(),
-            timeoutSeconds: isProximityJoin ? 25 : 60,
+            timeoutSeconds: policy.asksAPerson ? Self.personAnswerSeconds : isProximityJoin ? 25 : 60,
             now: envelopeClock
         )
         // Stranger-admission Option 1b (2026-09-22): a peer's introduction carries no display
@@ -11230,7 +11234,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
 
         // host-pin: exempt — coordinator/channel only, no `self`, no host read
         Task {
-            await coordinator.begin(role: .browser, mode: .friend)
+            await coordinator.begin(role: .browser, policy: policy)
             channel.notifyConnected()
         }
     }
@@ -11534,20 +11538,29 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         }
     }
 
-    /// Expose per-slot manual-commit requests to the UI (non-UWB fallback).
+    /// Expose per-slot requests for a person's yes to the UI: no UWB to measure with, or a policy that asks
+    /// a person (``ProximityConnectionPolicy/Confirmation/byPerson(rememberedPeersSkip:)``).
     public var pendingManualCommits: [(slotID: UUID, peerName: String)] {
         slots.compactMap { slot in
-            if case .awaitingManualCommit(let peer) = slot.coordinator.state {
-                return (slot.id, peer.displayNameOrFingerprint)
-            }
-            return nil
+            Self.peerAwaitingAnAnswer(in: slot.coordinator.state).map { (slot.id, $0.displayNameOrFingerprint) }
         }
     }
 
+    /// The verified peer only a person can let in from `state`, or nil in every other state.
+    private static func peerAwaitingAnAnswer(
+        in state: ProximityCoordinator.State
+    ) -> ProximityCoordinator.PeerIdentity? {
+        switch state {
+        case .awaitingManualCommit(let peer), .awaitingUserConfirmation(let peer): peer
+        default: nil
+        }
+    }
+
+    /// The person's yes to the peer in `slotID`, at whichever gate it waits. Nothing elsewhere.
     public func commitManualProximity(slotID: UUID) {
         guard let slot = slots.first(where: { $0.id == slotID }) else { return }
         // host-pin: exempt — coordinator/channel only, no `self`, no host read
-        Task { await slot.coordinator.commitManualProximity() }
+        Task { await slot.coordinator.confirmOnScreen() }
     }
 
     // MARK: - QR verification ceremony (bitchat adoptions Increment 4)
@@ -11590,8 +11603,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     }
 
     private func manualCommitPeer(of slot: PeerSlot) -> ProximityCoordinator.PeerIdentity? {
-        if case .awaitingManualCommit(let peer) = slot.coordinator.state { return peer }
-        return nil
+        Self.peerAwaitingAnAnswer(in: slot.coordinator.state)
     }
 
     /// The peer identity to answer a ceremony envelope to. `manualCommitPeer` only sees the
@@ -11712,7 +11724,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         }
         // Mutual upgrade: a sealed, signed challenge quoting OUR live display is the scanner's
         // ceremony proof — commit this side too.
-        if case .awaitingManualCommit = slot.coordinator.state {
+        if Self.peerAwaitingAnAnswer(in: slot.coordinator.state) != nil {
             commitManualProximity(slotID: slot.id)
             ProximityAudit.log("mesh.verifyQR.displayerCommitted")
         }
@@ -11737,7 +11749,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             return
         }
         pendingQRVerifications[slot.id] = nil
-        if case .awaitingManualCommit = slot.coordinator.state {
+        if Self.peerAwaitingAnAnswer(in: slot.coordinator.state) != nil {
             commitManualProximity(slotID: slot.id)
         }
         ProximityAudit.log("mesh.verifyQR.scannerCommitted")
@@ -13958,13 +13970,13 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         }
     }
 
-    /// The verified peer a coordinator is holding at a proximity gate, or nil when it is anywhere
+    /// The verified peer a coordinator is holding at its gate, or nil when it is anywhere
     /// else — before verification, already committed, or ended.
     ///
     /// - Parameter state: One slot coordinator's state.
     static func gatedPeer(of state: ProximityCoordinator.State) -> ProximityCoordinator.PeerIdentity? {
         switch state {
-        case .awaitingProximityCommit(let peer), .awaitingManualCommit(let peer):
+        case .awaitingProximityCommit(let peer), .awaitingManualCommit(let peer), .awaitingUserConfirmation(let peer):
             return peer
         default:
             return nil
@@ -14528,7 +14540,6 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             identity: identity,
             transport: transport,
             ranging: ranging,
-            tapRule: store.proximityTapRule,
             payloadHandler: self,
             trustPolicy: trustPolicy,
             replayCache: replayCache,

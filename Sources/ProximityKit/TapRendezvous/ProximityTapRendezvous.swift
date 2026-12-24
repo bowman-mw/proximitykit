@@ -52,8 +52,9 @@ public nonisolated enum ProximityTapRendezvousEnd: Equatable, Sendable {
 /// the next one measures with fresh tokens. After ``maxQuickEnds`` such links in a row with no distance, a link
 /// waits out ``idleLinkTimeout`` again, so a phone that may not measure does not dial without pause.
 ///
-/// **How near is a tap** is the host's (``ProximityHost/proximityTapRule``, its connect hold), read once per
-/// link. Each phone measures its own whole hold, so between two apps with different rules both must be met.
+/// **How near is a tap** is the app's: the hold of its pair profile's policy
+/// (``ProximityConnectionPolicy/Confirmation/whenClose(_:)``). Each phone measures its own whole hold, so
+/// between two apps with different holds both must be met. A profile whose policy has no hold never starts.
 ///
 /// `@MainActor` (the module default). The host starts and stops it from its run policy only.
 @Observable
@@ -157,6 +158,11 @@ public final class ProximityTapRendezvous {
         guard !isRunning else { return }
         guard profileIsOfNamespace else {
             ProximityAudit.log("\(profile.pair.auditArea).profile.namespaceMismatch", context: ["at": "start"])
+            return
+        }
+        guard profile.pair.policy.hold != nil else {
+            // Nobody could ever tap, so nobody is told this phone is here.
+            ProximityAudit.log("\(profile.pair.auditArea).profile.hasNoHold", context: [:])
             return
         }
         isRunning = true
@@ -419,21 +425,14 @@ public final class ProximityTapRendezvous {
     private func handleChannelReady(_ channel: NetworkPeerChannel) {
         let dialed = dialing != nil
         dialing = nil
-        guard isRunning, active == nil, let sid = sessionID(of: channel.peer) ?? discoveredSID(for: channel.peer) else {
+        guard isRunning, let hold = profile.pair.policy.hold, active == nil, let sid = sessionID(of: channel.peer) ?? discoveredSID(for: channel.peer) else {
             audit("link.notTaken", ["reason": !isRunning ? "notRunning" : active != nil ? "linkUp" : "unknownPeer"])
-            radio.endTunnel(channel.peer)
-            return
-        }
-        // Read once, here: the link keeps this hold for its life. Without a host there is nobody to say
-        // how near is near enough.
-        guard let tapRule = host?.proximityTapRule else {
-            audit("link.notTaken", ["reason": "hostGone"])
             radio.endTunnel(channel.peer)
             return
         }
         let entry = ActiveLink(
             peer: channel.peer, channel: channel, ranging: makeRanging(), sessionID: sid,
-            link: TapRendezvousLink(secrets: secrets, profile: profile, connect: tapRule.connect), openedAt: now()
+            link: TapRendezvousLink(secrets: secrets, profile: profile, connect: hold), openedAt: now()
         )
         active = entry
         // The dialing side's link opens when its hello is written, before the other phone has ruled on

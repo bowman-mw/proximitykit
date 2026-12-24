@@ -36,7 +36,7 @@
 //      `ProximityCapability`, `ProximityMode`, `ItemNameModeration`, `ProximityTrustedPeerRecord`,
 //      `TrainerAuditEvent` and `ConnectionSessionLog`, are named in ProximityKit code only on an exact
 //      per-file, per-type allowlist of the lines a named later step removes, which is empty: no line
-//      names one (the coordinator's session mode is ProximityKit's own `ProximitySessionMode`);
+//      names one (what a connection does is ProximityKit's own `ProximityConnectionPolicy`);
 //   5. `package` is declared in ProximityKit code only on an exact per-file list of the doors a named
 //      later step reshapes or closes, each row with that step, which is empty: no line declares it
 //      (the presence radio's doors closed at plan step A1.1, behind its public presence engine);
@@ -429,15 +429,14 @@ import Testing
     /// peer-name policy; Fernlet's mesh features, which send its payload types, gate on its
     /// capabilities, cap names by its item-name rules and read its trusted-peer records, are
     /// FernletSocial's, over the engine's token doors, and the envelope's typed view of its token,
-    /// which they read and sign through, is FernletConnections'; and the coordinator's session mode
-    /// is this module's own `ProximitySessionMode`, which Fernlet converts to the `ProximityMode` it
-    /// persists (plan step A1.0). Nothing is left, so the list is empty and a type no row names fails
+    /// which they read and sign through, is FernletConnections'; and what a connection does is
+    /// this module's own `ProximityConnectionPolicy`, whose label Fernlet reads its persisted
+    /// `ProximityMode` from. Nothing is left, so the list is empty and a type no row names fails
     /// on its first line, with its file and lines. The list stays exact both ways for a line a later
     /// step must carry: a new line fails, and so does a type named in a file whose rows name only
     /// others; a line that goes away fails until its row is lowered or deleted, so the list only
     /// shrinks. Only code lines count: comments and literals may name the types, and an implicit
-    /// member (`.friend`) names none; the parameter it is passed to is spelled through the
-    /// coordinator's `Mode`, this module's own enum.
+    /// member names none.
     @Test func fernletDomainTypesAreNamedOnlyOnTheLinesThatLeave() throws {
         let needles = try Self.domainTypeNeedles()
         let sources = try Self.proximitySources()
@@ -518,8 +517,7 @@ import Testing
             "func supports(_ token: String, in host: ProximityNamespace.Capabilities) -> Bool {",
             "public typealias Role = ProximityRole",
             "public typealias RangingMode = ProximityRangingMode",
-            "public typealias Mode = ProximitySessionMode",
-            "func beginSession(role: ProximityCoordinator.Role, mode: ProximityCoordinator.Mode, localFingerprint: String)",
+            "func beginSession(role: ProximityCoordinator.Role, policy: ProximityConnectionPolicy, localFingerprint: String)",
             "var proximityTrustStore: any ProximityTrustStore { get }",
             "let eligible = Self.eligibleFriends(in: store.trustedProximityPeers)",
             "func recordSessionAudit(_ audit: ProximitySessionAudit)",

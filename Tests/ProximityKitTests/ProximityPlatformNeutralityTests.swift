@@ -281,7 +281,7 @@ import Testing
     static let hostFacts: Set<String> = [
         "proximityNamespace", "proximityInstallBinding", "makeProximityTrustPolicy", "makeProximityIdentity",
         "meshRoutedTypeEntries", "proximityFallbackDisplayName", "makeProximityRangingProvider",
-        "proximitySupportDirectory", "proximityTapRule"
+        "proximitySupportDirectory", "proximityMeshPolicy"
     ]
 
     /// Every host fact ProximityKit still defaults, exactly: none since plan step A0.6.6, when the
@@ -657,21 +657,22 @@ import Testing
         pairDoor
     ]
 
-    /// The pair session's door, which ranges nobody.
+    /// The pair session's door, which ranges only where its policy measures.
     static let pairDoor =
         Door(path: "Sources/ProximityKit/PairSession/ProximityPairSession.swift",
              signature: "private func handleChannelReady(")
 
-    /// The argument the pair session's door builds its coordinator's provider with.
-    static let pairRangingArgument = "ranging: NoopRangingProvider()"
+    /// The argument the pair session's door builds its coordinator's provider with: its host's, where its
+    /// profile lets a peer in by closeness, and none where it does not.
+    static let pairRangingArgument =
+        "ranging: profile.policy.hold == nil ? NoopRangingProvider() : store.makeProximityRangingProvider()"
 
     /// The argument every other door builds its coordinator's provider with: its host's answer, asked
     /// once per connection.
     static let hostRangingArgument = "ranging: store.makeProximityRangingProvider()"
 
-    /// The argument both doors build their coordinator's tap rule with: their host's answer, read once per
-    /// connection.
-    static let hostTapRuleArgument = "tapRule: store.proximityTapRule"
+    /// The one policy each door may begin its coordinator under: the host's for the mesh, the profile's for a pair.
+    static let policySources = ["let policy = store.proximityMeshPolicy", "let policy = profile.policy"]
 
     /// The providers no door may name: a door that builds one has made its host's decision for it.
     static let doorProviderNeedles: [Needle] = [
@@ -679,10 +680,10 @@ import Testing
     ]
 
     /// **W5.** Every channel-ready door in ProximityKit but the pair session's asks its host for each
-    /// connection's ranging provider, and the pair session's ranges nobody: each door's brace-matched body (``bracedBody(after:in:)``; comments dropped, literals
+    /// connection's ranging provider, and the pair session's does only where its policy measures: each door's brace-matched body (``bracedBody(after:in:)``; comments dropped, literals
     /// emptied) passes ``hostRangingArgument`` exactly once and names none of ``doorProviderNeedles``, the pair door
     /// passes ``pairRangingArgument`` exactly once and names no provider besides, both pass
-    /// ``hostTapRuleArgument`` exactly once,
+    /// begin under their own one of ``policySources``,
     /// and `NIRangingSession` is named in ProximityKit code only in its own file. Whether a connection
     /// ranges is its host's decision (a host on macOS cannot build NearbyInteraction's types at all, and
     /// one may want no ranging), so a door, or any other ProximityKit file, that builds the
@@ -693,13 +694,12 @@ import Testing
             let code = Self.lexedCode(try PackageRoot.source(door.path))
             let body = try #require(Self.bracedBody(after: door.signature, in: code),
                                     "\(door.path) no longer declares `\(door.signature)`")
-            let rules = body.components(separatedBy: Self.hostTapRuleArgument).count - 1
-            #expect(rules == 1, "\(door.path)'s door passes `\(Self.hostTapRuleArgument)` \(rules) times")
             let isPairDoor = door.path == Self.pairDoor.path
+            #expect(Self.policySources.filter(body.contains) == [Self.policySources[isPairDoor ? 1 : 0]],
+                    "\(door.path)'s door begins under another policy than its own")
             let argument = isPairDoor ? Self.pairRangingArgument : Self.hostRangingArgument
             let asks = body.components(separatedBy: argument).count - 1
             #expect(asks == 1, "\(door.path)'s door passes `\(argument)` \(asks) times")
-            #expect(!isPairDoor || !body.contains("makeProximityRangingProvider"), "the pair door asks its host for ranging")
             // R2: bounded by the three needles.
             for needle in Self.doorProviderNeedles {
                 let expected = isPairDoor && needle.token == "NoopRangingProvider" ? 1 : 0

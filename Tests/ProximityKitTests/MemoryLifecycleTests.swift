@@ -90,7 +90,7 @@ private func makeThrowawayCoordinator() -> ProximityCoordinator {
     return ProximityCoordinator(
         identity: identity,
         transport: MockMultipeerTransport(),
-        ranging: MockRangingProvider(), tapRule: .packageTest,
+        ranging: MockRangingProvider(),
         inspector: nil,
         replayCache: ReplayCache(),
         foregroundAnchor: nil,

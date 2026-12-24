@@ -3,9 +3,9 @@ import Foundation
 /// Dwell gate over a stream of distance samples: fires once the peer has stayed inside a
 /// ``ProximityTapHold`` for its whole time and a minimum sample count.
 ///
-/// ``ProximityCoordinator`` runs two instances, over its rule's trainer-mode tap and over the friend-mode
-/// connect hold that turns physical closeness into session consent, and the tap rendezvous runs one per
-/// link. The hold is always the host's (``ProximityHost/proximityTapRule``); this type has none of its own.
+/// ``ProximityCoordinator`` runs one per connection whose policy turns physical closeness into consent
+/// (``ProximityConnectionPolicy/Confirmation/whenClose(_:)``), and the tap rendezvous one per link. The hold is
+/// always the app's; this type has none of its own.
 /// Stateful and single-peer: any sample outside the hold's distance resets the dwell clock, and callers
 /// `reset()` between sessions. `ingest` returns `true` exactly when the commit condition is currently
 /// satisfied. A refused hold never fires and is logged once, here.

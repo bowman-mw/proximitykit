@@ -15,15 +15,20 @@ import Testing
 // MARK: - Support
 
 /// The profile every cell uses: the package namespace's pair row under its own `tap` mode.
-private let tapProfile = ProximityTapRendezvousProfile(
-    pair: ProximityPairProfile(
-        auditArea: "tapTest", radio: ProximityNamespace.packageTest.family.radios.pair, advertisementMode: "tap"),
-    cardSignature: .featureSignature("pktest.feature.tap-card.v1", framing: .lengthPrefixed),
-    sealSalt: .featureKeyDerivationSalt("pktest.feature.tap-seal.v1")
-)
+private let tapProfile = rendezvousProfile(.packageMesh)
+
+/// That profile under another policy.
+private func rendezvousProfile(_ policy: ProximityConnectionPolicy) -> ProximityTapRendezvousProfile {
+    ProximityTapRendezvousProfile(
+        pair: ProximityPairProfile(
+            auditArea: "tapTest", radio: ProximityNamespace.packageTest.family.radios.pair, advertisementMode: "tap",
+            policy: policy),
+        cardSignature: .featureSignature("pktest.feature.tap-card.v1", framing: .lengthPrefixed),
+        sealSalt: .featureKeyDerivationSalt("pktest.feature.tap-seal.v1"))
+}
 
 /// The connect hold every link here taps on, unless its cell hands it another.
-private let tapConnect = ProximityTapRule.packageTest.connect
+private let tapConnect = ProximityTapHold.packageTest
 
 /// A person's long-term identity, in memory, with a count of how often it signed.
 @MainActor
@@ -530,10 +535,10 @@ struct TapRendezvousStepAuditTests {
         var date = Date(timeIntervalSince1970: 1_000)
         private(set) var engine: ProximityTapRendezvous!
 
-        init(hardware: Bool = true) {
+        init(hardware: Bool = true, policy: ProximityConnectionPolicy = .packageMesh) {
             ranging = MockRangingProvider(isHardwareSupported: hardware)
             engine = ProximityTapRendezvous(
-                host: host, profile: tapProfile, makeRadio: { [radio] in radio },
+                host: host, profile: rendezvousProfile(policy), makeRadio: { [radio] in radio },
                 makeRanging: { [unowned self] in
                     ranging = MockRangingProvider(isHardwareSupported: hardware)
                     return ranging
@@ -632,17 +637,23 @@ struct TapRendezvousStepAuditTests {
         bench.engine.stop()
     }
 
-    /// The engine taps on its host's hold, read once as the link opens.
-    @Test func aLinkTapsOnItsHostsRuleReadOnceAsItOpens() async throws {
-        let bench = Bench()
-        bench.host.tapRule = ProximityTapRule(
-            connect: ProximityTapHold(distanceMeters: 0.1, seconds: 1.5), trainerTap: tapConnect)
+    /// A rendezvous whose policy has no hold could never be tapped, so it never starts and says why.
+    @Test func aRendezvousWithoutAHoldNeverStarts() {
+        // R2: the two confirmations without a hold.
+        for policy in [ProximityConnectionPolicy.packagePair, .packageCoach] {
+            let bench = Bench(policy: policy)
+            bench.capture.marking { bench.engine.start() }
+            #expect(!bench.engine.isRunning && bench.events == ["profile.hasNoHold"], "\(bench.events)")
+        }
+    }
+
+    /// The engine taps on the hold of its profile's policy.
+    @Test func aLinkTapsOnItsProfilesHold() async throws {
+        let hold = ProximityTapHold(distanceMeters: 0.1, seconds: 1.5)
+        let bench = Bench(policy: .packageMesh(holding: hold))
         var taps = 0
         bench.engine.onTap = { taps += 1 }
-        #expect(bench.host.tapRuleReads == 0)
         let channel = bench.connect(bench.sight("!1"))
-        // A rule the host changes later is the next link's.
-        bench.host.tapRule = .packageTest
         try await bench.wait(for: "ranging.tokenReady")
         try bench.peerGreetsAndRanges(on: channel)
         try await bench.wait(for: "ranging.started")
@@ -656,11 +667,11 @@ struct TapRendezvousStepAuditTests {
             try #require(bench.engine.closeness == strength, "the reading at \(meters) m was not taken")
         }
         for step in 0..<6 { try await read(0.2 + Double(step) / 1_000, after: 0.5) }
-        #expect(taps == 0, "20 cm tapped for a host that asks for 10")
+        #expect(taps == 0, "20 cm tapped for an app that asks for 10")
         for step in 0..<3 { try await read(0.05 + Double(step) / 1_000, after: 0.6) }
         #expect(taps == 0, "1.2 seconds were a hold of 1.5")
         try await read(0.054, after: 0.6)
-        #expect(taps == 1 && bench.host.tapRuleReads == 1, "\(taps) taps, the rule read \(bench.host.tapRuleReads) times")
+        #expect(taps == 1, "\(taps) taps")
         bench.engine.stop()
     }
 

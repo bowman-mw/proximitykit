@@ -127,7 +127,7 @@ struct NearbyRangingSessionTests {
     }
 
     private func makeTapGateDetector() -> ProximityCommitDetector {
-        ProximityCommitDetector(hold: ProximityTapRule.packageTest.trainerTap)
+        ProximityCommitDetector(hold: ProximityTapHold(distanceMeters: 0.05, seconds: 1))
     }
 
     @Test func tokenArchiveRoundTrip() throws {

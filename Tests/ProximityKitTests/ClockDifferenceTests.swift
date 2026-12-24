@@ -102,7 +102,7 @@ import Testing
             let there = try Device()
             let coordinator = manager.makeRetainedSlotCoordinatorForTesting(
                 peer: there.handle, transport: transport, ranging: NoopRangingProvider())
-            await coordinator.begin(role: .browser, mode: .friend)
+            await coordinator.begin(role: .browser, policy: .packageMesh)
             transport.simulateConnected(peer: there.handle)
             try await until { !transport.sentData.isEmpty }
             let introduction = try there.signed(there.introduction, Data("{}".utf8), at: signedAt, lasting: 300)
@@ -137,7 +137,7 @@ import Testing
     /// Connects two devices: each introduction crosses, both people say yes, and the first heartbeats cross.
     private func connect(_ one: Device, _ two: Device) async throws {
         for device in [one, two] {
-            await device.coordinator.begin(role: .browser, mode: .friend)
+            await device.coordinator.begin(role: .browser, policy: .packageMesh)
             device.transport.simulateConnected(peer: device === one ? two.handle : one.handle)
         }
         try await until {
@@ -230,7 +230,7 @@ import Testing
             try identity.ensureProvisioned()
             handle = PeerHandle(id: UUID(), displayHint: "Device", discoveryInfo: nil, advertisedFingerprint: nil)
             coordinator = ProximityCoordinator(
-                identity: identity, transport: transport, ranging: NoopRangingProvider(), tapRule: .packageTest, payloadHandler: inbox,
+                identity: identity, transport: transport, ranging: NoopRangingProvider(), payloadHandler: inbox,
                 replayCache: ReplayCache(), displayName: "Device", timeoutSeconds: 0, now: { clock.time })
         }
 

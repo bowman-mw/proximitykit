@@ -326,9 +326,11 @@ jobs:
     # RAISED 1086 -> 1094 at 0.5.0's host tap rule on a Mac, 2026-12-24, for five cells of MeshDistanceCostTests
     # (4 -> 9) and one each of NearbyRangingSessionTests, TapRendezvousLinkTests (7 -> 8) and
     # TapRendezvousStepAuditTests (7 -> 8); no new suite. ARITHMETIC CHECK: 1086 + 5 + 3 = 1094.
+    # MOVED at 0.5.0's connection policy (2026-12-24): tests 1094 -> 1103, suites 154 -> 155, for
+    # MeshDistanceCostTests (9 -> 8), TapRendezvousStepAuditTests (8 -> 9), ConnectionPolicyTests (0 -> 9).
     env:
-      MIN_TESTS: 1094
-      MIN_SUITES: 154
+      MIN_TESTS: 1103
+      MIN_SUITES: 155
     steps:
       - uses: actions/checkout@v4
 

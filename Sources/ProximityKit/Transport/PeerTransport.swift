@@ -15,7 +15,7 @@ public enum PeerDeliveryMode: Sendable {
 /// failure/disconnect.
 ///
 /// ``ProximityCoordinator`` subscribes to this stream and drives its own handshake state machine
-/// off the transitions (e.g. `.connected` triggers the identity introduction in friend mode).
+/// off the transitions (e.g. `.connected` triggers the identity introduction).
 ///
 /// Note that the production conformer, `NetworkPeerChannel`, only ever emits `.idle`,
 /// `.connected` and `.disconnected` — the shared session owns discovery, so the discovery-shaped
@@ -52,8 +52,8 @@ public enum PeerTransportState: Equatable {
 /// An inbound invitation awaiting a local accept/reject decision.
 ///
 /// Carries the single-shot `respond` callback from the transport's advertiser side; equality
-/// ignores it (peer + info + context only). Surfaced as `.awaitingLocalAcceptance` — friend mode
-/// auto-accepts, trainer mode presents it to the user.
+/// ignores it (peer + info + context only). Surfaced as `.awaitingLocalAcceptance` — taken at
+/// once, or shown to the person where the connection's policy asks one.
 public struct PeerPendingInvite: Equatable {
     public let peer: PeerHandle
     public let advertisedInfo: [String: String]

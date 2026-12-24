@@ -37,7 +37,7 @@ public nonisolated struct ProximitySessionAudit: Equatable, Sendable {
         case envelopeReceived
         /// An envelope was sent to the connected peer.
         case envelopeSent
-        /// An inbound frame was refused: too large for a trainer-mode session, or an envelope that
+        /// An inbound frame was refused: larger than the connection's policy takes, or an envelope that
         /// failed to decode or verify.
         case envelopeRejected
         /// An envelope signed by a key the policy reports revoked was refused, and the session failed.

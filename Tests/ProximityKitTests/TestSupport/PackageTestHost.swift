@@ -85,17 +85,8 @@ final class PackageTestHost: ProximityHost {
     /// `org.example.pktest.identity.test.<UUID>`.
     let identityService: String
 
-    /// What this host answers as its tap rule.
-    var tapRule = ProximityTapRule.packageTest
-
-    /// How often ``proximityTapRule`` was read.
-    private(set) var tapRuleReads = 0
-
-    /// ``tapRule``, each read counted.
-    var proximityTapRule: ProximityTapRule {
-        tapRuleReads += 1
-        return tapRule
-    }
+    /// The policy this host's mesh connections run under.
+    var proximityMeshPolicy = ProximityConnectionPolicy.packageMesh
 
     /// The fingerprints this host has blocked.
     var blockedFingerprints: Set<String> = []
@@ -220,13 +211,32 @@ final class PackageTestHost: ProximityHost {
     }
 }
 
-extension ProximityTapRule {
+extension ProximityTapHold {
 
-    /// The package tests' rule: 25 cm for a second to connect, 5 cm for a second in trainer mode.
-    nonisolated static let packageTest = ProximityTapRule(
-        connect: ProximityTapHold(distanceMeters: 0.25, seconds: 1),
-        trainerTap: ProximityTapHold(distanceMeters: 0.05, seconds: 1)
-    )
+    /// The package tests' hold: 25 cm for a second.
+    nonisolated static let packageTest = ProximityTapHold(distanceMeters: 0.25, seconds: 1)
+}
+
+/// The three policies a host builds, spelled as the two session modes of 0.4.x and its pair session behaved.
+nonisolated extension ProximityConnectionPolicy {
+
+    /// The mesh's, 0.4.x's friend mode: closeness lets a peer in.
+    static let packageMesh = packageMesh(holding: .packageTest)
+
+    /// The mesh's, over another hold.
+    static func packageMesh(holding hold: ProximityTapHold) -> ProximityConnectionPolicy {
+        ProximityConnectionPolicy(
+            label: "friend", confirmation: .whenClose(hold), reconnects: true, maximumInboundBytes: inboundCeilingBytes)
+    }
+
+    /// The pair session's, which ran in friend mode and let every verified peer in.
+    static let packagePair = ProximityConnectionPolicy(
+        label: "friend", confirmation: .onceVerified, reconnects: true, maximumInboundBytes: inboundCeilingBytes)
+
+    /// 0.4.x's trainer mode: a person's yes unless the peer is remembered, and 4 MiB.
+    static let packageCoach = ProximityConnectionPolicy(
+        label: "trainer", confirmation: .byPerson(rememberedPeersSkip: true), reconnects: false,
+        maximumInboundBytes: 4 * 1024 * 1024)
 }
 
 /// A session trust policy over a ``PackageTestHost``'s own sets: revoked, blocked and trusted are what

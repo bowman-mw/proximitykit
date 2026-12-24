@@ -436,6 +436,9 @@ import Testing
             file: "MeshDistanceCostTests.swift", kind: .suite,
             invariant: packageKeychainSuiteInvariant),
         PackageKeychainFile(
+            file: "ConnectionPolicyTests.swift", kind: .suite,
+            invariant: packageKeychainSuiteInvariant),
+        PackageKeychainFile(
             file: "PairAdvertisedFeaturesTests.swift", kind: .suite,
             invariant: packageKeychainSuiteInvariant),
         PackageKeychainFile(
@@ -558,7 +561,7 @@ import Testing
     /// The namespace wall's lines that spell a keychain needle inside a literal, each exact as trimmed
     /// (rule I9).
     static let packageNamespaceWallLines = [
-        #""func beginSession(role: ProximityCoordinator.Role, mode: ProximityCoordinator.Mode, localFingerprint: String)","#,
+        #""func beginSession(role: ProximityCoordinator.Role, policy: ProximityConnectionPolicy, localFingerprint: String)","#,
         #""public final class ProximityCoordinator {","#,
         #""IdentityService", "ProximityHost", "ProximityPrekeyBundle", "PresenceAdvertisement", "ProtectedSidecar""#
     ]
@@ -2110,7 +2113,7 @@ import Testing
     /// RAISED after 0.4.0 (2026-12-19): 153 → 154 for `ClockDifferenceTests` (envelope expiry between two clocks).
     /// A suite added, moved out or deleted changes it in the same commit,
     /// argued and measured; a deletion lowers it only with the retirement argued.
-    static let measuredInventoryRows = 154
+    static let measuredInventoryRows = 155
 
     /// The MEASURED sum of the rows' declared tests (rule I7). MEASURED at ProximityKit plan step A1.1.13
     /// (2026-10-14): 173 at A1.1.10 + this suite's 6. RAISED at A1.1.14 (2026-10-14): 179 → 185, for
@@ -2171,8 +2174,10 @@ import Testing
     /// `PairIntroductionTests`' tenth.
     /// RAISED at 0.5.0's host tap rule (2026-12-24): 1086 → 1094 for `MeshDistanceCostTests`' fifth to ninth and one
     /// cell each of `NearbyRangingSessionTests`, `TapRendezvousLinkTests` and `TapRendezvousStepAuditTests`.
+    /// MOVED at 0.5.0's connection policy (2026-12-24): tests 1094 -> 1103, suites 154 -> 155, for
+    /// MeshDistanceCostTests (9 -> 8), TapRendezvousStepAuditTests (8 -> 9), ConnectionPolicyTests (0 -> 9).
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1094
+    static let measuredDeclaredTests = 1103
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three

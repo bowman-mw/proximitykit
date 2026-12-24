@@ -34,7 +34,11 @@ extension ProximityPairProfile {
     nonisolated static let proximityPing = ProximityPairProfile(
         auditArea: "ping",
         radio: ProximityNamespace.proximityPing.family.radios.pair,
-        advertisementMode: "ping"
+        advertisementMode: "ping",
+        // The person picks the other device from the list, so nothing more is asked of them.
+        policy: ProximityConnectionPolicy(
+            label: "ping", confirmation: .onceVerified, reconnects: true,
+            maximumInboundBytes: ProximityConnectionPolicy.inboundCeilingBytes)
     )
 }
 

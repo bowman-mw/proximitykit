@@ -6,7 +6,16 @@ import Foundation
 /// distance over ``maximumDistanceMeters`` is cut to it. A value that is not finite or not above zero, or
 /// a hold longer than ``maximumSeconds``, is refused: the hold is then not ``isUsable``, no reading is ever
 /// inside it, and a connection it gates never commits by closeness (a manual or QR commit still works).
-/// ProximityKit logs `proximity.tapHold.refused` for each connection built over a refused hold.
+/// ProximityKit logs `proximity.tapHold.refused` for each connection begun over a refused hold.
+///
+/// It is the app's answer to "how close is close enough", given in ``ProximityConnectionPolicy/Confirmation/whenClose(_:)``
+/// and never sent to the peer. **Each phone measures for itself, by its own app's hold**, so two phones with
+/// different holds connect by closeness only where both are satisfied:
+/// - in the tap rendezvous, each phone reveals itself only after its own full hold, so the nearer distance
+///   and the longer hold decide;
+/// - in the mesh, the phone whose hold completes first tells the other, which then commits only if its own
+///   ranging read the peer inside its own distance in the last three seconds. The nearer distance decides;
+///   the other phone's hold may still be running.
 public nonisolated struct ProximityTapHold: Hashable, Sendable {
 
     /// The farthest a hold may reach, in metres. A larger finite distance is cut to this.
@@ -47,34 +56,5 @@ public nonisolated struct ProximityTapHold: Hashable, Sendable {
     /// - Returns: Whether it is below ``distanceMeters``.
     public func contains(_ meters: Double) -> Bool {
         isUsable && meters < distanceMeters
-    }
-}
-
-/// The app's answer to "how close is close enough": the holds a connection's ranging is judged by.
-///
-/// A host states it once, as ``ProximityHost/proximityTapRule``; ProximityKit has no value of its own. It
-/// is read once per connection and never sent to the peer. **Each phone measures for itself, by its own
-/// app's rule**, so two phones with different rules connect by closeness only where both are satisfied:
-/// - in the tap rendezvous, each phone reveals itself only after its own full hold, so the nearer distance
-///   and the longer hold decide;
-/// - in the friend mesh, the phone whose hold completes first tells the other, which then commits only if
-///   its own ranging read the peer inside its own distance in the last three seconds. The nearer distance
-///   decides; the other phone's hold may still be running.
-public nonisolated struct ProximityTapRule: Hashable, Sendable {
-
-    /// What connects two people: the friend mesh's commit and the tap rendezvous alike.
-    public let connect: ProximityTapHold
-
-    /// The tap that starts a trainer-mode session, meant to be tighter than ``connect``: near touching.
-    public let trainerTap: ProximityTapHold
-
-    /// A rule of these two holds.
-    ///
-    /// - Parameters:
-    ///   - connect: What connects two people.
-    ///   - trainerTap: The trainer mode's tap.
-    public init(connect: ProximityTapHold, trainerTap: ProximityTapHold) {
-        self.connect = connect
-        self.trainerTap = trainerTap
     }
 }

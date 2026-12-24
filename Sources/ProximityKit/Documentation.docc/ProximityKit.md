@@ -20,8 +20,8 @@ in FernletKit (plan step A1.0). ``IdentityService`` signs and verifies only unde
 ``ProximityCryptographicPurpose`` values, a host's own signature labels among them, minted with
 ``ProximityCryptographicPurpose/featureSignature(_:framing:)`` (`FernletSocial`'s feature labels and
 the app's duress and probe labels; see "Protocol namespace" below), so it has no `FernletCrypto`
-edge; its session mode is its own (``ProximitySessionMode``), which Fernlet converts to the
-`ProximityMode` it persists, so it has no `FernletDomainModel` edge. `ProximityNamespaceBoundaryTests`
+edge; what a connection does is its own ``ProximityConnectionPolicy``, whose label Fernlet reads the
+`ProximityMode` it persists from, so it has no `FernletDomainModel` edge. `ProximityNamespaceBoundaryTests`
 pins the empty list, so none of `FernletCrypto`, `FernletDomainModel`, `FernletFoundation` and
 `PrivateMediaStore` can come back unseen. It sits on the *protected* side of the S3 privacy wall: the walled `AIProviders` / `CloudKitSync` targets can never
 import it (nor it them: its manifest names no dependency, and its own platform wall refuses CloudKit by
@@ -113,7 +113,7 @@ token, advertised capability tokens, and optionally the host's prekey bundle,
 through a ``RangingProvider`` its host builds for that connection
 (``ProximityHost/makeProximityRangingProvider()``: ``NIRangingSession`` on iOS,
 ``NoopRangingProvider`` without ranging), and gates the commit on
-physical closeness: the host's connect hold (``ProximityHost/proximityTapRule``) measured over UWB by
+physical closeness: the app's hold (``ProximityConnectionPolicy/Confirmation/whenClose(_:)``) measured over UWB by
 ``ProximityCommitDetector``, a manual
 confirm on non-UWB hardware, or the QR verification ceremony (``ProximityVerifyQR``) which
 upgrades a manual commit to ceremony grade. That gate is the consent ceremony for a **first
@@ -661,8 +661,8 @@ protocol extension, as are the display name, `isBlockedFingerprint(_:)`,
 `blockProximityPeer(signingPublicKey:)`, the name an unnamed device goes by,
 ``ProximityHost/proximityFallbackDisplayName``, the per-connection trust policy,
 ``ProximityHost/makeProximityTrustPolicy()``, the per-connection ranging provider,
-``ProximityHost/makeProximityRangingProvider()``, how near and how long stands for a yes,
-``ProximityHost/proximityTapRule``, the identity a manager builds when it is handed none,
+``ProximityHost/makeProximityRangingProvider()``, how the mesh's connections behave,
+``ProximityHost/proximityMeshPolicy``, the identity a manager builds when it is handed none,
 ``ProximityHost/makeProximityIdentity()``, the routed-type rows the mesh registers,
 ``ProximityHost/meshRoutedTypeEntries``, and the root of the installation's files,
 ``ProximityHost/proximitySupportDirectory``. Both are among those it will never default, because each
@@ -758,7 +758,7 @@ spells it (the DEBUG launch-environment keys this module reads are its own, `PRO
 FernletDomainModel's `PayloadType`, `ProximityCapability`, `ProximityMode`, `ItemNameModeration`,
 `ProximityTrustedPeerRecord`, `TrainerAuditEvent` and `ConnectionSessionLog` are named only on an
 exact per-file, per-type allowlist, which is empty: the seven types are named nowhere (the
-coordinator's session mode is ``ProximitySessionMode``, and Fernlet's typed view of the envelope's
+coordinator takes a ``ProximityConnectionPolicy``, and Fernlet's typed view of the envelope's
 token is `FernletConnections`');
 `package` is declared nowhere: its list is empty (see "Package doors" below); no type that
 left this module for `FernletSocial` or the app (the heart dead-drop's, presence's, moderation's,
@@ -894,8 +894,8 @@ dependencies to none (plan step A1.0). What still ties this module to Fernlet le
   and admission after the identity handshake, a confirmation timeout long enough for pairing, a
   sealed send before confirmation that fails closed, an introduction bound to the channel, and the
   radio's `pair.quic.*` labels, pinned in a golden before they are parameterized. The coordinator's
-  `Mode`, ``ProximitySessionMode`` (a session profile, not a token; its raw values are frozen),
-  generalizes then into the session policy that profile brings, the first other than friend.
+  two session modes became the ``ProximityConnectionPolicy`` every profile brings at 0.5.0, a person's
+  yes and its longer answer time among them.
 
 ### Package doors
 
@@ -1510,21 +1510,19 @@ activities, the moderation report relay and friend state.
 
 A coordinator reports its session to the ``ProximityInspectorRecording`` its owner attaches in this
 module's own value types (an envelope record, a distance sample, the peer line, transport events
-stamped with the coordinator's own clock, the role, the ranging mode and the session mode) and names
+stamped with the coordinator's own clock, the role, the ranging mode and the connection's policy) and names
 no host's log: a host that keeps one converts each value into its own record, as Fernlet's app-side
 `ConnectionInspector` does into its persisted `ConnectionSessionLog`, which keeps its own copies of
-the role and ranging mode, and FernletDomainModel's `ProximityMode` for the session mode, with the
-same raw values.
+the role and ranging mode, and reads FernletDomainModel's `ProximityMode` from the policy's label.
 
 - ``ProximityCoordinator``
-- ``ProximityTapRule``
+- ``ProximityConnectionPolicy``
 - ``ProximityTapHold``
 - ``ProximityCommitDetector``
 - ``ProximityPayloadHandling``
 - ``ObservationLoop``
 - ``ProximityRole``
 - ``ProximityRangingMode``
-- ``ProximitySessionMode``
 - ``ProximityInspectorRecording``
 - ``ProximityInspectorEventRecorder``
 - ``ProximityInspectorEnvelope``
@@ -2108,9 +2106,9 @@ The session trust policies, the coach session contract, the keep-as-friend revie
 export body are Fernlet's rules, and the trust vault holds Fernlet's records, so they live in
 `FernletConnections`. The managers ask the host's records their two trust questions through
 ``ProximityTrustStore``, which Fernlet's vault answers; a manager gets each
-connection's policy from ``ProximityHost/makeProximityTrustPolicy()``, and a trainer-mode
-coordinator refuses any inbound blob over ``ProximityCoordinator/maxTrainerModeInboundBytes`` before
-decoding it. A coordinator records its audit events through its policy as ``ProximitySessionAudit``
+connection's policy from ``ProximityHost/makeProximityTrustPolicy()``, and a
+coordinator refuses any inbound message over its policy's
+``ProximityConnectionPolicy/maximumInboundBytes`` before decoding it. A coordinator records its audit events through its policy as ``ProximitySessionAudit``
 values, which carry an envelope's payload token as a plain string and name no host's record; a
 policy that keeps an audit trail converts each into its own row (Fernlet's, in `FernletConnections`,
 into the `TrainerAuditEvent` the vault keeps). The vault is not itself a policy.
@@ -3641,15 +3639,21 @@ presence tags are `FernletSocial`'s.
 - ``PresenceEpochPosture``
 - ``PresencePostureError``
 
-**How near is near enough** is the host's: ``ProximityHost/proximityTapRule``, with no default, read once
-per connection and never sent. ProximityKit bounds it because closeness stands for consent: at most one
+**A connection has no kinds, only a policy.** ``ProximityConnectionPolicy`` is what the app says about one
+connection: its own word for it, what lets a verified peer in (closeness, a person's yes, or nothing more),
+whether a lost link comes back, and how large a message it takes, up to 16 MiB. No field has a default. A mesh
+takes its host's (``ProximityHost/proximityMeshPolicy``), a pair session and a tap rendezvous their profile's
+(``ProximityPairProfile/policy``). It is never sent, and each side runs under its own.
+
+**How near is near enough** is the app's: a ``ProximityTapHold``, with no default and never sent.
+ProximityKit bounds it because closeness stands for consent: at most one
 metre (a larger distance is cut to it), at most two seconds, and a value that is not finite or not above
 zero, or a longer hold, is refused: such a hold never connects anyone, and `proximity.tapHold.refused` is
-logged for each connection built over it. Each phone measures for itself. Between two phones whose rules
+logged for each connection begun over it. Each phone measures for itself. Between two phones whose holds
 differ, the tap rendezvous needs each phone's whole hold; the friend mesh needs each phone to have read the
 other inside its own distance, and the first hold to complete then carries both, if the other phone's
 reading is no more than three seconds old. Those three seconds are ProximityKit's fixed limit, not the
-host's: they keep a peer's message from standing in for this phone's own closeness, which is why a hold may
+app's: they keep a peer's message from standing in for this phone's own closeness, which is why a hold may
 not come near them.
 
 ### Hearts
@@ -3717,8 +3721,10 @@ believes, and the area its own audit events go under. Fernlet's recipe profile i
 repository's example app, `Examples/ProximityPing`, builds one from this module's public API alone,
 on a namespace of its own, and trades a sealed ping and pong over it. The session owns its radio, this
 device's identity cache and a replay cache; holds at most one verified pairing, under the two-device
-cap's four layers; builds each pairing's ``ProximityCoordinator`` over a trust policy it retains and no
-ranging provider (since 0.3.0 a pairing hands out no ranging token), begun in friend mode and committed at the proximity gate with no user step;
+cap's four layers; builds each pairing's ``ProximityCoordinator`` over a trust policy it retains and,
+unless its profile's policy lets a peer in by closeness, no ranging provider (since 0.3.0 such a pairing hands out
+no ranging token), begun under that policy, whose person, if it asks one, answers through
+``ProximityPairSession/answerPairing(_:)``;
 and sends through the coordinator's public token send, sealed to the verified peer. It checks its
 profile against its namespace at construction and refuses one that is not of it, under
 `<auditArea>.profile.namespaceMismatch`, as it refuses an identity of another namespace.

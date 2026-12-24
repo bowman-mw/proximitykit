@@ -154,8 +154,8 @@ struct FernletFeatureGoldenTests {
     /// A commit that moves a row's text re-points its file or its body, never its needle's count. The
     /// Fernlet repository's original holds these ten rows among its seventeen, in this order.
     static let recipeConstantsPaths: [(path: String, body: String?, needle: String, count: Int)] = [
-        (recipeDoorPath, "private func handleChannelReady(", "timeoutSeconds: 25", 1),
-        (recipeDoorPath, "private func handleChannelReady(", "begin(role: .browser, mode: .friend)", 1),
+        (recipeDoorPath, "private func handleChannelReady(", "? Self.personAnswerSeconds : 25", 1),
+        (recipeDoorPath, "private func handleChannelReady(", "begin(role: .browser, policy: policy)", 1),
         (recipeDoorPath, "private func handleChannelReady(", "capabilities:", 0),
         (recipeDoorPath, "private func handleChannelReady(", "sealedIntroductionPeerKeyAgreementKey: introduction.friend?.keyAgreementPublicKey", 1),
         (recipeDoorPath, "private func handleChannelReady(", "let trustPolicy = store.makeProximityTrustPolicy()", 1),

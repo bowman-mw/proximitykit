@@ -103,7 +103,7 @@ import Testing
         try await until { robin.inbox.payloads.count == 1 }
         #expect(robin.inbox.temporaryKeys == [dialedHere])
         let unknown = ProximityCoordinator(
-            identity: robin.identity, transport: channel, ranging: NoopRangingProvider(), tapRule: .packageTest, inspector: nil,
+            identity: robin.identity, transport: channel, ranging: NoopRangingProvider(), inspector: nil,
             payloadHandler: nil, trustPolicy: nil, replayCache: ReplayCache(), displayName: "", timeoutSeconds: 1)
         #expect(robin.session.peerKeyMayBeTemporary(on: unknown), "a pairing that is gone was vouched for")
         try robin.tearDown()
@@ -332,7 +332,7 @@ import Testing
         init(_ name: String) throws {
             host = PackageTestHost(displayName: name)
             let profile = ProximityPairProfile(
-                auditArea: "pktest.pair", radio: host.proximityNamespace.family.radios.pair, advertisementMode: "pair")
+                auditArea: "pktest.pair", radio: host.proximityNamespace.family.radios.pair, advertisementMode: "pair", policy: .packagePair)
             radio = NetworkPairSession(namespace: host.proximityNamespace, profile: profile)
             identity = host.makeProximityIdentity()
             try identity.ensureProvisioned()

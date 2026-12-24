@@ -52,7 +52,7 @@ struct MeshDistanceCostTests {
             manager.addSlotForTesting(
                 coordinator: ProximityCoordinator(
                     identity: IdentityService(keychainService: "test.distance-cost.seat.\(UUID().uuidString)"),
-                    transport: MockMultipeerTransport(), ranging: MockRangingProvider(), tapRule: .packageTest, inspector: nil,
+                    transport: MockMultipeerTransport(), ranging: MockRangingProvider(), inspector: nil,
                     replayCache: ReplayCache(), foregroundAnchor: nil, displayName: "Local", timeoutSeconds: 0
                 ),
                 peer: PeerHandle(
@@ -113,34 +113,20 @@ struct MeshDistanceCostTests {
         #expect(link.ranging.pauseCalls == 1 && link.ranging.resumeCalls == 1)
     }
 
-    // MARK: - The host's rule
+    // MARK: - The policy's hold
 
     /// The friend gate commits on the rule the connection was built with: inside its distance, for its hold.
     @Test func theFriendGateHoldsForTheHostsDistanceAndTime() async throws {
-        let wide = try await Link(connect: ProximityTapHold(distanceMeters: 0.6, seconds: 1.9))
+        let wide = try await Link(hold: ProximityTapHold(distanceMeters: 0.6, seconds: 1.9))
         for step in 0..<19 { try await wide.read(0.5, at: Double(step) / 10) }
         #expect(!wide.isConnected, "1.8 seconds connected a hold of 1.9")
         try await wide.read(0.5, at: 1.95)
         try await until { wide.isConnected }
         #expect(wide.isConnected, "the host's own distance and hold did not connect")
 
-        let narrow = try await Link(connect: ProximityTapHold(distanceMeters: 0.1, seconds: 0.5))
+        let narrow = try await Link(hold: ProximityTapHold(distanceMeters: 0.1, seconds: 0.5))
         for step in 0..<30 { try await narrow.read(0.2, at: Double(step) / 10) }
         #expect(!narrow.isConnected, "20 cm connected a host that asks for 10")
-    }
-
-    /// The trainer mode's tap reads its own hold, not the connect one.
-    @Test func theTrainerTapReadsItsOwnHold() async throws {
-        let link = try await Link(
-            connect: ProximityTapHold(distanceMeters: 0.5, seconds: 0.5),
-            trainerTap: ProximityTapHold(distanceMeters: 0.1, seconds: 1.5), trainer: true)
-        for step in 0..<20 { try await link.read(0.3, at: Double(step) / 10) }
-        #expect(link.awaitsTap, "the connect distance answered for the trainer tap")
-        for step in 20..<35 { try await link.read(0.05, at: Double(step) / 10) }
-        #expect(link.awaitsTap, "1.4 seconds were a tap of 1.5")
-        try await link.read(0.05, at: 3.55)
-        try await until { !link.awaitsTap }
-        #expect(!link.awaitsTap, "the trainer tap's own hold was never met")
     }
 
     /// **The closeness evidence is ProximityKit's fixed three seconds, whatever hold a host asks for.** With the
@@ -151,21 +137,21 @@ struct MeshDistanceCostTests {
         #expect(window == 3 && ProximityTapHold.maximumSeconds <= window - 1)
         let longest = ProximityTapHold(distanceMeters: 0.25, seconds: ProximityTapHold.maximumSeconds)
 
-        let stale = try await Link(connect: longest)
+        let stale = try await Link(hold: longest)
         try await stale.read(0.2, at: 0)
         stale.clock.seconds = 3.1
         try stale.receivePing()
         try await until { stale.coordinator.peerHasCommitted }
         #expect(!stale.isConnected, "a reading over three seconds old stood in for being close")
 
-        let fresh = try await Link(connect: longest)
+        let fresh = try await Link(hold: longest)
         try await fresh.read(0.2, at: 0)
         fresh.clock.seconds = 2.9
         try fresh.receivePing()
         try await until { fresh.isConnected }
         #expect(fresh.isConnected, "a reading under three seconds old did not ratify the peer's commit")
 
-        let alone = try await Link(connect: longest)
+        let alone = try await Link(hold: longest)
         for step in 0..<20 { try await alone.read(0.2, at: Double(step) / 10) }
         #expect(!alone.isConnected, "1.9 seconds connected a hold of two")
         try await alone.read(0.2, at: 2.05)
@@ -176,7 +162,7 @@ struct MeshDistanceCostTests {
     /// **Two phones with different rules.** The other phone's rule was met and it says so; this one's was not,
     /// so this one stays at its gate until its own ranging reads the peer inside its own distance.
     @Test func aPeerWithAWiderRuleDoesNotConnectANarrowerPhone() async throws {
-        let link = try await Link(connect: ProximityTapHold(distanceMeters: 0.1, seconds: 1))
+        let link = try await Link(hold: ProximityTapHold(distanceMeters: 0.1, seconds: 1))
         for step in 0..<15 { try await link.read(0.2, at: Double(step) / 10) }
         try link.receivePing()
         try await until { link.coordinator.peerHasCommitted }
@@ -187,23 +173,15 @@ struct MeshDistanceCostTests {
         #expect(link.isConnected, "both rules were met and the phones did not connect")
     }
 
-    /// Both managers read the host's rule once for each connection they build, as they build it.
-    @Test func aConnectionReadsItsHostsRuleOnce() throws {
+    /// A mesh whose policy asks a person lists the verified peer for its app to ask about, and takes the answer.
+    @Test func aMeshAsksThePersonItsPolicyNames() async throws {
         let manager = MeshNetworkManager(store: store, transport: FakeMeshTransportSession())
-        let profile = ProximityPairProfile(
-            auditArea: "tapRuleTest", radio: ProximityNamespace.packageTest.family.radios.pair, advertisementMode: "rule")
-        let session = ProximityPairSession(host: store, profile: profile)
-        #expect(store.tapRuleReads == 0, "the rule was read before there was a connection")
-        // R2: the two connections of each manager.
-        for index in 1...2 {
-            let peer = PeerHandle(id: UUID(), displayHint: "Peer", discoveryInfo: nil, advertisedFingerprint: nil)
-            _ = manager.makeRetainedSlotCoordinatorForTesting(
-                peer: peer, transport: MockMultipeerTransport(), ranging: MockRangingProvider())
-            #expect(store.tapRuleReads == index * 2 - 1, "a mesh connection read the rule more than once")
-            _ = session.makeRetainedConnectionCoordinatorForTesting(
-                peer: peer, transport: MockMultipeerTransport(), ranging: MockRangingProvider())
-            #expect(store.tapRuleReads == index * 2, "a pairing read the rule more than once")
-        }
+        let link = try await Link(policy: .packageCoach)
+        link.seatUncommitted(in: manager)
+        #expect(manager.pendingManualCommits.map(\.slotID) == [link.peer.id], "the mesh asked nobody")
+        manager.commitManualProximity(slotID: link.peer.id)
+        try await until { link.isConnected }
+        #expect(link.isConnected, "the person's yes let nobody in")
     }
 
     // MARK: - The rig
@@ -216,7 +194,7 @@ struct MeshDistanceCostTests {
         var now: Date { start.addingTimeInterval(seconds) }
     }
 
-    /// A coordinator brought to its friend-mode proximity gate by a peer with Ultra Wideband.
+    /// A coordinator brought to its gate by a peer with Ultra Wideband.
     @MainActor
     private final class Link {
         let transport = MockMultipeerTransport()
@@ -227,7 +205,6 @@ struct MeshDistanceCostTests {
         let peer: PeerHandle
 
         var isConnected: Bool { if case .connected = coordinator.state { true } else { false } }
-        var awaitsTap: Bool { if case .awaitingTapConfirmation = coordinator.state { true } else { false } }
 
         private struct Introduction: Encodable {
             let rangingMode = "uwb"
@@ -240,18 +217,16 @@ struct MeshDistanceCostTests {
             let sentAt = Date()
         }
 
-        /// - Parameters:
-        ///   - trainer: Stops at the trainer mode's tap gate instead of the friend one.
-        init(
-            connect: ProximityTapHold = ProximityTapRule.packageTest.connect,
-            trainerTap: ProximityTapHold = ProximityTapRule.packageTest.trainerTap, trainer: Bool = false
-        ) async throws {
+        convenience init(hold: ProximityTapHold) async throws {
+            try await self.init(policy: .packageMesh(holding: hold))
+        }
+
+        init(policy: ProximityConnectionPolicy = .packageMesh) async throws {
             let local = IdentityService(keychainService: "test.distance-cost.local.\(UUID().uuidString)")
             try local.ensureProvisioned()
             try remote.ensureProvisioned()
             coordinator = ProximityCoordinator(
-                identity: local, transport: transport, ranging: ranging,
-                tapRule: ProximityTapRule(connect: connect, trainerTap: trainerTap), inspector: nil,
+                identity: local, transport: transport, ranging: ranging, inspector: nil,
                 replayCache: ReplayCache(), foregroundAnchor: nil, displayName: "Local", timeoutSeconds: 0,
                 now: { [clock] in clock.now }
             )
@@ -259,17 +234,17 @@ struct MeshDistanceCostTests {
                 id: UUID(), displayHint: "Remote", discoveryInfo: ["v": "1"],
                 advertisedFingerprint: remote.localFingerprint, endpoint: PeerEndpointKey()
             )
-            await coordinator.begin(role: .browser, mode: trainer ? .trainer : .friend)
-            guard !trainer else {
-                transport.simulateConnecting(peer: peer)
-                try await until { awaitsTap }
-                return
-            }
+            await coordinator.begin(role: .browser, policy: policy)
             transport.simulateConnected(peer: peer)
             try await until { if case .awaitingIdentityIntroduction = coordinator.state { true } else { false } }
             let token = ProximityNamespace.packageTest.family.vocabulary.session.identityIntroduction.payloadType
             try receive(token, JSONEncoder().encode(Introduction()))
-            try await until { if case .awaitingProximityCommit = coordinator.state { true } else { false } }
+            try await until { MeshNetworkManager.gatedPeer(of: coordinator.state) != nil }
+        }
+
+        /// Seats it as a peer nobody has let in yet.
+        func seatUncommitted(in manager: MeshNetworkManager) {
+            manager.addSlotForTesting(coordinator: coordinator, peer: peer, fingerprint: nil)
         }
 
         func seat(in manager: MeshNetworkManager, kind: SlotKind = .active) {

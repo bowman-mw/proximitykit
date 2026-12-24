@@ -14,7 +14,9 @@ import Foundation
 /// advertisements of its own mode).
 public nonisolated struct ProximityTapRendezvousProfile: Hashable, Sendable {
 
-    /// The pair-radio row and TXT mode the rendezvous advertises and browses under.
+    /// The pair-radio row and TXT mode the rendezvous advertises and browses under, with the policy whose
+    /// hold is the tap. The policy's other fields decide nothing here: a rendezvous frame has a bound of its
+    /// own, and its links never reconnect.
     public let pair: ProximityPairProfile
 
     /// The host's label for the card signature — the one place a long-term key signs anything here.
@@ -43,7 +45,7 @@ public nonisolated struct ProximityTapRendezvousProfile: Hashable, Sendable {
 // MARK: - TapRendezvousFormat
 
 /// The frozen shape of the tap rendezvous: field widths, caps and the distance
-/// its rings show at. The tap's own distance and hold are the host's (``ProximityTapRule/connect``) and
+/// its rings show at. The tap's own distance and hold are the app's (``ProximityTapHold``) and
 /// never cross the wire.
 ///
 /// Every constant is wire format or a bound on untrusted input, never display text. A frame whose

@@ -11,6 +11,7 @@
 # suite's measured row count and declared-test sum, in the same commit.
 suite	file	cells
 ClockDifferenceTests	ClockDifferenceTests.swift	5
+ConnectionPolicyTests	ConnectionPolicyTests.swift	9
 CrossVersionFixtureTests	CrossVersionFixtureTests.swift	33
 EphemeralMeshTLSIdentityTests	NetworkMeshTransportTests.swift	5
 ExampleNamespaceTests	ExampleNamespaceTests.swift	5
@@ -33,7 +34,7 @@ MeshDerivedRosterTests	MeshMembershipRecordsTests.swift	9
 MeshDialPolicyManagerTests	MeshDialPolicyTests.swift	6
 MeshDialPreferenceTests	NetworkMeshTransportTests.swift	3
 MeshDialProofTests	MeshDialProofTests.swift	6
-MeshDistanceCostTests	MeshDistanceCostTests.swift	9
+MeshDistanceCostTests	MeshDistanceCostTests.swift	8
 MeshEpochAcceptanceTests	MeshEpochModelTests.swift	4
 MeshEpochGraceTests	MeshRotationTriggerTests.swift	1
 MeshEpochKeyringTests	MeshEpochModelTests.swift	5
@@ -161,6 +162,6 @@ SessionMessageTests	SessionMessageTests.swift	1
 TapRendezvousLinkTests	TapRendezvousTests.swift	8
 TapRendezvousRelinkTests	TapRendezvousTests.swift	7
 TapRendezvousRotationTests	TapRendezvousTests.swift	3
-TapRendezvousStepAuditTests	TapRendezvousTests.swift	8
+TapRendezvousStepAuditTests	TapRendezvousTests.swift	9
 TapRendezvousWaitingTests	TapRendezvousTests.swift	1
 TransportNeutralityBoundaryTests	TransportNeutralityBoundaryTests.swift	3
