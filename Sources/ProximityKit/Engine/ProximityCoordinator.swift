@@ -234,6 +234,9 @@ public final class ProximityCoordinator {
     /// Whether a frame signed by another key than the introduced peer's ends the session
     /// (``hearOnlyTheIntroducedPeer()``).
     @ObservationIgnored private var hearsOnlyTheIntroducedPeer = false
+    /// What arrived for the app before this side let the peer in, or nil on a connection that holds nothing
+    /// back (``holdPayloadsUntilLetIn()``).
+    @ObservationIgnored private var heldPayloads: HeldPeerPayloads?
     // Capability tokens advertised in this radio's identity intro/ack (Phase 1). Empty = this
     // radio offers none of the mesh feature payloads (e.g. the pair radio).
     @ObservationIgnored private let localCapabilities: [String]
@@ -243,11 +246,17 @@ public final class ProximityCoordinator {
     // intro/ack with the local KA private key — closing the tag-replay identity leak. Every other
     // radio (mesh photo/shop/recipe/admission, trainer) leaves this nil and its handshake unchanged.
     @ObservationIgnored private let sealedIntroductionPeerKey: Data?
-    @ObservationIgnored private let timeoutSeconds: TimeInterval
+    /// How long the handshake may take, until the peer is verified. Zero is no limit.
+    @ObservationIgnored let timeoutSeconds: TimeInterval
+    /// How long a verified peer may wait to be let in, by closeness or by a person's answer. It starts when
+    /// the peer is verified, so a device that never says who it is gets the handshake's time and no more.
+    static let answerSeconds: TimeInterval = 5 * 60
+    /// The budget running now, in seconds: the handshake's, then the answer's.
+    @ObservationIgnored private(set) var armedTimeoutSeconds: TimeInterval = 0
     @ObservationIgnored private let now: () -> Date
 
     @ObservationIgnored private var cancellables: Set<AnyCancellable> = []
-    @ObservationIgnored private var timeoutTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var timeoutTask: Task<Void, Never>?
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
     /// The proximity gate, over the policy's hold; nil when closeness does not decide.
     @ObservationIgnored private var commitDetector: ProximityCommitDetector?
@@ -338,6 +347,49 @@ public final class ProximityCoordinator {
     /// key and have it delivered as theirs. The mesh does not use it.
     func hearOnlyTheIntroducedPeer() {
         hearsOnlyTheIntroducedPeer = true
+    }
+
+    /// Keeps what the peer sends the app until this side has let the peer in. Called before
+    /// ``begin(role:policy:)`` by the pair session; the mesh drops such a payload itself, by its slot.
+    ///
+    /// The peer may say yes first and send at once, so a payload that arrives during the wait is kept, a few
+    /// of them (``HeldPeerPayloads``), handed over in order when this side says yes, and thrown away with the
+    /// connection otherwise. Where a verified peer is in already
+    /// (``ProximityConnectionPolicy/Confirmation/onceVerified``) there is nothing to wait for, and only what
+    /// arrives before the peer is verified is kept.
+    func holdPayloadsUntilLetIn() {
+        heldPayloads = HeldPeerPayloads()
+    }
+
+    /// How many payloads wait for this side's yes.
+    var heldPayloadCount: Int { heldPayloads?.items.count ?? 0 }
+
+    /// Whether a payload for the app must wait: this side has not let the peer in.
+    private var mustHoldPayloads: Bool {
+        guard let heldPayloads, connectedPeerIdentity == nil else { return false }
+        return policy?.confirmation != .onceVerified || pendingPeerIdentity == nil || !heldPayloads.items.isEmpty
+    }
+
+    /// Keeps one verified payload for later, or drops it when this connection is over.
+    private func hold(_ envelope: ProximityIdentityEnvelope, plaintext: Data) {
+        switch state {
+        case .ended, .failed, .idle:
+            inspector?.recordCoordinatorEvent("dropped a payload on a connection that is over")
+        default:
+            heldPayloads?.add(envelope, plaintext: plaintext)
+            inspector?.recordCoordinatorEvent("payload waits until the peer is let in")
+        }
+    }
+
+    /// Hands the app what waited for `peer`, in order, now that this side let it in.
+    private func deliverHeldPayloads(from peer: PeerIdentity) {
+        guard let waiting = heldPayloads?.settle(signedBy: peer.signingPublicKey) else { return }
+        // R2: at most `HeldPeerPayloads.maximumCount`.
+        for item in waiting {
+            adoptDisclosedDisplayName(from: item.envelope)
+            payloadHandler?.proximityCoordinator(
+                self, didReceive: item.envelope, plaintext: item.plaintext, from: connectedIdentity)
+        }
     }
 
     /// The name this side discloses from now on, for a connection that was opened without one: the pair
@@ -480,6 +532,7 @@ public final class ProximityCoordinator {
         // Send one immediate ping so the peer can auto-commit without waiting 30 seconds.
         if !asksAPerson { Task { [weak self] in await self?.heartbeatTick() } }
         inspector?.recordCoordinatorEvent("identity confirmed \(peer.fingerprint)")
+        deliverHeldPayloads(from: peer)
     }
 
     public func send(_ envelope: ProximityIdentityEnvelope) async throws {
@@ -1184,6 +1237,7 @@ public final class ProximityCoordinator {
             await handleHeartbeat(envelope, plaintext: plaintext, from: peer)
         default:
             inspector?.recordCoordinatorEvent("envelope verified \(envelope.payloadTypeToken)")
+            guard !mustHoldPayloads else { return hold(envelope, plaintext: plaintext) }
             payloadHandler?.proximityCoordinator(self, didReceive: envelope, plaintext: plaintext, from: connectedIdentity ?? pendingPeerIdentity)
         }
     }
@@ -1566,6 +1620,8 @@ public final class ProximityCoordinator {
             inspector?.recordCoordinatorEvent("trusted peer auto-confirmed \(fingerprint)")
             await confirmPeerIdentity()
         } else {
+            // The person's time starts here, once: a peer that introduces itself again gets no more of it.
+            if case .awaitingUserConfirmation = state {} else { armTimeout(after: Self.answerSeconds) }
             transition(to: .awaitingUserConfirmation(peer: peerIdentity))
             inspector?.recordCoordinatorEvent("identity verified \(fingerprint)")
         }
@@ -1604,20 +1660,11 @@ public final class ProximityCoordinator {
     private func transitionToProximityGate(peerIdentity: PeerIdentity) {
         // Identity is verified — cancel the short connection-phase timeout and replace it with a
         // generous proximity-gate timeout so the coordinator doesn't evict before the peer's
-        // first heartbeat (sent immediately on commit) has a chance to arrive.
-        timeoutTask?.cancel()
-        timeoutTask = Task { [weak self] in
-            // A thrown CancellationError IS the recovery: the gate timer was cancelled by identity
-            // confirmation, a fail, or the session ending — there is nothing left to time out.
-            do { try await Task.sleep(nanoseconds: 5 * 60 * 1_000_000_000) } catch { return }
-            guard let self else { return }
-            switch self.state {
-            case .idle, .connected, .transferring, .ended, .failed: break
-            default:
-                self.transition(to: .ended(reason: .timeout))
-                self.inspector?.recordCoordinatorEvent("ended: proximity gate timeout")
-                self.inspector?.endSession(endState: "timeout")
-            }
+        // first heartbeat (sent immediately on commit) has a chance to arrive. Once: a peer that introduces
+        // itself again at the gate gets no more time there.
+        switch state {
+        case .awaitingProximityCommit, .awaitingManualCommit: break
+        default: armGateTimeout()
         }
         // Use rangingMode (negotiated with this specific peer) not just local hardware support.
         // If the peer has no UWB token, startRangingIfPossible already set rangingMode to .rssi,
@@ -1631,6 +1678,25 @@ public final class ProximityCoordinator {
         // sees the connection pass through it.
         if policy?.confirmation == .onceVerified {
             Task { [weak self] in await self?.commitManualProximity() }
+        }
+    }
+
+    /// Starts the time a verified peer may stand at the proximity gate.
+    private func armGateTimeout() {
+        timeoutTask?.cancel()
+        armedTimeoutSeconds = Self.answerSeconds
+        timeoutTask = Task { [weak self] in
+            // A thrown CancellationError IS the recovery: the gate timer was cancelled by identity
+            // confirmation, a fail, or the session ending — there is nothing left to time out.
+            do { try await Task.sleep(nanoseconds: UInt64(Self.answerSeconds * 1_000_000_000)) } catch { return }
+            guard let self else { return }
+            switch self.state {
+            case .idle, .connected, .transferring, .ended, .failed: break
+            default:
+                self.transition(to: .ended(reason: .timeout))
+                self.inspector?.recordCoordinatorEvent("ended: proximity gate timeout")
+                self.inspector?.endSession(endState: "timeout")
+            }
         }
     }
 
@@ -1685,6 +1751,10 @@ public final class ProximityCoordinator {
 
     private func transition(to newState: State) {
         state = newState
+        switch newState {
+        case .ended, .failed, .idle, .starting: _ = heldPayloads?.settle(signedBy: nil)
+        default: break
+        }
         inspector?.recordCoordinatorEvent("state: \(newState.debugLabel)")
         trustPolicy?.recordSessionAudit(ProximitySessionAudit(
             kind: .stateTransition,
@@ -1840,9 +1910,14 @@ public final class ProximityCoordinator {
     }
 
     private func armTimeoutIfNeeded() {
+        armTimeout(after: timeoutSeconds)
+    }
+
+    /// Ends the connection `timeoutSeconds` from now unless it is connected or over by then. Zero never does.
+    private func armTimeout(after timeoutSeconds: TimeInterval) {
         timeoutTask?.cancel()
+        armedTimeoutSeconds = timeoutSeconds
         guard timeoutSeconds > 0 else { return }
-        let timeoutSeconds = self.timeoutSeconds
         // Task inherits @MainActor from the calling context — no MainActor.run hop needed.
         timeoutTask = Task { [weak self] in
             // A cancelled timeout is the recovery — the phase it guarded already advanced.

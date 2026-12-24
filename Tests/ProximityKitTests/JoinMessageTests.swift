@@ -77,8 +77,8 @@ struct JoinMessageTests {
         rig.manager.leaveMesh()
     }
 
-    /// A token the namespace does not list, one of the mesh's own, and a ninth message are refused; a token
-    /// registered again is replaced, not added.
+    /// A token the namespace does not list, one of the mesh's or the session's own, one that must arrive sealed,
+    /// and a ninth message are refused; a token registered again is replaced, not added.
     @Test func whatMayNotBeAJoinMessageIsRefused() throws {
         let namespace = ProximityNamespace.packageTest
         let manager = MeshNetworkManager(store: store, transport: FakeMeshTransportSession())
@@ -87,9 +87,15 @@ struct JoinMessageTests {
         }
         #expect(!registers("pktest.unlisted.v1"))
         #expect(!registers(MeshPayloadRole.meshDescriptor.token(in: namespace.family.vocabulary.mesh)))
-        #expect(registers(token) && registers(token))
+        let session = namespace.family.vocabulary.session
+        let sealed = namespace.family.vocabulary.payloads.sealingRequired
+        let reserved = sealed.union([session.identityIntroduction.payloadType, session.identityAcknowledge.payloadType,
+                                     session.heartbeat.payloadType])
+        // R2: bounded by the namespace's own tokens.
+        for token in reserved { #expect(!registers(token), "\(token) was taken") }
+        #expect(!sealed.isEmpty && registers(token) && registers(token))
         let free = namespace.family.vocabulary.payloads.known.sorted().filter {
-            $0 != token && MeshPayloadRole.role(for: $0, in: namespace.family.vocabulary.mesh) == nil
+            $0 != token && !reserved.contains($0) && MeshPayloadRole.role(for: $0, in: namespace.family.vocabulary.mesh) == nil
         }
         let taken = free.filter(registers).count
         #expect(taken == min(free.count, MeshJoinMessage.maximumCount - 1), "\(taken) of \(free.count) were taken")

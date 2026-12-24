@@ -11,7 +11,7 @@
 # suite's measured row count and declared-test sum, in the same commit.
 suite	file	cells
 ClockDifferenceTests	ClockDifferenceTests.swift	5
-ConnectionPolicyTests	ConnectionPolicyTests.swift	9
+ConnectionPolicyTests	ConnectionPolicyTests.swift	15
 CrossVersionFixtureTests	CrossVersionFixtureTests.swift	32
 EphemeralMeshTLSIdentityTests	NetworkMeshTransportTests.swift	5
 ExampleNamespaceTests	ExampleNamespaceTests.swift	5

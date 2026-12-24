@@ -343,8 +343,10 @@ jobs:
     # 3).
     # MOVED at 0.5.0's optional mesh (2026-12-24): tests 1112 -> 1115, suites 157 -> 158, for MeshlessNamespaceTests
     # (0 -> 3).
+    # MOVED at 0.5.0's review fixes (2026-12-24): tests 1115 -> 1121, suites 158 -> 158, for ConnectionPolicyTests (9
+    # -> 15).
     env:
-      MIN_TESTS: 1115
+      MIN_TESTS: 1121
       MIN_SUITES: 158
     steps:
       - uses: actions/checkout@v4

@@ -67,16 +67,22 @@ import Testing
 
     /// **ML2.** Every file of the module that registers a block-based observer
     /// (``FileFacts/addsBlockObserver``) removes it, over every
-    /// Swift file of the module at the walk's floor. None registers one since 0.5.0, so the matcher's own
-    /// samples, below, are what show it still reads.
+    /// Swift file of the module at the walk's floor. None registers one since 0.5.0, so a planted file that never
+    /// removes its observer is read beside them and must be the one violation: a matcher that stops seeing it
+    /// fails here, as the module's own registrar was once the floor.
     @Test func ml2EveryBlockObserverIsRemoved() throws {
         let files = try Self.scan()
         #expect(files.count >= PackageSwiftFiles.sourceFloor, """
             the lifecycle scan read \(files.count) ProximityKit files (floor \(PackageSwiftFiles.sourceFloor)): \
             the walk is broken, not the module clean
             """)
-        let registrars = files.filter(\.addsBlockObserver)
-        let violations = registrars.filter { !$0.removesObserver }.map { Self.printed($0.path) }
+        let planted = Self.facts(for: "Planted.swift", source: """
+            token = NotificationCenter.default.addObserver(
+                forName: .x, object: nil, queue: .main) { [weak self] _ in self?.reload() }
+            """)
+        let found = (files + [planted]).filter { $0.addsBlockObserver && !$0.removesObserver }.map(\.path)
+        #expect(found.contains(planted.path), "the observer matcher has stopped matching")
+        let violations = found.filter { $0 != planted.path }.map { Self.printed($0) }
         #expect(violations.isEmpty, """
             ML2: these ProximityKit files register a block-based NotificationCenter observer (the center \
             retains the block and everything it captures) but never removeObserver it. Hold the token and \

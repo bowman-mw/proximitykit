@@ -36,8 +36,10 @@ change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, s
   closeness then never connects anyone, and `proximity.tapHold.refused` is logged. The three seconds within which
   this phone must itself have read the peer close, before a peer's message may complete a connection, stay
   ProximityKit's own and do not follow the hold.
-- **Two phones whose holds differ each measure by their own**, so both must be satisfied: each phone's whole hold in the
-  tap rendezvous; in the mesh each phone's own distance, where the first hold to complete carries both, as before.
+- **Two phones whose holds differ each measure by their own.** In the mesh each phone needs a reading inside its own
+  distance, no more than three seconds old, but only the first phone's hold time counts: when its hold completes, the
+  other phone connects too, however long its own app asked for. In the tap rendezvous both whole holds are needed, each
+  phone's distance and time.
 - A tap rendezvous taps on the hold of its pair profile's policy, and one without a hold never starts
   (`<auditArea>.profile.hasNoHold`).
 - **How long a mesh waits is the app's, within limits.** `ProximityMeshSettings.searchGiveUpSeconds` and
@@ -80,8 +82,15 @@ change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, s
   app's `MeshRoutedLedgerJudge` accepts it. Its row says how large one may be, at most
   `MeshRoutedTypeEntry.smallItemCeilingBytes` (64 KiB); a larger row is cut to it. `MeshRoutedOpaqueBody` is a ready body
   of plain bytes. ProximityKit never reads or runs one, and a snippet is data an app must never execute.
-- `ProximityPairSession.answerPairing(_:)`, for a pair profile whose policy waits for closeness or a person. Such a
-  profile's person has five minutes; one that measures closeness ranges with the host's provider.
+- `ProximityPairSession.answerPairing(_:to:)`, for a pair profile whose policy waits for closeness or a person. The
+  answer names the connection it is for, the `id` of the `ProximityPairCandidate` that `Event.confirming(_:)` now carries
+  with the peer's verified fingerprint and its row's name; any other answer does nothing. The person has five minutes
+  from the moment the peer is verified, and a peer that never says who it is keeps the 25 seconds it had. A profile
+  that measures closeness ranges with the host's provider.
+- **A pair session hands the app nothing from a peer that was not let in.** What such a peer sends while it waits is kept,
+  at most eight payloads and a mebibyte of them past the first, delivered in order on a yes and thrown away on a no, a
+  timeout, a lost link or a stop, with one `proximity.heldPayloads` line. A sender's `sent` still means only that it was
+  handed to the transport. Under `onceVerified` a verified peer is in, so a share arrives as it did.
 - `MeshNetworkManager.pendingManualCommits` and `commitManualProximity(slotID:)` also serve a policy that asks a person.
 
 ### Removed

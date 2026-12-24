@@ -435,9 +435,6 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// Delay before re-inviting a peer whose channel dropped pre-commit.
     private static let reinviteDelaySeconds: TimeInterval = 2
 
-    /// How long a policy that asks a person gives them to answer, handshake included.
-    private static let personAnswerSeconds: TimeInterval = 5 * 60
-
     private static let maxActiveSlots = 3
     private static let maxLightweightSlots = 2
     private static let maxTotalSlots = 5
@@ -10670,7 +10667,9 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// every field before it keeps or shows one. A token registered again replaces its content and handler.
     ///
     /// - Parameters:
-    ///   - token: A payload token on the namespace's `payloads.known` that is none of the mesh's own messages.
+    ///   - token: A payload token on the namespace's `payloads.known` that is none of the mesh's own messages,
+    ///     none of the session's (its introduction, acknowledgement and heartbeat, which never reach a handler)
+    ///     and not one that must arrive sealed: a join message goes unsealed, and the peer would refuse it.
     ///   - content: The payload to send now, or nil.
     ///   - handler: The host's inbound handler, as ``registerPayloadHandler(forToken:handler:)`` takes it.
     /// - Returns: Whether it was registered: `false`, with one `mesh.joinMessage.refused` line, for another
@@ -10682,7 +10681,12 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ) -> Bool {
         let vocabulary = namespace.family.vocabulary
         let others = joinMessages.filter { $0.token != token }
+        let session = vocabulary.session
+        let sessionTokens = [session.identityIntroduction.payloadType, session.identityAcknowledge.payloadType,
+                             session.heartbeat.payloadType]
         guard vocabulary.payloads.known.contains(token),
+              !vocabulary.payloads.sealingRequired.contains(token),
+              !sessionTokens.contains(token),
               MeshPayloadRole.role(for: token, in: vocabulary.mesh) == nil,
               others.count < MeshJoinMessage.maximumCount else {
             ProximityAudit.log("mesh.joinMessage.refused", context: ["type": token])
@@ -11220,7 +11224,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             replayCache: replayCache,
             displayName: displayName,
             capabilities: localCapabilities(),
-            timeoutSeconds: policy.asksAPerson ? Self.personAnswerSeconds : isProximityJoin ? 25 : 60,
+            timeoutSeconds: isProximityJoin ? 25 : 60,
             now: envelopeClock
         )
         // Stranger-admission Option 1b (2026-09-22): a peer's introduction carries no display

@@ -3622,9 +3622,9 @@ ProximityKit bounds it because closeness stands for consent: at most one
 metre (a larger distance is cut to it), at most two seconds, and a value that is not finite or not above
 zero, or a longer hold, is refused: such a hold never connects anyone, and `proximity.tapHold.refused` is
 logged for each connection begun over it. Each phone measures for itself. Between two phones whose holds
-differ, the tap rendezvous needs each phone's whole hold; the friend mesh needs each phone to have read the
-other inside its own distance, and the first hold to complete then carries both, if the other phone's
-reading is no more than three seconds old. Those three seconds are ProximityKit's fixed limit, not the
+differ, the tap rendezvous needs both whole holds. The friend mesh needs a reading inside each phone's own
+distance, but only the first phone's hold time counts: when that hold completes, the other phone connects
+too if its own reading is no more than three seconds old, however much of its own hold is left. Those three seconds are ProximityKit's fixed limit, not the
 app's: they keep a peer's message from standing in for this phone's own closeness, which is why a hold may
 not come near them.
 
@@ -3691,7 +3691,9 @@ device's identity cache and a replay cache; holds at most one verified pairing, 
 cap's four layers; builds each pairing's ``ProximityCoordinator`` over a trust policy it retains and,
 unless its profile's policy lets a peer in by closeness, no ranging provider (since 0.3.0 such a pairing hands out
 no ranging token), begun under that policy, whose person, if it asks one, answers through
-``ProximityPairSession/answerPairing(_:)``;
+``ProximityPairSession/answerPairing(_:to:)``, naming the ``ProximityPairCandidate`` it answers, within five
+minutes of the peer being verified; hands the app nothing from a peer that was not let in, keeping a little of
+what such a peer sends until the answer (``ProximityPairSession/payloadHandler``);
 and sends through the coordinator's public token send, sealed to the verified peer. It checks its
 profile against its namespace at construction and refuses one that is not of it, under
 `<auditArea>.profile.namespaceMismatch`, as it refuses an identity of another namespace.

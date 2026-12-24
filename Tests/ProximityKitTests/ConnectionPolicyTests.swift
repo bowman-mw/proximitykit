@@ -181,24 +181,208 @@ struct ConnectionPolicyTests {
 
     /// A pair session whose policy asks a person waits for the answer: yes lets the peer in, no ends the pairing.
     @Test func aPairSessionTakesThePersonsAnswer() async throws {
-        let profile = ProximityPairProfile(
-            auditArea: "pktest.pair", radio: ProximityNamespace.packageTest.family.radios.pair, advertisementMode: "pair",
-            policy: .packageCoach)
         // R2: the two answers.
         for yes in [true, false] {
-            let session = ProximityPairSession(host: store, profile: profile)
-            let link = try Link(host: store) { peer, transport, ranging in
-                session.makeRetainedConnectionCoordinatorForTesting(peer: peer, transport: transport, ranging: ranging)
-            }
-            _ = try await link.verified(under: profile.policy, until: "awaitingUserConfirmation")
-            session.answerPairing(yes)
+            let (session, link, candidate) = try await waiting(under: .packageCoach)
+            #expect(session.answerPairing(yes, to: candidate.id))
             try await settle { link.coordinator.state.debugLabel != "awaitingUserConfirmation" }
             #expect(link.coordinator.state.debugLabel.hasPrefix(yes ? "connected" : "ended"), "answered \(yes)")
             session.stop()
         }
     }
 
+    /// What the peer sends before the answer reaches the app only on a yes, in order, and is thrown away on a no,
+    /// a stop and a lost link; one line says which. It is so whether a person or closeness decides.
+    @Test(arguments: [0, 1])
+    func whatArrivesBeforeTheAnswerWaitsForIt(_ index: Int) async throws {
+        let policy = [ProximityConnectionPolicy.packageCoach, .packageMesh][index]
+        // R2: four ways it ends.
+        for ending in ["yes", "no", "stop", "lost"] {
+            let inbox = Inbox()
+            let (session, link, candidate) = try await waiting(under: policy, inbox: inbox)
+            let capture = PackageAuditCapture(markedOnly: true)
+            defer { _ = capture.stop() }
+            // R2: two payloads.
+            for words in ["one", "two"] { try link.receive(Self.token, Data(words.utf8)) }
+            try await settle { link.coordinator.heldPayloadCount + inbox.words.count == 2 }
+            #expect(inbox.words.isEmpty && link.coordinator.heldPayloadCount == 2, "\(ending): read before the answer")
+            capture.marking {
+                switch ending {
+                case "yes": session.answerPairing(true, to: candidate.id)
+                case "no": session.answerPairing(false, to: candidate.id)
+                case "stop": session.stop()
+                default: link.transport.simulateDisconnection()
+                }
+            }
+            try await settle { link.coordinator.heldPayloadCount == 0 }
+            #expect(inbox.words == (ending == "yes" ? ["one", "two"] : []), "\(ending)")
+            let lines = capture.lines(named: "proximity.heldPayloads").map(\.context)
+            #expect(lines == [ending == "yes" ? ["delivered": "2", "discarded": "0"] : ["delivered": "0", "discarded": "2"]],
+                    "\(ending): \(lines)")
+            if ending == "yes" {
+                try link.receive(Self.token, Data("three".utf8))
+                try await settle { inbox.words.count == 3 }
+                #expect(inbox.words.last == "three", "a payload after the answer was kept back")
+            }
+            session.stop()
+        }
+    }
+
+    /// A peer nobody said yes to can make this phone keep only so much: eight payloads, and a mebibyte of them
+    /// past the first.
+    @Test func whatWaitsForAnAnswerIsBounded() async throws {
+        let (_, link, _) = try await waiting(under: .packageCoach)
+        let envelope = try ProximityIdentityEnvelope.signed(
+            identityService: link.remote, senderDisplayName: "Remote", payloadTypeToken: Self.token,
+            payloadSummary: PayloadSummary(title: "Test"), payload: Data())
+        // R2: two sizes, nine payloads each.
+        for (size, kept) in [(1, HeldPeerPayloads.maximumCount), (HeldPeerPayloads.maximumBytes, 1)] {
+            var held = HeldPeerPayloads()
+            for _ in 0..<9 { held.add(envelope, plaintext: Data(count: size)) }
+            #expect(held.items.count == kept, "\(size) bytes each")
+            #expect(held.settle(signedBy: link.peerKey).count == kept && held.items.isEmpty)
+        }
+        var strangers = HeldPeerPayloads()
+        strangers.add(envelope, plaintext: Data())
+        #expect(strangers.settle(signedBy: Data([1])).isEmpty, "another signer's payload was handed over")
+        await link.coordinator.cancel()
+    }
+
+    /// Where a verified peer is in already, as a share's is, nothing waits for anyone.
+    @Test func aVerifiedPeersPayloadIsReadAtOnceWhereNobodyIsAsked() async throws {
+        let inbox = Inbox()
+        let session = pairSession(under: .packagePair, inbox: inbox)
+        let link = try Link(host: store) { peer, transport, ranging in
+            session.makeRetainedConnectionCoordinatorForTesting(peer: peer, transport: transport, ranging: ranging)
+        }
+        _ = try await link.verified(under: .packagePair, until: "connected")
+        try link.receive(Self.token, Data("soup".utf8))
+        try await settle { !inbox.words.isEmpty }
+        #expect(inbox.words == ["soup"])
+        session.stop()
+    }
+
+    /// An answer names whom it answers: one for an earlier connection, even the same device's, lets nobody in and
+    /// turns nobody away.
+    @Test func anAnswerForSomebodyElseDoesNothing() async throws {
+        let (session, first, asked) = try await waiting(under: .packageCoach)
+        #expect(asked.fingerprint == first.remote.localFingerprint)
+        #expect(session.answerPairing(false, to: asked.id))
+        try await settle { first.coordinator.state.debugLabel.hasPrefix("ended") }
+        session.checkCoordinatorStatesForTesting()
+        #expect(session.connectionCountForTesting == 0)
+
+        let (second, now) = try await wait(on: session, under: .packageCoach, handle: first.peer.id)
+        #expect(now.id != asked.id && now.fingerprint == second.remote.localFingerprint)
+        // R2: both answers.
+        for yes in [true, false] { #expect(!session.answerPairing(yes, to: asked.id)) }
+        // R2: bounded by 50 turns.
+        for _ in 0..<50 { await Task.yield() }
+        #expect(second.coordinator.state.debugLabel == "awaitingUserConfirmation", "a late answer reached the next peer")
+        #expect(session.answerPairing(true, to: now.id))
+        try await settle { second.isConnected }
+        #expect(second.isConnected && !session.answerPairing(true, to: now.id), "answered twice")
+        session.stop()
+    }
+
+    // MARK: - The time to answer
+
+    /// A silent device gets the handshake's time; the person's five minutes start once the peer is verified, and a
+    /// second introduction does not start them again.
+    @Test func thePersonsTimeStartsOnceThePeerIsVerified() async throws {
+        let silent = try Link(host: store, timeoutSeconds: 0.2)
+        await silent.coordinator.begin(role: .browser, policy: .packageCoach)
+        silent.transport.simulateConnected(peer: silent.peer)
+        #expect(silent.coordinator.armedTimeoutSeconds == 0.2)
+        try await settle { silent.coordinator.state == .ended(reason: .timeout) }
+        #expect(silent.coordinator.state == .ended(reason: .timeout), "a silent device still holds the place")
+
+        // R2: a person's answer, and closeness.
+        for (policy, waiting) in [(ProximityConnectionPolicy.packageCoach, "awaitingUserConfirmation"),
+                                  (.packageMesh, "awaitingProximityCommit")] {
+            let known = try await Link(host: store, timeoutSeconds: 20).verified(under: policy, until: waiting)
+            #expect(known.coordinator.armedTimeoutSeconds == 300, "\(waiting)")
+            let timer = known.coordinator.timeoutTask, seen = known.statesSinceConnecting.count
+            try known.introduce()
+            try await settle { known.statesSinceConnecting.count > seen }
+            #expect(known.statesSinceConnecting.count > seen && known.coordinator.timeoutTask == timer, "\(waiting)")
+            await known.coordinator.cancel()
+        }
+    }
+
+    /// The pair session and the mesh give the handshake the same time whoever decides: 25 seconds, and the mesh's
+    /// 60 outside a join.
+    @Test func whoDecidesDoesNotLengthenTheHandshake() throws {
+        // R2: two policies.
+        for policy in [ProximityConnectionPolicy.packageCoach, .packagePair] {
+            let profile = ProximityPairProfile(
+                auditArea: "pktest.pair", radio: ProximityNamespace.packageTest.family.radios.pair,
+                advertisementMode: "pair", policy: policy)
+            let radio = NetworkPairSession(namespace: .packageTest, profile: profile)
+            try radio.runWithoutRadiosForTesting()
+            let session = ProximityPairSession(host: store, profile: profile, makeRadio: { radio })
+            let peer = PeerHandle(id: UUID(), displayHint: "", discoveryInfo: nil, advertisedFingerprint: nil, endpoint: PeerEndpointKey())
+            radio.onPeerChannelReady?(radio.channel(for: peer))
+            #expect(session.coordinatorsForTesting.map(\.timeoutSeconds) == [25], "\(policy.label)")
+            session.stop()
+
+            store.proximityMesh = ProximityMeshSettings(
+                policy: policy, searchGiveUpSeconds: 300, joinRequestSeconds: 300, newMeshName: { "test-mesh" })
+            let mesh = FakeMeshTransportSession()
+            let manager = MeshNetworkManager(store: store, transport: mesh)
+            mesh.connect(mesh.makeChannel(named: "near").channel)
+            #expect(manager.slots.map(\.coordinator.timeoutSeconds) == [60], "\(policy.label)")
+            manager.leaveMesh()
+        }
+    }
+
     // MARK: - The rig
+
+    private static let token = "pktest.wave.v1"
+
+    /// What the app was handed.
+    @MainActor
+    private final class Inbox: ProximityPayloadHandling {
+        private(set) var words: [String] = []
+
+        func proximityCoordinator(
+            _ coordinator: ProximityCoordinator, didReceive envelope: ProximityIdentityEnvelope, plaintext: Data,
+            from peer: ProximityCoordinator.PeerIdentity?
+        ) {
+            words.append(String(decoding: plaintext, as: UTF8.self))
+        }
+    }
+
+    private func pairSession(under policy: ProximityConnectionPolicy, inbox: Inbox?) -> ProximityPairSession {
+        let session = ProximityPairSession(host: store, profile: ProximityPairProfile(
+            auditArea: "pktest.pair", radio: ProximityNamespace.packageTest.family.radios.pair, advertisementMode: "pair",
+            policy: policy))
+        session.payloadHandler = inbox
+        return session
+    }
+
+    /// A pair session with one verified peer that waits to be let in, and whom its event says that is.
+    private func waiting(
+        under policy: ProximityConnectionPolicy, inbox: Inbox? = nil
+    ) async throws -> (ProximityPairSession, Link, ProximityPairCandidate) {
+        let session = pairSession(under: policy, inbox: inbox)
+        let (link, candidate) = try await wait(on: session, under: policy, handle: UUID())
+        return (session, link, candidate)
+    }
+
+    private func wait(
+        on session: ProximityPairSession, under policy: ProximityConnectionPolicy, handle: UUID
+    ) async throws -> (Link, ProximityPairCandidate) {
+        var asked: [ProximityPairCandidate] = []
+        session.onEvent = { if case .confirming(let candidate) = $0 { asked.append(candidate) } }
+        let link = try Link(host: store, handle: handle) { peer, transport, ranging in
+            session.makeRetainedConnectionCoordinatorForTesting(peer: peer, transport: transport, ranging: ranging)
+        }
+        _ = try await link.verified(
+            under: policy, until: policy.hold == nil ? "awaitingUserConfirmation" : "awaitingProximityCommit")
+        session.checkCoordinatorStatesForTesting()
+        return (link, try #require(asked.last))
+    }
 
     /// One coordinator, a peer with Ultra Wideband and a clock the cell moves.
     @MainActor
@@ -240,7 +424,7 @@ struct ConnectionPolicyTests {
 
         /// - Parameter build: Builds the coordinator another way than by hand.
         init(
-            host: PackageTestHost,
+            host: PackageTestHost, handle: UUID = UUID(), timeoutSeconds: TimeInterval = 0,
             build: ((PeerHandle, MockMultipeerTransport, MockRangingProvider) -> ProximityCoordinator)? = nil
         ) throws {
             let local = IdentityService(keychainService: "test.policy.local.\(UUID().uuidString)")
@@ -248,13 +432,13 @@ struct ConnectionPolicyTests {
             try remote.ensureProvisioned()
             trust = PackageTrustPolicy(host: host)
             peer = PeerHandle(
-                id: UUID(), displayHint: "Remote", discoveryInfo: ["v": "1"],
+                id: handle, displayHint: "Remote", discoveryInfo: ["v": "1"],
                 advertisedFingerprint: remote.localFingerprint, endpoint: PeerEndpointKey())
             let clock = Clock(start)
             self.clock = clock
             coordinator = build?(peer, transport, ranging) ?? ProximityCoordinator(
                 identity: local, transport: transport, ranging: ranging, trustPolicy: trust, replayCache: ReplayCache(),
-                displayName: "Local", timeoutSeconds: 0, now: { clock.now })
+                displayName: "Local", timeoutSeconds: timeoutSeconds, now: { clock.now })
         }
         private let clock: Clock
 
@@ -263,10 +447,14 @@ struct ConnectionPolicyTests {
             await coordinator.begin(role: .browser, policy: policy)
             transport.simulateConnected(peer: peer)
             try await settle { coordinator.state.debugLabel == "awaitingIdentityIntroduction" }
-            let token = ProximityNamespace.packageTest.family.vocabulary.session.identityIntroduction.payloadType
-            try receive(token, JSONEncoder().encode(Introduction()))
+            try introduce()
             try await settle { coordinator.state.debugLabel == state }
             return self
+        }
+
+        func introduce() throws {
+            let token = ProximityNamespace.packageTest.family.vocabulary.session.identityIntroduction.payloadType
+            try receive(token, JSONEncoder().encode(Introduction()))
         }
 
         /// One reading, taken `seconds` after the start, and waited for: each crosses a main-actor hop.
@@ -284,7 +472,9 @@ struct ConnectionPolicyTests {
             try receive(token, JSONEncoder().encode(Ping()))
         }
 
-        private func receive(_ token: String, _ payload: Data) throws {
+        var peerKey: Data { remote.localSigningPublicKey }
+
+        func receive(_ token: String, _ payload: Data) throws {
             let envelope = try ProximityIdentityEnvelope.signed(
                 identityService: remote, senderDisplayName: "Remote", payloadTypeToken: token,
                 payloadSummary: PayloadSummary(title: "Test"), payload: payload)

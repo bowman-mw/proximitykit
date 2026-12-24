@@ -10,12 +10,13 @@ import Foundation
 ///
 /// It is the app's answer to "how close is close enough", given in ``ProximityConnectionPolicy/Confirmation/whenClose(_:)``
 /// and never sent to the peer. **Each phone measures for itself, by its own app's hold**, so two phones with
-/// different holds connect by closeness only where both are satisfied:
-/// - in the tap rendezvous, each phone reveals itself only after its own full hold, so the nearer distance
-///   and the longer hold decide;
-/// - in the mesh, the phone whose hold completes first tells the other, which then commits only if its own
-///   ranging read the peer inside its own distance in the last three seconds. The nearer distance decides;
-///   the other phone's hold may still be running.
+/// different holds do not always need both:
+/// - in the tap rendezvous both whole holds are needed: each phone reveals itself only after its own, so the
+///   nearer distance and the longer hold decide;
+/// - in the mesh each phone needs a reading inside its own distance, but **only the first phone's hold time
+///   counts**: the phone whose hold completes first tells the other, which then commits at once if its own
+///   ranging read the peer inside its own distance in the last three seconds, however much of its own hold is
+///   left. An app that needs its whole hold on both phones cannot get that from the mesh.
 public nonisolated struct ProximityTapHold: Hashable, Sendable {
 
     /// The farthest a hold may reach, in metres. A larger finite distance is cut to this.
