@@ -35,7 +35,7 @@ nonisolated protocol HostedConnection: Sendable {
 // MARK: - HostedTransport
 
 /// What a listener or a browse says about itself.
-nonisolated enum HostedActivityChange: Equatable, Sendable {
+nonisolated enum HostedRadioChange: Equatable, Sendable {
     /// It is up.
     case ready
     /// It cannot work now and will keep trying; the text is for a log.
@@ -45,7 +45,7 @@ nonisolated enum HostedActivityChange: Equatable, Sendable {
 }
 
 /// A listener or a browse that is running.
-protocol HostedActivity: AnyObject {
+protocol HostedRadioRun: AnyObject {
     /// Stops it. A listener's listing goes with it; connections it accepted live on.
     func stop()
 }
@@ -56,14 +56,14 @@ protocol HostedTransport: AnyObject {
     func listen(
         as listing: HostedListing,
         onConnection: @escaping @MainActor @Sendable (any HostedConnection) -> Void,
-        onChange: @escaping @MainActor @Sendable (HostedActivityChange) -> Void
-    ) throws -> any HostedActivity
+        onChange: @escaping @MainActor @Sendable (HostedRadioChange) -> Void
+    ) throws -> any HostedRadioRun
 
     /// Browses, handing over everything listed now each time it changes.
     func browse(
         onSightings: @escaping @MainActor @Sendable ([HostedSighting]) -> Void,
-        onChange: @escaping @MainActor @Sendable (HostedActivityChange) -> Void
-    ) -> any HostedActivity
+        onChange: @escaping @MainActor @Sendable (HostedRadioChange) -> Void
+    ) -> any HostedRadioRun
 
     /// Starts a connection to a listing the browse has seen.
     func dial(_ sighting: HostedSighting) throws -> any HostedConnection

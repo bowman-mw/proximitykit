@@ -33,8 +33,8 @@ final class HostedNetworkTransport: HostedTransport {
     func listen(
         as listing: HostedListing,
         onConnection: @escaping @MainActor @Sendable (any HostedConnection) -> Void,
-        onChange: @escaping @MainActor @Sendable (HostedActivityChange) -> Void
-    ) throws -> any HostedActivity {
+        onChange: @escaping @MainActor @Sendable (HostedRadioChange) -> Void
+    ) throws -> any HostedRadioRun {
         let listener = HostedNetworkListener(
             listing: listing, serviceType: serviceType, alpn: alpn, commonName: commonName,
             onConnection: onConnection, onChange: onChange
@@ -45,8 +45,8 @@ final class HostedNetworkTransport: HostedTransport {
 
     func browse(
         onSightings: @escaping @MainActor @Sendable ([HostedSighting]) -> Void,
-        onChange: @escaping @MainActor @Sendable (HostedActivityChange) -> Void
-    ) -> any HostedActivity {
+        onChange: @escaping @MainActor @Sendable (HostedRadioChange) -> Void
+    ) -> any HostedRadioRun {
         endpoints = [:]
         let browse = HostedNetworkBrowse(serviceType: serviceType, alpn: alpn, onChange: onChange) { [weak self] found in
             onSightings(self?.sightings(of: found) ?? [])
@@ -79,14 +79,14 @@ final class HostedNetworkTransport: HostedTransport {
 // MARK: - HostedNetworkListener
 
 /// One listing on the air. Stopping it is the only way to withdraw the listing.
-final class HostedNetworkListener: HostedActivity {
+final class HostedNetworkListener: HostedRadioRun {
 
     private let listing: HostedListing
     private let serviceType: String
     private let alpn: String
     private let commonName: String
     private let onConnection: @MainActor @Sendable (any HostedConnection) -> Void
-    private let onChange: @MainActor @Sendable (HostedActivityChange) -> Void
+    private let onChange: @MainActor @Sendable (HostedRadioChange) -> Void
     private var listenerTask: Task<Void, Never>?
     private var isStopped = false
 
@@ -94,7 +94,7 @@ final class HostedNetworkListener: HostedActivity {
     init(
         listing: HostedListing, serviceType: String, alpn: String, commonName: String,
         onConnection: @escaping @MainActor @Sendable (any HostedConnection) -> Void,
-        onChange: @escaping @MainActor @Sendable (HostedActivityChange) -> Void
+        onChange: @escaping @MainActor @Sendable (HostedRadioChange) -> Void
     ) {
         self.listing = listing
         self.serviceType = serviceType
@@ -177,11 +177,11 @@ final class HostedNetworkListener: HostedActivity {
 // MARK: - HostedNetworkBrowse
 
 /// One browse for the family's hosted sessions.
-final class HostedNetworkBrowse: HostedActivity {
+final class HostedNetworkBrowse: HostedRadioRun {
 
     private let serviceType: String
     private let alpn: String
-    private let onChange: @MainActor @Sendable (HostedActivityChange) -> Void
+    private let onChange: @MainActor @Sendable (HostedRadioChange) -> Void
     private let onFound: @MainActor @Sendable ([Bonjour.Endpoint]) -> Void
     private var browserTask: Task<Void, Never>?
     private var isStopped = false
@@ -189,7 +189,7 @@ final class HostedNetworkBrowse: HostedActivity {
     /// A browse that is not up yet.
     init(
         serviceType: String, alpn: String,
-        onChange: @escaping @MainActor @Sendable (HostedActivityChange) -> Void,
+        onChange: @escaping @MainActor @Sendable (HostedRadioChange) -> Void,
         onFound: @escaping @MainActor @Sendable ([Bonjour.Endpoint]) -> Void
     ) {
         self.serviceType = serviceType

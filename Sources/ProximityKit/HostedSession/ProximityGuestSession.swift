@@ -22,6 +22,9 @@ import Observation
 ///
 /// **After a drop** the guest looks for the mark only its host can list, dials that by itself, and
 /// carries on with whatever file was under way.
+///
+/// **Anyone can list any name and number.** Until the two people have compared the number, an app does
+/// not know whose device it joined, and should send nothing it would mind a stranger reading.
 @Observable
 public final class ProximityGuestSession {
 
@@ -70,14 +73,14 @@ public final class ProximityGuestSession {
     /// Return listings already tried since the drop.
     @ObservationIgnored var triedReturns: Set<String> = []
     /// The host's cleaned name, while there is one.
-    @ObservationIgnored private(set) var hostName = ""
+    @ObservationIgnored private(set) var joinedName = ""
     /// The name this device gives a host.
     @ObservationIgnored private(set) var ownName = ""
     /// Ends the dial, or the search for the host, when the app's patience is over.
     @ObservationIgnored private var patienceTask: Task<Void, Never>?
     /// The pause before the browse, or the return, is tried again.
     @ObservationIgnored private var retryTask: Task<Void, Never>?
-    @ObservationIgnored private var browse: (any HostedActivity)?
+    @ObservationIgnored private var browse: (any HostedRadioRun)?
     @ObservationIgnored private var browsesLeft = HostedRetry.maximum
 
     /// A guest that is neither browsing nor connected.
@@ -152,11 +155,11 @@ public final class ProximityGuestSession {
         guard let name = HostedListing.listedName(displayName, in: namespace) else {
             throw ProximityHostedError.unusableName
         }
-        guard let sighting = sightings.last(where: { $0.listing.sessionID == listing.id }) else {
+        guard let sighting = sightings.first(where: { $0.key == listing.id }) else {
             throw ProximityHostedError.listingGone
         }
         ownName = name
-        hostName = listing.name
+        joinedName = listing.name
         phase = .dialing(host: listing.name)
         wait(patience.dial, then: .timedOut)
         startAttempt(to: sighting, follows: 0)
@@ -200,12 +203,12 @@ public final class ProximityGuestSession {
         patienceTask?.cancel()
         retryTask?.cancel()
         retryTask = nil
-        if let secret { pair.begin(secret: secret, peerName: hostName) }
+        if let secret { pair.begin(secret: secret, peerName: joinedName) }
         link.onEnd = { [weak self, weak link] end in
             guard let self, pair.link === link else { return }
             linkEnded(end)
         }
-        phase = .connected(host: hostName)
+        phase = .connected(host: joinedName)
         pair.attach(link, route: route)
         syncBrowse()
         ProximityAudit.log("hosted.guest.in", context: ["return": String(route.isReturn)])
@@ -218,7 +221,7 @@ public final class ProximityGuestSession {
         ProximityAudit.log("hosted.guest.dropped", context: ["reason": reason])
         pair.detach()
         triedReturns = []
-        phase = .returning(host: hostName)
+        phase = .returning(host: joinedName)
         browsesLeft = HostedRetry.maximum
         wait(patience.return, then: .hostNotFound)
         syncBrowse()
@@ -287,7 +290,7 @@ extension ProximityGuestSession {
         ProximityAudit.log("hosted.guest.browsing")
     }
 
-    private func browseChanged(_ change: HostedActivityChange) {
+    private func browseChanged(_ change: HostedRadioChange) {
         guard browse != nil else { return }
         switch change {
         case .ready: browsesLeft = HostedRetry.maximum

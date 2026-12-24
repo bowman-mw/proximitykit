@@ -63,7 +63,7 @@ public final class ProximityHostedSession {
     @ObservationIgnored var arrivals: [UUID: HostedArrival] = [:]
     /// The connection that is in.
     @ObservationIgnored var admitted: UUID?
-    @ObservationIgnored private var listener: (any HostedActivity)?
+    @ObservationIgnored private var listener: (any HostedRadioRun)?
     @ObservationIgnored private var relistTask: Task<Void, Never>?
     @ObservationIgnored private var relistsLeft = HostedRetry.maximum
 
@@ -186,7 +186,7 @@ extension ProximityHostedSession {
         listener = nil
     }
 
-    private func listenerChanged(_ change: HostedActivityChange, of sessionID: String) {
+    private func listenerChanged(_ change: HostedRadioChange, of sessionID: String) {
         guard listing?.sessionID == sessionID else { return }
         switch change {
         case .ready:

@@ -10,11 +10,11 @@ import Foundation
 import ProximityKit
 import Testing
 
-/// A host and a guest in one process, through the public API alone: six cells, five of them over the radio.
+/// A host and a guest in one process, through the public API alone: seven cells, six of them over the radio.
 @Suite(.serialized) @MainActor struct HostedSessionPublicAPITests {
 
     /// The limits both apps set.
-    static let limits = ProximityHostedLimits(messageBytes: 4_096, fileBytes: 64 * 1_024 * 1_024)
+    static let limits = ProximityHostedLimits(messageBytes: 4_096, fileBytes: 128 * 1_024 * 1_024)
 
     /// A host, a guest and the name the host lists.
     @MainActor struct Room {
@@ -170,6 +170,41 @@ import Testing
             #expect(try Data(contentsOf: destination) == bytes)
         }
         #expect(try HostedTestSupport.contents(of: folder) == ["incoming-0", "incoming-1", source.lastPathComponent].sorted())
+    }
+
+    /// A hundred megabytes whose connection drops twice on the way: the guest finds its way back each time,
+    /// the file carries on from a whole piece, the app is asked once, and what arrives is what was sent.
+    @Test func aLargeFileCarriesOnAcrossDroppedConnections() async throws {
+        let room = Room()
+        let folder = try HostedTestSupport.folder()
+        defer {
+            room.close()
+            #expect(throws: Never.self) { try FileManager.default.removeItem(at: folder) }
+        }
+        try await room.open()
+        try await room.join()
+        let source = try HostedTestSupport.makeFile(in: folder, byteCount: 100 * 1_024 * 1_024 + 3)
+        let destination = folder.appendingPathComponent("incoming")
+        var asked = 0, drops = 0
+        let guest = room.guest
+        guest.pair.onFileOffer = { _ in
+            asked += 1
+            return .accept(ProximityFileDestination(url: destination, protection: nil))
+        }
+        guest.pair.onFileChange = { transfer in
+            let mark = (drops + 1) * 30 * 1_024 * 1_024
+            guard transfer.state == .moving, transfer.bytesMoved > mark, drops < 2 else { return }
+            drops += 1
+            guest.dropConnection()
+        }
+        try room.host.pair.sendFile(at: source, named: "clip.mov")
+        try await HostedTestSupport.until("the file is whole on both sides", seconds: 120) {
+            room.host.pair.files.last?.state == .finished && guest.pair.files.last?.state == .finished
+        }
+        let arrived = try #require(guest.pair.files.last)
+        #expect(asked == 1 && drops == 2 && arrived.carriedOnFrom.count == 2)
+        #expect(arrived.carriedOnFrom.allSatisfy { $0 >= 30 * 1_024 * 1_024 && $0.isMultiple(of: 1_024 * 1_024) })
+        #expect(try Data(contentsOf: destination) == Data(contentsOf: source))
     }
 
     /// Two guests: the second, holding a row from before the first got in, is not let in.

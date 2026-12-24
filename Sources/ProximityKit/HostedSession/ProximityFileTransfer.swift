@@ -61,7 +61,8 @@ public nonisolated enum ProximityFileAnswer: Equatable, Sendable {
 /// Where a received file goes, in the receiving app's own words.
 public nonisolated struct ProximityFileDestination: Equatable, Sendable {
     /// The file to make. Its folder must exist and it must not: nothing is ever written over. Until the
-    /// whole file is checked, its bytes sit beside it under this name with `.part` at the end.
+    /// whole file is checked, its bytes sit beside it, under this name with a random id and `.part` at
+    /// the end; an app that was ended in the middle of a transfer may find one left, and may delete it.
     public let url: URL
     /// The file protection both are made with; nil for the folder's own.
     public let protection: FileProtectionType?

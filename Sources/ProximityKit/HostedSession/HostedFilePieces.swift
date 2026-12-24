@@ -164,9 +164,9 @@ nonisolated final class HostedPartialFile: Sendable {
     /// Makes the empty partial file, refusing a destination that is taken.
     init(for destination: ProximityFileDestination, byteCount: Int) throws {
         let files = FileManager.default
-        let partialURL = destination.url.appendingPathExtension(String(Self.suffix.dropFirst()))
-        guard destination.url.isFileURL, !files.fileExists(atPath: destination.url.path),
-              !files.fileExists(atPath: partialURL.path) else { throw HostedFileError.notStored }
+        let partialURL = destination.url.deletingLastPathComponent()
+            .appendingPathComponent(destination.url.lastPathComponent + "." + UUID().uuidString + Self.suffix)
+        guard destination.url.isFileURL, !files.fileExists(atPath: destination.url.path) else { throw HostedFileError.notStored }
         let attributes: [FileAttributeKey: Any]? = destination.protection.map { [.protectionKey: $0] }
         guard files.createFile(atPath: partialURL.path, contents: nil, attributes: attributes) else {
             throw HostedFileError.notStored

@@ -14,6 +14,27 @@ ceremony, through today's QR writer and ceremony on both sides (each JSON payloa
 value the tag wrote, a fresh nonce or signature aside); a format a tag's table marks "no fixture" is
 not held.
 
+## Unreleased
+
+An addition. **No change to any existing radio, wire format, on-disk format or label**, and a host that
+declares no hosted session compiles and behaves as before. It writes nothing to disk but the files an app
+accepts, so it adds no fixture folder.
+
+### Added
+
+- **The hosted session.** One device lists a name and a number, one other finds it and joins:
+  `ProximityHostedSession` and `ProximityGuestSession`, and the `ProximityHostedPair` both hold. There are no
+  identities and nothing to set up. The join commits to a throwaway key before either side shows its own, and
+  gives both people the same six digits to compare and both apps the same binding value to sign in a later
+  pairing step; everything after it is sealed. The listing is withdrawn once someone is in. After a drop only
+  the same guest gets back in, by a secret that lives in memory. A dial follows a listing that is replaced
+  under it, and a listener that dies while the app is away is back when the app says it is active again.
+- **Large files over a hosted session,** disk to disk in 1 MiB pieces: the receiving app is asked first, a drop
+  carries on from the last whole piece, and a file whose SHA-256 is wrong is deleted.
+- **`ProximityNamespace.Family.hostedSession`,** an optional group, nil by default: a radio and four labels,
+  judged for soundness and collisions with all the others. An app that uses it also lists the group's service
+  type under `NSBonjourServices`.
+
 ## 0.4.1 — proposed 2026-12-19 (not tagged)
 
 Additions and fixes, so z moves. **No wire or on-disk change; 0.4.0 and 0.4.1 phones meet on every radio.**

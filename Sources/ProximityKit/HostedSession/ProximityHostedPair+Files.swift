@@ -16,8 +16,8 @@ import Foundation
 
 // MARK: - HostedOutgoingFile
 
-/// A file this device sends.
-struct HostedOutgoingFile {
+/// A file this device sends. Letting go of it gives up its try.
+final class HostedOutgoingFile {
     /// Where it is.
     let url: URL
     /// What is offered; nil until its SHA-256 is known.
@@ -28,6 +28,11 @@ struct HostedOutgoingFile {
     var brokenTries = 0
     /// The try, or the hashing before the first.
     var task: Task<Void, Never>?
+
+    /// The file at `url`, not hashed yet.
+    init(url: URL) { self.url = url }
+
+    deinit { task?.cancel() }
 }
 
 // MARK: - HostedIncomingFile
@@ -111,14 +116,13 @@ extension ProximityHostedPair {
 
     /// Starts the next try at a file over `link`.
     private func startSending(_ id: UUID, over link: HostedLink) {
-        guard var file = outgoing[id], let offer = file.offer else { return }
+        guard let file = outgoing[id], let offer = file.offer else { return }
         file.task?.cancel()
         file.attempt += 1
         let attempt = file.attempt
-        file.task = Task { [weak self] in
-            await self?.trySending(offer, from: file.url, attempt: attempt, over: link)
+        file.task = Task { [weak self, url = file.url] in
+            await self?.trySending(offer, from: url, attempt: attempt, over: link)
         }
-        outgoing[id] = file
         change(id) { $0.state = .asking }
     }
 

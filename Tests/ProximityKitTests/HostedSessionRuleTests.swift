@@ -1,0 +1,511 @@
+// HostedSessionRuleTests.swift
+// ProximityKitTests
+//
+// The hosted session's rules in a room without a radio (`FakeHostedAir`), where a cell can do on purpose
+// what a real one does when it likes: replace a listing in the middle of a dial, end a listener while the
+// app is away, cut a connection under a send that will never return, or fall silent.
+
+import Foundation
+@testable import ProximityKit
+import Testing
+
+/// A host and its guests in one fake room.
+@MainActor final class HostedFakeRoom {
+
+    /// Waits short enough for a test, in the proportions of the real ones.
+    static let timing = HostedTiming(
+        beat: .milliseconds(20), silence: .milliseconds(400), joinDeadline: .milliseconds(400),
+        replacementGrace: .milliseconds(200), returnAttempt: .milliseconds(400), retryPause: .milliseconds(20),
+        goodbyeWait: .milliseconds(200), flush: .milliseconds(10)
+    )
+    static let limits = ProximityHostedLimits(messageBytes: 1_024, fileBytes: 16 * 1_024 * 1_024)
+
+    let air = FakeHostedAir()
+    let host: ProximityHostedSession
+    let guest: ProximityGuestSession
+
+    init(timing: HostedTiming = HostedFakeRoom.timing) {
+        host = ProximityHostedSession(
+            namespace: .hostedTest, limits: Self.limits, timing: timing, transport: FakeHostedRadio(air)
+        )
+        guest = Self.guest(in: air, timing: timing)
+    }
+
+    /// Another guest in the room, as patient as a person.
+    static func guest(
+        in air: FakeHostedAir, timing: HostedTiming = HostedFakeRoom.timing, return: Duration = .seconds(60)
+    ) -> ProximityGuestSession {
+        ProximityGuestSession(
+            namespace: .hostedTest, limits: limits,
+            patience: ProximityGuestPatience(dial: .seconds(30), return: `return`), timing: timing, transport: FakeHostedRadio(air)
+        )
+    }
+
+    /// Lists the host and lets the guest see it.
+    func open() async throws -> ProximityHostedListing {
+        try host.start(displayName: "Host", number: .given("42"))
+        try guest.startBrowsing()
+        try await HostedTestSupport.until("the host is listed") { host.isListed && !guest.listings.isEmpty }
+        return try #require(guest.listings.first)
+    }
+
+    /// Lets the guest in.
+    func join() async throws {
+        let row = try await open()
+        try guest.dial(row, as: "Guest")
+        try await bothIn("both are in")
+    }
+
+    /// Waits for both sides to be connected, and for the host to have heard the guest.
+    func bothIn(_ what: String) async throws {
+        try await HostedTestSupport.until(what) {
+            guest.pair.isConnected && host.pair.isConnected && host.pair.link?.hasHeardFrame == true
+        }
+    }
+}
+
+/// Who gets in, who gets back in, and what a dead listener or a listing that goes away does: twelve cells.
+@Suite @MainActor struct HostedSessionRuleTests {
+
+    /// The host lists under its number until someone is in, and is then off the air. Its app opens it again
+    /// under the same number.
+    @Test func theListingGoesWhenSomeoneIsInAndComesBackWhenTheAppSays() async throws {
+        let room = HostedFakeRoom()
+        #expect(room.host.phase == .idle && !room.host.isListed)
+        try await room.join()
+        #expect(room.host.phase == .locked(guest: "Guest", isConnected: true))
+        #expect(room.air.live == nil && !room.host.isListed)
+        #expect(room.guest.pair.checkNumber == room.host.pair.checkNumber && room.host.pair.checkNumber != nil)
+        #expect(room.guest.pair.route?.isReturn == false && room.guest.pair.peerName == "Host")
+        #expect(throws: ProximityHostedError.busy) { try room.host.start(displayName: "Other", number: .given("1")) }
+        room.host.admitAnother()
+        #expect(room.host.phase == .open && room.host.number == "42" && room.host.displayName == "Host")
+        #expect(room.air.live?.listing.audience == .anyone(name: "Host", number: "42"))
+        try await HostedTestSupport.until("the guest hears it") { room.guest.phase == .ended(.hostEnded) }
+        #expect(room.guest.pair.checkNumber == nil && room.guest.pair.binding == nil)
+        room.host.stop()
+        #expect(room.host.phase == .idle && room.host.number.isEmpty && room.air.live == nil)
+    }
+
+    /// Two guests dial at the same moment. One is in, the other is told no.
+    @Test func ofTwoGuestsAtOnceOneIsIn() async throws {
+        let room = HostedFakeRoom()
+        let row = try await room.open()
+        let second = HostedFakeRoom.guest(in: room.air)
+        try second.startBrowsing()
+        try await HostedTestSupport.until("both see it") { !second.listings.isEmpty }
+        try room.guest.dial(row, as: "One")
+        try second.dial(try #require(second.listings.first), as: "Two")
+        try await HostedTestSupport.until("one is in and one is refused") {
+            let phases = [room.guest.phase, second.phase]
+            return phases.contains(.connected(host: "Host")) && phases.contains(.ended(.refused))
+        }
+        let name = room.guest.pair.isConnected ? "One" : "Two"
+        #expect(room.host.phase == .locked(guest: name, isConnected: true))
+    }
+
+    /// **The first device fault.** The host's listing is replaced while the guest dials the old one, which
+    /// reaches nobody. The guest is in through the new one long before its thirty seconds are over.
+    @Test func aDialFollowsAListingThatIsReplacedUnderIt() async throws {
+        let room = HostedFakeRoom()
+        room.air.keepsStaleListings = true
+        let row = try await room.open()
+        // The old listing is still shown when the person taps it, and nobody answers there any more.
+        room.host.stop()
+        let started = ContinuousClock.now
+        try room.guest.dial(row, as: "Guest")
+        #expect(room.guest.phase == .dialing(host: "Host"))
+        try room.host.start(displayName: "Host", number: .given("42"))
+        try await room.bothIn("the guest is in through the replacement")
+        #expect(ContinuousClock.now - started < .seconds(10))
+        #expect(room.air.cables.count == 2 && room.air.cables.first?.isDead == true)
+    }
+
+    /// The same fault with a gap: the old listing goes first, and the new one comes a moment later.
+    @Test func aDialWaitsAMomentForAReplacement() async throws {
+        let room = HostedFakeRoom()
+        let row = try await room.open()
+        room.host.stop()
+        // Dialed before the browse has said that the row is gone.
+        try room.guest.dial(row, as: "Guest")
+        try await HostedTestSupport.until("the row is gone") { room.guest.listings.isEmpty }
+        #expect(room.guest.phase == .dialing(host: "Host"))
+        try room.host.start(displayName: "Host", number: .given("42"))
+        try await room.bothIn("the guest is in through the replacement")
+    }
+
+    /// The same fault with nothing in the old listing's place: the dial stops after the short wait, not
+    /// after the app's thirty seconds, and a host of another name or number is left alone.
+    @Test func aDialToAListingThatIsWithdrawnStops() async throws {
+        let room = HostedFakeRoom()
+        let row = try await room.open()
+        room.host.stop()
+        let started = ContinuousClock.now
+        try room.guest.dial(row, as: "Guest")
+        try room.host.start(displayName: "Host", number: .given("43"))
+        try await HostedTestSupport.until("the dial stops") { room.guest.phase == .ended(.listingWithdrawn) }
+        #expect(ContinuousClock.now - started < .seconds(10))
+        #expect(room.host.phase == .open)
+        #expect(throws: ProximityHostedError.listingGone) { try room.guest.dial(row, as: "Guest") }
+    }
+
+    /// **The second device fault, while open.** The listener dies with the app away, and every try to
+    /// bring it back there fails. When the app says it is in front, the session is listed again: the same
+    /// phase and number, and a guest gets in.
+    @Test func aListenerThatDiesWhileTheAppIsAwayIsBackWhenItReturns() async throws {
+        let room = HostedFakeRoom()
+        _ = try await room.open()
+        room.air.refusesListeners = true
+        room.air.killListener()
+        #expect(!room.host.isListed && room.host.phase == .open)
+        try await HostedTestSupport.until("the tries are used up") { room.host.phase != .open }
+        room.air.refusesListeners = false
+        try await Task.sleep(for: HostedFakeRoom.timing.retryPause * 3)
+        #expect(room.air.live == nil, "nothing is tried for ever in the background")
+        room.host.appBecameActive()
+        #expect(room.host.phase == .open && room.host.number == "42")
+        try await HostedTestSupport.until("it is listed again") { room.host.isListed && room.guest.listings.count == 1 }
+        try room.guest.dial(try #require(room.guest.listings.first), as: "Guest")
+        try await room.bothIn("a guest gets in")
+    }
+
+    /// **The second device fault, while waiting for a dropped guest,** as it happened: the phase, the
+    /// number and the secret are the same afterwards, and the guest is back without anyone's help. Both
+    /// devices' apps were away, so the guest's browse died too.
+    @Test func aListenerThatDiesWhileAGuestIsAwayKeepsTheSecret() async throws {
+        let room = HostedFakeRoom()
+        try await room.join()
+        let binding = room.host.pair.binding, number = room.host.pair.checkNumber
+        room.air.refusesListeners = true
+        room.air.cables.last?.cut()
+        try await HostedTestSupport.until("the host waits") { room.host.phase == .locked(guest: "Guest", isConnected: false) }
+        try await Task.sleep(for: HostedFakeRoom.timing.retryPause * 10)
+        room.air.killBrowses()
+        room.air.refusesListeners = false
+        #expect(room.host.phase == .locked(guest: "Guest", isConnected: false) && !room.host.isListed)
+        room.host.appBecameActive()
+        room.guest.appBecameActive()
+        try await room.bothIn("the guest is back")
+        #expect(room.host.phase == .locked(guest: "Guest", isConnected: true))
+        #expect(room.host.pair.binding == binding && room.guest.pair.binding == binding && binding != nil)
+        #expect(room.host.pair.checkNumber == number && room.host.number == "42")
+        #expect(room.host.pair.route?.isReturn == true)
+    }
+
+    /// A listener that dies with the app in front comes back by itself, under a fresh id.
+    @Test func aListenerThatDiesInFrontComesBackByItself() async throws {
+        let room = HostedFakeRoom()
+        _ = try await room.open()
+        let old = try #require(room.air.live?.listing)
+        room.air.killListener()
+        try await HostedTestSupport.until("it is listed again") { room.host.isListed }
+        let new = try #require(room.air.live?.listing)
+        #expect(new.audience == old.audience && new.sessionID != old.sessionID)
+        #expect(room.host.phase == .open)
+    }
+
+    /// After a drop the host lists no name and no number. A stranger sees that a device is there and gets
+    /// neither in by joining nor by returning; the guest does, while its app is not even browsing.
+    @Test func onlyTheDroppedGuestGetsBackIn() async throws {
+        let room = HostedFakeRoom()
+        try await room.join()
+        room.guest.stopBrowsing()
+        #expect(room.air.runningBrowses == 0)
+        room.guest.returnsByItself = false
+        room.air.cables.last?.cut()
+        try await HostedTestSupport.until("the host waits") { room.host.isWaitingForReturn && room.host.isListed }
+        let waiting = try #require(room.air.live)
+        #expect(Set(waiting.listing.fields.keys) == ["v", "sid", "back"])
+        let stranger = HostedFakeRoom.guest(in: room.air)
+        try stranger.startBrowsing()
+        try await HostedTestSupport.until("the stranger sees a device") { stranger.othersWaiting == 1 }
+        #expect(stranger.listings.isEmpty && room.guest.othersWaiting == 0 && room.guest.listings.isEmpty)
+
+        let random = HostedJoinMessage.randomField()
+        for opening in [HostedJoinMessage.commit(random), .returning(random: random)] {
+            let connection = room.air.dial(waiting.endpointID)
+            let stream = try await connection.openStream()
+            try await HostedFraming.send(opening.bytes, on: stream)
+            let answer = try await HostedFraming.receiveJoinMessage(from: stream)
+            if case .commit = opening { #expect(answer == .refused) } else {
+                // It has to seal the next frame, and has no key to do it with.
+                try await HostedFraming.send(Data(repeating: 3, count: 17), on: stream)
+            }
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(room.host.phase == .locked(guest: "Guest", isConnected: false))
+        #expect(room.guest.phase == .returning(host: "Host"))
+        room.guest.returnsByItself = true
+        try await room.bothIn("the guest is back")
+        #expect(room.air.runningBrowses == 1, "only the stranger's: the return's own browse is over")
+    }
+
+    /// A copy of the waiting host's listing, answered by nobody, holds the guest up for one try, not for good.
+    @Test func aCopiedReturnListingDoesNotKeepTheGuestAway() async throws {
+        let room = HostedFakeRoom()
+        try await room.join()
+        room.guest.returnsByItself = false
+        room.air.cables.last?.cut()
+        try await HostedTestSupport.until("the host waits") { room.host.isWaitingForReturn && room.host.isListed }
+        let copy = room.air.plant(try #require(room.air.live).listing)
+        room.guest.returnsByItself = true
+        try await room.bothIn("the guest is back past \(copy.endpointID)")
+    }
+
+    /// Silence ends a connection nobody closed, on both sides, and the guest finds its way back. A
+    /// connection that arrives and says nothing is let go, and holds no place.
+    @Test func silenceIsNoticedAndASilentArrivalHoldsNoPlace() async throws {
+        let room = HostedFakeRoom()
+        try await room.join()
+        let started = ContinuousClock.now
+        try await Task.sleep(for: HostedFakeRoom.timing.silence * 2)
+        #expect(room.guest.pair.route?.isReturn == false, "beats alone keep an idle connection up")
+        room.air.cables.last?.isQuiet = true
+        try await HostedTestSupport.until("both noticed") { !room.guest.pair.isConnected || !room.host.pair.isConnected }
+        try await room.bothIn("the guest is back")
+        #expect(room.guest.pair.route?.isReturn == true && ContinuousClock.now - started < .seconds(20))
+
+        room.host.admitAnother()
+        let listing = try #require(room.air.live)
+        let silent = (0..<ProximityHostedSession.maximumArrivals + 2).map { _ in room.air.dial(listing.endpointID) }
+        #expect(silent.count == 6 && room.host.arrivals.count == ProximityHostedSession.maximumArrivals)
+        try await HostedTestSupport.until("the places are free") { room.host.arrivals.isEmpty }
+        #expect(room.host.phase == .open)
+    }
+
+    /// The browse a dial stands on runs until the dial is through, even when the app stops browsing; a
+    /// search for the host ends with the app's patience.
+    @Test func theBrowseStaysUpWhileDialingAndPatienceEnds() async throws {
+        let room = HostedFakeRoom()
+        let hasty = HostedFakeRoom.guest(in: room.air, return: .seconds(1))
+        try room.host.start(displayName: "Host", number: .given("42"))
+        try hasty.startBrowsing()
+        try await HostedTestSupport.until("the host is listed") { !hasty.listings.isEmpty }
+        let row = try #require(hasty.listings.first)
+        try hasty.dial(row, as: "Guest")
+        hasty.stopBrowsing()
+        #expect(room.air.runningBrowses == 1 && hasty.listings.isEmpty && !hasty.isBrowsing)
+        try await HostedTestSupport.until("in") { hasty.pair.isConnected && room.host.pair.isConnected }
+        #expect(room.air.runningBrowses == 0)
+        #expect(throws: ProximityHostedError.busy) { try hasty.dial(row, as: "Guest") }
+        room.air.refusesListeners = true
+        room.air.cables.last?.cut()
+        #expect(hasty.phase == .returning(host: "Host") && room.air.runningBrowses == 1)
+        try await HostedTestSupport.until("patience ends") { hasty.phase == .ended(.hostNotFound) }
+        #expect(room.air.runningBrowses == 0 && hasty.pair.binding == nil)
+    }
+}
+
+/// Messages and files over a connection that breaks: seven cells.
+@Suite @MainActor struct HostedPairTransferTests {
+
+    /// Bytes in a file of three pieces and a bit.
+    static let fileBytes = HostedFilePieces.pieceBytes * 3 + 100
+
+    /// Runs `body` with two joined devices and a folder.
+    static func joined(_ body: (HostedFakeRoom, URL) async throws -> Void) async throws {
+        let room = HostedFakeRoom()
+        try await room.join()
+        try await HostedFilePiecesTests.inFolder { try await body(room, $0) }
+    }
+
+    /// Messages arrive in order; an empty one, one over the limit, one to nobody and one past the queue
+    /// are refused before anything is sent.
+    @Test func messagesArriveInOrderWithinTheirLimits() async throws {
+        let room = HostedFakeRoom()
+        #expect(throws: ProximityHostedError.notConnected) { try room.host.pair.send(Data([1])) }
+        try await room.join()
+        var heard: [Data] = []
+        room.guest.pair.onMessage = { heard.append($0) }
+        let sent = (0..<100).map { Data(repeating: UInt8($0), count: 1 + $0 * 10) }
+        for message in sent { try room.host.pair.send(message) }
+        try await HostedTestSupport.until("all are here") { heard.count == sent.count }
+        #expect(heard == sent)
+        #expect(throws: ProximityHostedError.messageSize) { try room.host.pair.send(Data()) }
+        #expect(throws: ProximityHostedError.messageSize) { try room.host.pair.send(Data(count: 1_025)) }
+        #expect(throws: ProximityHostedError.tooManyWaiting) {
+            for _ in 0...HostedLink.maximumWaitingFrames { try room.host.pair.send(Data([1])) }
+        }
+    }
+
+    /// Each way: a file whose connection is cut twice, under a send that never returns, carries on from
+    /// whole pieces, is whole at the end, and its app was asked once.
+    @Test func aFileCarriesOnFromItsLastWholePieceAcrossDrops() async throws {
+        try await Self.joined { room, folder in
+            let source = try HostedTestSupport.makeFile(in: folder, byteCount: HostedFilePieces.pieceBytes * 8 + 100)
+            for (index, (sender, receiver)) in [(room.host.pair, room.guest.pair), (room.guest.pair, room.host.pair)].enumerated() {
+                let destination = folder.appendingPathComponent("incoming-\(index)")
+                var asked = 0, cuts = 0
+                receiver.onFileOffer = { _ in
+                    asked += 1
+                    return .accept(ProximityFileDestination(url: destination, protection: nil))
+                }
+                receiver.onFileChange = { transfer in
+                    guard transfer.state == .moving, transfer.bytesMoved >= (cuts + 1) * 2 * HostedFilePieces.pieceBytes,
+                          cuts < 2 else { return }
+                    cuts += 1
+                    room.air.cables.last?.cut()
+                }
+                try sender.sendFile(at: source, named: "clip")
+                try await HostedTestSupport.until("the file is whole") {
+                    sender.files.last?.state == .finished && receiver.files.last?.state == .finished
+                }
+                #expect(asked == 1 && cuts == 2)
+                let arrived = try #require(receiver.files.last), left = try #require(sender.files.last)
+                #expect(arrived.carriedOnFrom.count == 2 && arrived.carriedOnFrom == left.carriedOnFrom)
+                #expect(arrived.carriedOnFrom.allSatisfy { $0 > 0 && $0 % HostedFilePieces.pieceBytes == 0 })
+                #expect(try Data(contentsOf: destination) == Data(contentsOf: source))
+            }
+            #expect(FakeHostedStream.stuckSends > 0, "a send was left waiting for good, and nothing waited for it")
+            #expect(try HostedTestSupport.contents(of: folder).allSatisfy { !$0.hasSuffix(HostedPartialFile.suffix) })
+        }
+    }
+
+    /// A file that changes after it was offered arrives with the wrong contents: it is deleted, and both
+    /// sides say so. One that shrinks cannot be read, and both sides say that.
+    @Test func aWrongFileIsDeletedAndReported() async throws {
+        try await Self.joined { room, folder in
+            let source = try HostedTestSupport.makeFile(in: folder, byteCount: Self.fileBytes)
+            let destination = folder.appendingPathComponent("incoming")
+            for (replacement, failure) in [
+                (Data(repeating: 0, count: Self.fileBytes), ProximityFileTransfer.Failure.wrongContent),
+                (Data(repeating: 0, count: 10), .unreadable)
+            ] {
+                let whole = try Data(contentsOf: source)
+                room.guest.pair.onFileOffer = { _ in
+                    // Between the offer and its first byte.
+                    do { try replacement.write(to: source) } catch { Issue.record(error) }
+                    return .accept(ProximityFileDestination(url: destination, protection: nil))
+                }
+                try room.host.pair.sendFile(at: source, named: "clip")
+                try await HostedTestSupport.until("both report \(failure)") {
+                    room.host.pair.files.last?.state == .failed(failure) && room.guest.pair.files.last?.state == .failed(failure)
+                }
+                #expect(try HostedTestSupport.contents(of: folder) == [source.lastPathComponent])
+                try whole.write(to: source)
+            }
+            #expect(room.guest.pair.isConnected && room.guest.pair.route?.isReturn == false, "the connection held")
+        }
+    }
+
+    /// The app is asked before a byte arrives, may take its time, and may say no; an offer over its limit,
+    /// or with no app to ask, is refused without asking.
+    @Test func nothingArrivesBeforeTheAppSaysYes() async throws {
+        try await Self.joined { room, folder in
+            let source = try HostedTestSupport.makeFile(in: folder, byteCount: Self.fileBytes)
+            try room.host.pair.sendFile(at: source, named: "unasked")
+            try await HostedTestSupport.until("refused") { room.host.pair.files.last?.state == .failed(.refused) }
+            #expect(room.guest.pair.files.isEmpty)
+            var asked: [String] = []
+            room.guest.pair.onFileOffer = { offer in
+                asked.append(offer.name)
+                try? await Task.sleep(for: .milliseconds(100))
+                return .refuse
+            }
+            try room.host.pair.sendFile(at: source, named: "refused")
+            try await HostedTestSupport.until("the app is asked") { asked == ["refused"] }
+            #expect(room.guest.pair.files.last?.state == .asking && room.guest.pair.files.last?.bytesMoved == 0)
+            try await HostedTestSupport.until("refused") { room.host.pair.files.last?.state == .failed(.refused) }
+            #expect(room.guest.pair.files.last?.state == .failed(.refused))
+            let large = try HostedTestSupport.makeFile(in: folder, byteCount: HostedFakeRoom.limits.fileBytes + 1)
+            try room.host.pair.sendFile(at: large, named: "large")
+            try await HostedTestSupport.until("refused") { room.host.pair.files.last?.state == .failed(.refused) }
+            #expect(asked == ["refused"] && room.guest.pair.files.count == 1)
+            #expect(throws: ProximityHostedError.unusableFileName) { try room.host.pair.sendFile(at: source, named: "../x") }
+            #expect(throws: ProximityHostedError.unusableFile) {
+                try room.host.pair.sendFile(at: folder.appendingPathComponent("none"), named: "x")
+            }
+            #expect(throws: ProximityHostedError.unusableFile) { try room.host.pair.sendFile(at: folder, named: "x") }
+        }
+    }
+
+    /// Either side cancels in the middle, connected or not: both know, and nothing is left on disk.
+    @Test func eitherSideCancels() async throws {
+        try await Self.joined { room, folder in
+            let source = try HostedTestSupport.makeFile(in: folder, byteCount: HostedFilePieces.pieceBytes * 12)
+            let sender = room.host.pair, receiver = room.guest.pair
+            receiver.onFileOffer = { offer in
+                .accept(ProximityFileDestination(url: folder.appendingPathComponent("in-\(offer.id)"), protection: nil))
+            }
+            for (canceler, other) in [(sender, receiver), (receiver, sender)] {
+                for isAway in [false, true] {
+                    var isDone = false
+                    receiver.onFileChange = { transfer in
+                        guard transfer.state == .moving, transfer.bytesMoved > HostedFilePieces.pieceBytes, !isDone else { return }
+                        isDone = true
+                        if isAway { room.air.cables.last?.cut() }
+                        canceler.cancelFile(transfer.id)
+                    }
+                    try sender.sendFile(at: source, named: "clip")
+                    try await HostedTestSupport.until("both know, away \(isAway)") {
+                        canceler.files.last?.state == .failed(.canceledHere) && other.files.last?.state == .failed(.canceledThere)
+                    }
+                    receiver.onFileChange = nil
+                    try await room.bothIn("the connection is up")
+                    #expect(try HostedTestSupport.contents(of: folder) == [source.lastPathComponent])
+                }
+            }
+        }
+    }
+
+    /// A stop that overtakes its offer keeps the offer from the app; an offer nobody would send is refused
+    /// without asking; and a peer that breaks a file's rules never gets a byte outside its place.
+    @Test func anOfferThatWasStoppedOrIsMalformedIsNeverAsked() async throws {
+        try await Self.joined { room, folder in
+            var asked = 0
+            room.host.pair.onFileOffer = { _ in
+                asked += 1
+                return .accept(ProximityFileDestination(url: folder.appendingPathComponent("in"), protection: nil))
+            }
+            let link = try #require(room.guest.pair.link)
+            func offer(_ offer: ProximityFileOffer) async throws -> HostedFrameKind {
+                var stream = try await link.openStream()
+                try await stream.send(.fileOffer, try JSONEncoder().encode(offer))
+                return try await stream.receive(ceiling: 64).kind
+            }
+            let stopped = ProximityFileOffer(id: UUID(), name: "clip", byteCount: 10, sha256: Data(count: 32))
+            try link.enqueue(.fileStop, HostedFileStop(id: stopped.id, reason: .canceled).bytes)
+            try await HostedTestSupport.until("the stop is here") { room.host.pair.stoppedUnseen == [stopped.id] }
+            #expect(try await offer(stopped) == .fileRefused)
+            for (name, size) in [("../../evil", 10), ("/evil", 10), ("clip", 0), ("clip", -5), ("clip", Int.max)] {
+                let bad = ProximityFileOffer(id: UUID(), name: name, byteCount: size, sha256: Data(count: 32))
+                #expect(try await offer(bad) == .fileRefused, "\(name) \(size)")
+            }
+            #expect(asked == 0 && room.host.pair.files.isEmpty)
+
+            var stream = try await link.openStream()
+            let short = ProximityFileOffer(id: UUID(), name: "clip", byteCount: 10, sha256: Data(count: 32))
+            try await stream.send(.fileOffer, try JSONEncoder().encode(short))
+            #expect(try await stream.receive(ceiling: 64).kind == .fileGo)
+            try await stream.send(.filePiece, Data(count: 9))
+            try await HostedTestSupport.until("a piece of the wrong length is refused") {
+                room.host.pair.files.last?.state == .waiting
+            }
+            #expect(asked == 1 && room.host.pair.isConnected)
+            room.guest.leave()
+            try await HostedTestSupport.until("the pair is over") { room.host.pair.files.last?.state == .failed(.sessionEnded) }
+            #expect(try HostedTestSupport.contents(of: folder).isEmpty, "nothing is left of it")
+        }
+    }
+
+    /// Several files at once keep to themselves, and one past the cap is refused.
+    @Test func filesAtOnceKeepApart() async throws {
+        try await Self.joined { room, folder in
+            room.guest.pair.onFileOffer = { offer in
+                .accept(ProximityFileDestination(url: folder.appendingPathComponent("in-\(offer.name)"), protection: nil))
+            }
+            let sources = try (0..<ProximityHostedPair.maximumFilesAtOnce).map {
+                try HostedTestSupport.makeFile(in: folder, byteCount: Self.fileBytes + $0)
+            }
+            for (index, source) in sources.enumerated() { try room.host.pair.sendFile(at: source, named: "\(index)") }
+            #expect(throws: ProximityHostedError.tooManyWaiting) { try room.host.pair.sendFile(at: sources[0], named: "more") }
+            try await HostedTestSupport.until("all are whole") {
+                room.guest.pair.files.count == sources.count && room.guest.pair.files.allSatisfy { $0.state == .finished }
+                    && room.host.pair.files.allSatisfy { $0.state == .finished }
+            }
+            for (index, source) in sources.enumerated() {
+                #expect(try Data(contentsOf: folder.appendingPathComponent("in-\(index)")) == Data(contentsOf: source))
+            }
+        }
+    }
+}

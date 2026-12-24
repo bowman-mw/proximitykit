@@ -90,6 +90,10 @@ nonisolated struct HostedSighting: Equatable, Sendable {
     let listing: HostedListing
     /// The interfaces it was seen on, as `name(kind)`.
     let interfaces: [String]
+
+    /// What tells one sighting from another. Both halves, because anyone can list a copy of someone
+    /// else's fields under a name of their own.
+    var key: String { endpointID + " " + listing.sessionID }
 }
 
 // MARK: - ProximityHostedListing
@@ -97,7 +101,7 @@ nonisolated struct HostedSighting: Equatable, Sendable {
 /// An open hosted session a guest's browse can see right now, ready to show as a row.
 public nonisolated struct ProximityHostedListing: Identifiable, Equatable, Sendable {
 
-    /// The listing's random id. A host that lists again has a new one.
+    /// The listing's own id. A host that lists again has a new one.
     public let id: String
     /// The host's name, cleaned. Anyone can list any name.
     public let name: String
@@ -109,7 +113,7 @@ public nonisolated struct ProximityHostedListing: Identifiable, Equatable, Senda
     /// The row for `sighting`; nil for a listing that waits for a dropped guest.
     init?(_ sighting: HostedSighting, in namespace: ProximityNamespace) {
         guard case .anyone(let name, let number) = sighting.listing.audience else { return nil }
-        self.id = sighting.listing.sessionID
+        self.id = sighting.key
         self.name = ProximityDisplayName.peerDisplayName(name, in: namespace)
         self.number = number
         self.interfaces = sighting.interfaces
@@ -140,8 +144,8 @@ nonisolated struct HostedPursuit: Sendable {
 
     /// The listing being dialed.
     let dialed: HostedSighting
-    /// The ids that were already listed when the dial began.
-    let knownIDs: Set<String>
+    /// The keys of what was already listed when the dial began.
+    let knownKeys: Set<String>
 
     /// The next step.
     ///
@@ -151,12 +155,10 @@ nonisolated struct HostedPursuit: Sendable {
     /// - Returns: ``Step/follow(_:)`` for a listing that appeared after the dial began, or, once the
     ///   dialed one is gone, for the only one that fits; two that fit is a question for the person.
     func step(seeing sightings: [HostedSighting], isSameHost: (HostedListing) -> Bool) -> Step {
-        let isListed = sightings.contains { $0.listing.sessionID == dialed.listing.sessionID }
+        let isListed = sightings.contains { $0.key == dialed.key }
         // R2: bounded by the radio's cap on listings.
-        let candidates = sightings.filter {
-            $0.listing.sessionID != dialed.listing.sessionID && isSameHost($0.listing)
-        }
-        let newcomers = candidates.filter { !knownIDs.contains($0.listing.sessionID) }
+        let candidates = sightings.filter { $0.key != dialed.key && isSameHost($0.listing) }
+        let newcomers = candidates.filter { !knownKeys.contains($0.key) }
         if newcomers.count == 1, let newcomer = newcomers.first { return .follow(newcomer) }
         guard !isListed else { return .stay }
         guard candidates.count == 1, let candidate = candidates.first else { return .wait }
