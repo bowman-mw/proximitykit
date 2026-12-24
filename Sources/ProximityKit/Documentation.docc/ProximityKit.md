@@ -113,7 +113,8 @@ token, advertised capability tokens, and optionally the host's prekey bundle,
 through a ``RangingProvider`` its host builds for that connection
 (``ProximityHost/makeProximityRangingProvider()``: ``NIRangingSession`` on iOS,
 ``NoopRangingProvider`` without ranging), and gates the commit on
-physical closeness: a 25 cm / 1 s UWB dwell measured by ``ProximityCommitDetector``, a manual
+physical closeness: the host's connect hold (``ProximityHost/proximityTapRule``) measured over UWB by
+``ProximityCommitDetector``, a manual
 confirm on non-UWB hardware, or the QR verification ceremony (``ProximityVerifyQR``) which
 upgrades a manual commit to ceremony grade. That gate is the consent ceremony for a **first
 meeting**; a member of the live mesh coming back over a re-dialed link is not asked again
@@ -152,7 +153,7 @@ bound to this connection's TLS exporter, which cannot
 (`MeshTransportSession.verifiedSigningPublicKey(for:)`). The coordinator accepts a second
 introduction in any state, `.connected` included, and re-gates to it, and a commit takes whatever
 identity it holds; the re-seat above judged the transport only for the slots it asked to commit. So
-a tap on a slot row, the QR ceremony or a 25 cm dwell could seat a link as an identity the transport
+a tap on a slot row, the QR ceremony or the connect hold could seat a link as an identity the transport
 had proven false — a stranger's replay, a member's introduction the re-seat had already refused, or a
 seated link re-committed as somebody else — and every frame on it was then credited to that
 identity (removal votes cast "as" another member). Now **every** seat, whoever asked for it, must
@@ -660,7 +661,8 @@ protocol extension, as are the display name, `isBlockedFingerprint(_:)`,
 `blockProximityPeer(signingPublicKey:)`, the name an unnamed device goes by,
 ``ProximityHost/proximityFallbackDisplayName``, the per-connection trust policy,
 ``ProximityHost/makeProximityTrustPolicy()``, the per-connection ranging provider,
-``ProximityHost/makeProximityRangingProvider()``, the identity a manager builds when it is handed none,
+``ProximityHost/makeProximityRangingProvider()``, how near and how long stands for a yes,
+``ProximityHost/proximityTapRule``, the identity a manager builds when it is handed none,
 ``ProximityHost/makeProximityIdentity()``, the routed-type rows the mesh registers,
 ``ProximityHost/meshRoutedTypeEntries``, and the root of the installation's files,
 ``ProximityHost/proximitySupportDirectory``. Both are among those it will never default, because each
@@ -1084,7 +1086,7 @@ capture reads and a check that a line was not logged is never vacuous, and which
 its scope admits: those whose context holds the capture's context pairs (a rig's own label) and, for a
 capture built `markedOnly`, those logged inside its own `marking(_:)`, for a line that names no rig.
 The bundle's host is `PackageTestHost` (`PackageTestHost.swift`), a ``ProximityHost`` built from this
-module's public API alone that states all thirteen requirements itself, since nothing in the target
+module's public API alone that states all fourteen requirements itself, since nothing in the target
 extends ``ProximityHost`` (`PackageTestHygieneTests` holds that): the namespace it is handed, `.packageTest` by default; a scratch root,
 `PackageTestHost-<UUID>` directly under the temporary directory and never Application Support, which
 nothing creates until a store opens and `tearDown()` removes; both storage scopes on that root, under
@@ -1515,6 +1517,8 @@ the role and ranging mode, and FernletDomainModel's `ProximityMode` for the sess
 same raw values.
 
 - ``ProximityCoordinator``
+- ``ProximityTapRule``
+- ``ProximityTapHold``
 - ``ProximityCommitDetector``
 - ``ProximityPayloadHandling``
 - ``ObservationLoop``
@@ -3637,6 +3641,17 @@ presence tags are `FernletSocial`'s.
 - ``PresenceEpochPosture``
 - ``PresencePostureError``
 
+**How near is near enough** is the host's: ``ProximityHost/proximityTapRule``, with no default, read once
+per connection and never sent. ProximityKit bounds it because closeness stands for consent: at most one
+metre (a larger distance is cut to it), at most two seconds, and a value that is not finite or not above
+zero, or a longer hold, is refused: such a hold never connects anyone, and `proximity.tapHold.refused` is
+logged for each connection built over it. Each phone measures for itself. Between two phones whose rules
+differ, the tap rendezvous needs each phone's whole hold; the friend mesh needs each phone to have read the
+other inside its own distance, and the first hold to complete then carries both, if the other phone's
+reading is no more than three seconds old. Those three seconds are ProximityKit's fixed limit, not the
+host's: they keep a peer's message from standing in for this phone's own closeness, which is why a hold may
+not come near them.
+
 ### Hearts
 
 The heart dead-drop, its sealer, prekey store and sealed sidecars, the heart ledger with its
@@ -3654,7 +3669,7 @@ bundle the signed identity introduction carries is this module's wire type.
 
 Meeting someone new by tapping phones, with nothing identifying sent before both people say yes:
 ephemeral hellos, then sealed messages in a fixed order (ranging token, the reveal after this phone's
-own 25 cm dwell, the answer, and the long-term keys only after both said yes). It rotates at every start
+own connect hold, the answer, and the long-term keys only after both said yes). It rotates at every start
 and at least every 900 s. A host that meets people this way narrows the mesh's join doors with
 ``MeshNetworkManager/admissibleStrangerSigningKeys``.
 
@@ -3670,7 +3685,7 @@ system's error text.
 | `dial.timedOut` | the dial did not connect in 10 s | none |
 | `dialer.refused` | this phone would not take the other's dial (the radio's `pair.quic.helloRefused` then reads `ownerRefused`) | `reason`: `notRunning`, `linkUp`, `cooling`, `connecting`, `unknownPeer` |
 | `link.opened` | a link is up on this side; the dialing side's opens when its hello is written, before the other phone has ruled on it | `role`: `dialed`, `accepted` |
-| `link.notTaken` | a channel came up that this engine ended at once | `reason`: `notRunning`, `linkUp`, `unknownPeer` |
+| `link.notTaken` | a channel came up that this engine ended at once | `reason`: `notRunning`, `linkUp`, `unknownPeer`, `hostGone` |
 | `ranging.tokenReady` | the provider minted this side's ranging token | none |
 | `ranging.tokenFailed` | it could not, so the other phone never ranges against this one | `error` |
 | `ranging.tokenSent` | the token was sealed and handed to the link (both hellos had crossed) | none |

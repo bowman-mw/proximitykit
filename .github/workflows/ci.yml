@@ -323,8 +323,11 @@ jobs:
     # PairNameDisclosureTests (4 -> 7); no new suite. ARITHMETIC CHECK: 1082 + 3 = 1085.
     # RAISED 1085 -> 1086 at the pair session's key question on a Mac, 2026-12-19, for one cell of
     # PairIntroductionTests (9 -> 10); no new suite. ARITHMETIC CHECK: 1085 + 1 = 1086.
+    # RAISED 1086 -> 1094 at 0.5.0's host tap rule on a Mac, 2026-12-24, for five cells of MeshDistanceCostTests
+    # (4 -> 9) and one each of NearbyRangingSessionTests, TapRendezvousLinkTests (7 -> 8) and
+    # TapRendezvousStepAuditTests (7 -> 8); no new suite. ARITHMETIC CHECK: 1086 + 5 + 3 = 1094.
     env:
-      MIN_TESTS: 1086
+      MIN_TESTS: 1094
       MIN_SUITES: 154
     steps:
       - uses: actions/checkout@v4

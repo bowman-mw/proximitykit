@@ -67,6 +67,13 @@ final class PingHost: ProximityHost {
         NoopRangingProvider()
     }
 
+    /// A hand's width for a second connects, and near touching starts a trainer session. The example ranges
+    /// nobody, so neither is ever measured.
+    let proximityTapRule = ProximityTapRule(
+        connect: ProximityTapHold(distanceMeters: 0.25, seconds: 1),
+        trainerTap: ProximityTapHold(distanceMeters: 0.05, seconds: 1)
+    )
+
     /// This device's identity under the example's namespace, on the namespace's own keychain rows.
     func makeProximityIdentity() -> IdentityService {
         IdentityService(namespace: proximityNamespace)

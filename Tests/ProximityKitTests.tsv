@@ -33,7 +33,7 @@ MeshDerivedRosterTests	MeshMembershipRecordsTests.swift	9
 MeshDialPolicyManagerTests	MeshDialPolicyTests.swift	6
 MeshDialPreferenceTests	NetworkMeshTransportTests.swift	3
 MeshDialProofTests	MeshDialProofTests.swift	6
-MeshDistanceCostTests	MeshDistanceCostTests.swift	4
+MeshDistanceCostTests	MeshDistanceCostTests.swift	9
 MeshEpochAcceptanceTests	MeshEpochModelTests.swift	4
 MeshEpochGraceTests	MeshRotationTriggerTests.swift	1
 MeshEpochKeyringTests	MeshEpochModelTests.swift	5
@@ -124,7 +124,7 @@ MeshStrangerDoorTests	TapRendezvousTests.swift	2
 MeshTransferStreamTableTests	NetworkMeshTransportTests.swift	19
 MeshTunnelConvergenceTests	NetworkMeshTransportTests.swift	11
 MeshTunnelEndReasonTests	NetworkMeshTransportTests.swift	3
-NearbyRangingSessionTests	NearbyRangingSessionTests.swift	9
+NearbyRangingSessionTests	NearbyRangingSessionTests.swift	10
 NetworkMeshSessionTests	NetworkMeshTransportTests.swift	15
 NetworkMeshWireTests	NetworkMeshTransportTests.swift	6
 ObservationLoopLifecycleTests	MemoryLifecycleTests.swift	3
@@ -158,9 +158,9 @@ RecipeShareTransferTests	RecipeShareTransferTests.swift	2
 ReplayCacheTests	ReplayCacheTests.swift	1
 RoutedShareRefusalCopyTests	RoutedShareRefusalCopyTests.swift	1
 SessionMessageTests	SessionMessageTests.swift	1
-TapRendezvousLinkTests	TapRendezvousTests.swift	7
+TapRendezvousLinkTests	TapRendezvousTests.swift	8
 TapRendezvousRelinkTests	TapRendezvousTests.swift	7
 TapRendezvousRotationTests	TapRendezvousTests.swift	3
-TapRendezvousStepAuditTests	TapRendezvousTests.swift	7
+TapRendezvousStepAuditTests	TapRendezvousTests.swift	8
 TapRendezvousWaitingTests	TapRendezvousTests.swift	1
 TransportNeutralityBoundaryTests	TransportNeutralityBoundaryTests.swift	3

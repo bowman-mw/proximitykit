@@ -14,6 +14,33 @@ ceremony, through today's QR writer and ceremony on both sides (each JSON payloa
 value the tag wrote, a fresh nonce or signature aside); a format a tag's table marks "no fixture" is
 not held.
 
+## 0.5.0 — unreleased
+
+A host must state one requirement more, and two public names go, so y moves. **No wire or on-disk change; 0.4.x and
+0.5.0 phones meet on every radio.** It writes no new format, so it adds no fixture folder.
+
+### Changed
+
+- **How near two phones must come to connect, and for how long, is the app's to say.** `ProximityHost` gains
+  `proximityTapRule`, with no default: a `ProximityTapRule` of two `ProximityTapHold`s, `connect` (the friend mesh's
+  commit and the tap rendezvous alike) and `trainerTap` (the trainer mode's tighter tap). It is read once per
+  connection and never sent. A host that answers 0.25 m for 1 s and 0.05 m for 1 s behaves as 0.4.x did.
+- **ProximityKit bounds what it is told, because closeness stands for consent.** A distance over 1 m is cut to 1 m. A
+  value that is not finite or not above zero, or a hold over 2 seconds, is refused: closeness then never connects
+  anyone, and `proximity.tapHold.refused` is logged for each connection built over it. The three seconds within which
+  this phone must itself have read the peer close, before a peer's message may complete a connection, stay
+  ProximityKit's own and do not follow the hold.
+- **Two phones whose rules differ each measure by their own**, so both must be satisfied: each phone's whole hold in the
+  tap rendezvous; in the friend mesh each phone's own distance, where the first hold to complete carries both, as before.
+- `ProximityCoordinator`'s initializer takes `tapRule:`, after `ranging:`, with no default, and
+  `ProximityCommitDetector`'s is `init(hold:)`.
+- The rendezvous's `link.notTaken` audit line may give the reason `hostGone`: a channel came up after its host was gone.
+
+### Removed
+
+- `ProximityCommitDetector.commitDistanceMeters` and `.commitDwellSeconds`. A host that draws "close enough" asks its
+  own rule: `proximityTapRule.connect.contains(meters)`.
+
 ## 0.4.1 — proposed 2026-12-19 (not tagged)
 
 Additions and fixes, so z moves. **No wire or on-disk change; 0.4.0 and 0.4.1 phones meet on every radio.**

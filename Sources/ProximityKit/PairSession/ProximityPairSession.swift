@@ -1128,6 +1128,7 @@ public final class ProximityPairSession {
             // A pair session commits by itself and reads no distance, so it hands nobody a ranging token
             // and measures nobody, whatever provider the host's other connections use.
             ranging: NoopRangingProvider(),
+            tapRule: store.proximityTapRule,
             inspector: inspector,
             payloadHandler: payloadHandler,
             trustPolicy: trustPolicy,
@@ -1771,6 +1772,7 @@ public final class ProximityPairSession {
             identity: identity,
             transport: transport,
             ranging: ranging,
+            tapRule: store.proximityTapRule,
             inspector: inspector,
             payloadHandler: payloadHandler,
             trustPolicy: trustPolicy,

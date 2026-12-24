@@ -73,7 +73,7 @@ enum TapRendezvousLinkEnd: Equatable {
 /// The order it enforces is the privacy contract (spec §1.5 P1):
 /// 1. hellos in the clear: ephemeral keys and nonces only;
 /// 2. sealed `range`: this rotation's Nearby Interaction token;
-/// 3. sealed `reveal`, sent only once THIS phone measured the 25 cm dwell: name and companion;
+/// 3. sealed `reveal`, sent only once THIS phone measured its own host's connect hold: name and companion;
 /// 4. sealed `answer`;
 /// 5. sealed `card`, sent only once this person said yes AND the peer's yes arrived: the long-term
 ///    keys, signed over the transcript so they cannot be lifted onto another rendezvous.
@@ -82,11 +82,7 @@ struct TapRendezvousLink {
 
     private let secrets: TapRendezvousSecrets
     private let profile: ProximityTapRendezvousProfile
-    private let detector = ProximityCommitDetector(
-        proximityThreshold: TapRendezvousFormat.tapDistanceMeters,
-        dwellSeconds: TapRendezvousFormat.tapDwellSeconds,
-        minimumSamples: TapRendezvousFormat.tapMinimumSamples
-    )
+    private let detector: ProximityCommitDetector
     private(set) var channel: TapRendezvousChannel?
     private var sentSequence = 0
     private var receivedSequence = 0
@@ -105,9 +101,11 @@ struct TapRendezvousLink {
     private var peerCard: ProximityTapRendezvousMatch?
     private(set) var isFinished = false
 
-    init(secrets: TapRendezvousSecrets, profile: ProximityTapRendezvousProfile) {
+    /// A link that taps on `connect`, the host's hold; nothing about the hold is sent to the peer.
+    init(secrets: TapRendezvousSecrets, profile: ProximityTapRendezvousProfile, connect: ProximityTapHold) {
         self.secrets = secrets
         self.profile = profile
+        self.detector = ProximityCommitDetector(hold: connect)
     }
 
     /// Whether the question is up or answered: the link a rotation must wait for.

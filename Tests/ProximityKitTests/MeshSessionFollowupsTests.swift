@@ -242,7 +242,7 @@ struct MeshSessionFollowupsTests {
             coordinator: ProximityCoordinator(
                 identity: IdentityService(keychainService: "test.session-followups.\(UUID().uuidString)"),
                 transport: MockMultipeerTransport(),
-                ranging: MockRangingProvider(),
+                ranging: MockRangingProvider(), tapRule: .packageTest,
                 inspector: nil,
                 replayCache: ReplayCache(),
                 foregroundAnchor: nil,

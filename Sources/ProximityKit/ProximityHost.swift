@@ -14,7 +14,8 @@ import Foundation
 /// fact, not the mechanism's: the host's protocol identity, ``proximityNamespace``, its install
 /// binding, ``proximityInstallBinding``, the session trust policy every connection's coordinator
 /// consults, ``makeProximityTrustPolicy()``, the ranging provider each connection's coordinator
-/// measures distance with, ``makeProximityRangingProvider()``, the device identity a manager holds,
+/// measures distance with, ``makeProximityRangingProvider()``, how near and how long stands for a yes,
+/// ``proximityTapRule``, the device identity a manager holds,
 /// ``makeProximityIdentity()``, the routed types its features carry, ``meshRoutedTypeEntries``, the
 /// name this device goes by when its user set none, ``proximityFallbackDisplayName``, and where its
 /// installation keeps its files, ``proximitySupportDirectory``. The
@@ -202,6 +203,21 @@ public protocol ProximityHost: AnyObject {
     /// (`NIRangingSession` invalidates its `NISession`), so one instance handed to two connections
     /// would let one session's end stop the other's ranging.
     func makeProximityRangingProvider() -> any RangingProvider
+
+    /// How near two phones come, and for how long, before closeness counts as a yes: the connect hold the
+    /// friend mesh and ``ProximityTapRendezvous`` commit on, and the trainer mode's tighter tap.
+    ///
+    /// **No default, because closeness stands for consent** and how close that is belongs to the app:
+    /// a host that supplies none fails to compile. ProximityKit only bounds it (``ProximityTapHold``): the
+    /// distance is cut to one metre, a hold may last two seconds at most, and a value that is not finite or
+    /// not above zero is refused, so it never connects anyone.
+    ///
+    /// Read once per connection, as the connection is built, and never sent to the peer. Each phone judges
+    /// by its own host's rule; see ``ProximityTapRule`` for two phones whose rules differ. A host that draws
+    /// "close enough" asks its own rule, `proximityTapRule.connect.contains(_:)`, about
+    /// ``ProximityCoordinator/lastKnownDistance``. A ``ProximityPairSession`` ranges nobody, so the rule
+    /// decides nothing there.
+    var proximityTapRule: ProximityTapRule { get }
 
     /// A fresh device identity for a manager that was handed none: the identity
     /// ``MeshNetworkManager``, ``ProximityPairSession`` and FernletSocial's `PresenceManager`

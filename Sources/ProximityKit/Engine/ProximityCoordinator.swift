@@ -136,7 +136,8 @@ private nonisolated struct SessionHeartbeatPayload: Codable, Sendable {
 /// pairing, presence heart connection) that injects the transport, ranging provider, trust policy, payload handler,
 /// and shared ``ReplayCache``. The friend-mode state machine: transport connect →
 /// `awaitingIdentityIntroduction` (signed intro/ack with ranging token + capabilities) →
-/// `awaitingProximityCommit` (UWB 25 cm / 1 s dwell) or `awaitingManualCommit` (no UWB) →
+/// `awaitingProximityCommit` (UWB: the host's connect hold, ``ProximityTapRule/connect``) or
+/// `awaitingManualCommit` (no UWB) →
 /// `connected`, with an immediate heartbeat so the peer can auto-commit. Trainer mode
 /// auto-advances the legacy tap gate on connect and gates on remembered trust / explicit user
 /// confirmation instead of the dwell.
@@ -181,20 +182,23 @@ public final class ProximityCoordinator {
     /// Whether this link's ranging is resting (``setRangingResting(_:)``).
     @ObservationIgnored private(set) var rangingIsResting = false
 
-    /// When our OWN ranging last saw the peer inside ``friendCommitThresholdMeters``.
+    /// When our OWN ranging last saw the peer inside the rule's connect distance.
     ///
     /// This is the local-evidence half of the peer-heartbeat auto-commit: a peer's message is not
     /// consent, so only a sample THIS device observed may ratify a commit. Cleared on fail/end so
     /// evidence never survives a session.
     @ObservationIgnored private var lastCloseRangingSampleAt: Date?
 
-    /// Friend-mode proximity-commit distance (metres). Single source of truth: `commitDetector` is
-    /// constructed with it, and `handleDistance` records local closeness evidence against it.
-    static let friendCommitThresholdMeters = ProximityCommitDetector.commitDistanceMeters
+    /// The host's holds, as its owner handed them over when this connection was built. Single source of
+    /// truth: both detectors are constructed with it, and `handleDistance` records local closeness evidence
+    /// against its connect distance.
+    @ObservationIgnored private let tapRule: ProximityTapRule
 
     /// How recently our own ranging must have seen the peer close for an inbound heartbeat to
-    /// ratify a commit. Three seconds: longer than the one-second commit dwell, far shorter than the
-    /// 30 s heartbeat interval, so a stale sample can never authorize a commit.
+    /// ratify a commit. Three seconds: longer than any hold a host may ask for
+    /// (``ProximityTapHold/maximumSeconds``), far shorter than the 30 s heartbeat interval, so a stale
+    /// sample can never authorize a commit. **Fixed, and never the host's**: it is what keeps a peer's
+    /// message from standing in for this phone's own closeness, so it must not grow with the hold.
     static let peerHeartbeatCommitEvidenceWindow: TimeInterval = 3.0
 
     /// How long an envelope this coordinator signs stays valid, counted from its sender's clock: five
@@ -240,8 +244,8 @@ public final class ProximityCoordinator {
     @ObservationIgnored private var cancellables: Set<AnyCancellable> = []
     @ObservationIgnored private var timeoutTask: Task<Void, Never>?
     @ObservationIgnored private var heartbeatTask: Task<Void, Never>?
-    @ObservationIgnored private let tapDetector: ProximityCommitDetector        // trainer-mode tap gate (0.05 m / 1.0 s)
-    @ObservationIgnored private let commitDetector: ProximityCommitDetector     // friend-mode proximity gate (0.25 m / 1.0 s)
+    @ObservationIgnored private let tapDetector: ProximityCommitDetector        // trainer-mode tap gate (the rule's trainerTap)
+    @ObservationIgnored private let commitDetector: ProximityCommitDetector     // friend-mode proximity gate (the rule's connect)
     @ObservationIgnored private var rangingStarted = false
     @ObservationIgnored private var currentRole: Role?
     @ObservationIgnored private var currentMode: Mode?
@@ -266,10 +270,15 @@ public final class ProximityCoordinator {
     // Ephemeral per-session random ID advertised in Bonjour TXT instead of the persistent fingerprint.
     @ObservationIgnored private var sessionID = UUID().uuidString
 
+    /// An engine for one connection. It begins nothing.
+    ///
+    /// `tapRule` is the host's ``ProximityHost/proximityTapRule``, read once by whoever builds the
+    /// connection. It has no default: how near stands for a yes is the host's to say.
     public init(
         identity: IdentityService,
         transport: any PeerTransport,
         ranging: any RangingProvider,
+        tapRule: ProximityTapRule,
         inspector: (any ProximityInspectorRecording)? = nil,
         payloadHandler: (any ProximityPayloadHandling)? = nil,
         trustPolicy: (any ProximityTrustPolicy)? = nil,
@@ -284,6 +293,7 @@ public final class ProximityCoordinator {
         self.identity = identity
         self.transport = transport
         self.ranging = ranging
+        self.tapRule = tapRule
         self.inspector = inspector
         self.payloadHandler = payloadHandler
         self.trustPolicy = trustPolicy
@@ -305,10 +315,8 @@ public final class ProximityCoordinator {
         self.sealedIntroductionPeerKey = sealedIntroductionPeerKeyAgreementKey
         self.timeoutSeconds = timeoutSeconds
         self.now = now
-        self.tapDetector = ProximityCommitDetector(proximityThreshold: 0.05, dwellSeconds: 1.0, minimumSamples: 3)
-        self.commitDetector = ProximityCommitDetector(proximityThreshold: Self.friendCommitThresholdMeters,
-                                                      dwellSeconds: ProximityCommitDetector.commitDwellSeconds,
-                                                      minimumSamples: 3)
+        self.tapDetector = ProximityCommitDetector(hold: tapRule.trainerTap)
+        self.commitDetector = ProximityCommitDetector(hold: tapRule.connect)
         self.rangingMode = ranging.isHardwareSupported ? .uwb : .rssi
         subscribeToTransport()
         subscribeToRanging()
@@ -730,7 +738,7 @@ public final class ProximityCoordinator {
         if case .awaitingProximityCommit = state { return }
         if case .awaitingManualCommit = state { return }
         // Friend mode: skip the tap gate; send identity intro immediately so ranging
-        // can start before the commit, and the 25 cm dwell drives auto-connect.
+        // can start before the commit, and the connect hold drives auto-connect.
         if currentMode == .friend {
             transition(to: .awaitingIdentityIntroduction(peer: peer))
             await sendIdentityIntroduction(to: peer)
@@ -779,7 +787,7 @@ public final class ProximityCoordinator {
 
     /// Rests this link's ranging, or runs it again. A no-op when nothing changes.
     ///
-    /// Resting is refused until BOTH ends have committed: a peer still at its 25 cm gate reads its distance from
+    /// Resting is refused until BOTH ends have committed: a peer still at its proximity gate reads its distance from
     /// this device's ranging, and would be stuck there if it stopped. Ranging is paused, not ended, so the
     /// tokens both sides exchanged stay good and it can run again on the same link.
     func setRangingResting(_ resting: Bool) {
@@ -817,11 +825,11 @@ public final class ProximityCoordinator {
 
         // Local proximity EVIDENCE, recorded independently of the dwell detector: this is the only
         // thing that may later authorize an auto-commit triggered by a peer's heartbeat.
-        if meters < Self.friendCommitThresholdMeters {
+        if tapRule.connect.contains(meters) {
             lastCloseRangingSampleAt = now()
         }
 
-        // Friend mode: 25 cm / 1 s average dwell commits the connection.
+        // Friend mode: the rule's connect hold commits the connection.
         if case .awaitingProximityCommit(let peerIdentity) = state {
             if commitDetector.ingest(distanceMeters: meters, at: now()) {
                 inspector?.recordCoordinatorEvent("proximity commit at \(String(format: "%.2f", meters)) m")
@@ -1895,7 +1903,7 @@ extension ProximityCoordinator {
         case pendingInvite(PeerPendingInvite)
         case awaitingTapConfirmation(peer: PeerHandle)
         case awaitingIdentityIntroduction(peer: PeerHandle)
-        case awaitingProximityCommit(peer: PeerIdentity)   // friend mode, UWB: waiting for 25 cm dwell
+        case awaitingProximityCommit(peer: PeerIdentity)   // friend mode, UWB: waiting for the connect hold
         case awaitingManualCommit(peer: PeerIdentity)      // friend mode, no UWB: waiting for on-screen confirm
         case awaitingUserConfirmation(peer: PeerIdentity)
         case connected(peer: PeerIdentity)

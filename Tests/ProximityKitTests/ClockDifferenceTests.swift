@@ -230,7 +230,7 @@ import Testing
             try identity.ensureProvisioned()
             handle = PeerHandle(id: UUID(), displayHint: "Device", discoveryInfo: nil, advertisedFingerprint: nil)
             coordinator = ProximityCoordinator(
-                identity: identity, transport: transport, ranging: NoopRangingProvider(), payloadHandler: inbox,
+                identity: identity, transport: transport, ranging: NoopRangingProvider(), tapRule: .packageTest, payloadHandler: inbox,
                 replayCache: ReplayCache(), displayName: "Device", timeoutSeconds: 0, now: { clock.time })
         }
 

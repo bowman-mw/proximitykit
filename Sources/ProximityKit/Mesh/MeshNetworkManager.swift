@@ -1638,7 +1638,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
 
     /// Entry point for the Connect-tab proximity-join flow.
     /// Advertises + browses `fernlet-friend`, auto-invites every discovered peer,
-    /// and gates commit on a 25 cm / 1 s dwell via ProximityCommitDetector.
+    /// and gates commit on the host's connect hold (``ProximityHost/proximityTapRule``) via ProximityCommitDetector.
     public func startJoin() {
         isProximityJoin = true
         sessionEnteredByProximityJoin = true
@@ -11167,6 +11167,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             identity: identity,
             transport: channel,
             ranging: store.makeProximityRangingProvider(),
+            tapRule: store.proximityTapRule,
             payloadHandler: self,
             trustPolicy: trustPolicy,
             replayCache: replayCache,
@@ -12393,7 +12394,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// The prompt's job is admitting a *stranger to an established mesh*. That is precisely the
     /// case a derived roster of one excludes: in a `startJoin` session `isSessionOpen` is true and
     /// the mesh mode is `.open`, so ``maySeatVerifiedPeer(signingPublicKey:)`` already seats anyone
-    /// who completes the identity introduction, and the **25 cm / 1 s dwell** that committed the
+    /// who completes the identity introduction, and the **connect hold** that committed the
     /// slot is the user's consent (`ProximityCommitDetector`: "turns physical closeness into session
     /// consent"). A closed session, a non-proximity-join session, and every third and later device
     /// keep the prompt exactly as before.
@@ -13759,7 +13760,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///
     /// **The defect it closes.** Every channel — a first meeting and a re-dial alike — runs the
     /// coordinator's friend handshake, and that handshake parks a verified peer at a proximity gate
-    /// (`awaitingProximityCommit` / `awaitingManualCommit`) until a 25 cm dwell or a tap. For a
+    /// (`awaitingProximityCommit` / `awaitingManualCommit`) until the connect hold or a tap. For a
     /// first meeting that is the consent ceremony. For a member coming back it was a dead end: the
     /// only controls that answer the gate are the Friends tab's pre-session slot rows, which the
     /// session's camera covers, so nobody could answer it. The re-dialed slot stayed uncommitted
@@ -13868,7 +13869,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// radio, a five-minute expiry, no advertised fingerprint to check it against), it accepts a
     /// second introduction in ANY state — `.connected` included — and re-gates to it, and
     /// `commitManualProximity()` commits whatever identity it holds when it runs. So a tap on a
-    /// slot row, the QR ceremony, a 25 cm dwell or a heartbeat ratified by local ranging could seat
+    /// slot row, the QR ceremony, the connect hold or a heartbeat ratified by local ranging could seat
     /// a link as an identity the transport had proven FALSE — a stranger's replay, a member's
     /// introduction the re-seat had already refused, or a seated link re-committed as somebody
     /// else — and every frame on it was then credited to that identity (removal votes cast "as"
@@ -13979,7 +13980,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// moment the identity introduction verifies and arms a five-minute proximity gate in its place
     /// (in `Engine/ProximityCoordinator.swift`), which is exactly the state a provisionally
     /// admitted stranger sits in. Charging that end to `MeshLinkTable.maxReproposalsPerEndpoint`,
-    /// which is never refilled, locks a pair who keep missing the 25 cm hold out of each other for
+    /// which is never refilled, locks a pair who keep missing the connect hold out of each other for
     /// the rest of the session on the sixth try — and D-4.3 Option 1 makes that reachable far more
     /// often, because a provisional stranger is seated and then timed out exactly this way. The
     /// refund the radio makes for it is itself capped (`MeshLinkTable.maxTimeoutRefundsPerEndpoint`),
@@ -14527,6 +14528,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             identity: identity,
             transport: transport,
             ranging: ranging,
+            tapRule: store.proximityTapRule,
             payloadHandler: self,
             trustPolicy: trustPolicy,
             replayCache: replayCache,
@@ -14680,7 +14682,7 @@ extension MeshNetworkManager: MeshContinuationRaising {}
 /// out on ``roster`` and the QUIC radio lets a peer nobody has vouched for complete the signed
 /// introduction; what it gets for that is a tunnel and an uncommitted slot, not a roster seat.
 /// Membership is still decided exactly where it was before this —
-/// ``maySeatVerifiedPeer(signingPublicKey:)`` at the identity introduction, the 25 cm dwell or the
+/// ``maySeatVerifiedPeer(signingPublicKey:)`` at the identity introduction, the connect hold or the
 /// in-session QR commit, and the admission grant (auto-granted for a founding pair, a prompt for
 /// anyone else). With the session closed — whether or not a descriptor exists yet — and under a
 /// hold, the roster is the only answer and a stranger is refused before any app frame, as before.

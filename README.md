@@ -21,10 +21,10 @@ sees it. On top of that it has:
 The package has no dependencies. Its one seam back to the app is the `ProximityHost` protocol. The
 host supplies what only an app can decide: its protocol namespace (the labels every signature, seal and
 key derivation is bound to, so two apps' bytes can never validate as each other's), its keychain
-services and install binding, the device identity, the trust policy, the ranging provider, the routed
-types its features carry, and where its files live. ProximityKit computes no directory and reads no
-device name of its own. The DocC catalog, `Sources/ProximityKit/Documentation.docc`, describes every
-part.
+services and install binding, the device identity, the trust policy, the ranging provider, how near
+two phones must come to connect and for how long, the routed types its features carry, and where its
+files live. ProximityKit computes no directory and reads no device name of its own. The DocC catalog,
+`Sources/ProximityKit/Documentation.docc`, describes every part.
 
 It needs Swift tools 6.2 (Xcode 26 or newer) and builds for iOS 26 and macOS 26.
 

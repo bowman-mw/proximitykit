@@ -52,6 +52,9 @@ public nonisolated enum ProximityTapRendezvousEnd: Equatable, Sendable {
 /// the next one measures with fresh tokens. After ``maxQuickEnds`` such links in a row with no distance, a link
 /// waits out ``idleLinkTimeout`` again, so a phone that may not measure does not dial without pause.
 ///
+/// **How near is a tap** is the host's (``ProximityHost/proximityTapRule``, its connect hold), read once per
+/// link. Each phone measures its own whole hold, so between two apps with different rules both must be met.
+///
 /// `@MainActor` (the module default). The host starts and stops it from its run policy only.
 @Observable
 public final class ProximityTapRendezvous {
@@ -421,9 +424,16 @@ public final class ProximityTapRendezvous {
             radio.endTunnel(channel.peer)
             return
         }
+        // Read once, here: the link keeps this hold for its life. Without a host there is nobody to say
+        // how near is near enough.
+        guard let tapRule = host?.proximityTapRule else {
+            audit("link.notTaken", ["reason": "hostGone"])
+            radio.endTunnel(channel.peer)
+            return
+        }
         let entry = ActiveLink(
             peer: channel.peer, channel: channel, ranging: makeRanging(), sessionID: sid,
-            link: TapRendezvousLink(secrets: secrets, profile: profile), openedAt: now()
+            link: TapRendezvousLink(secrets: secrets, profile: profile, connect: tapRule.connect), openedAt: now()
         )
         active = entry
         // The dialing side's link opens when its hello is written, before the other phone has ruled on

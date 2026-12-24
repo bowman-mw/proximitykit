@@ -282,7 +282,7 @@ final class NetworkPeerChannel: ProximityPeerChannel {
 /// answers from the same posture its invitation gate has always answered from. Provisional means a
 /// tunnel and nothing more: the peer arrives at the owner as a channel, exactly as a
 /// MultipeerConnectivity peer did, and it becomes a *member* only at the three doors above this
-/// radio — the seat check at the identity introduction, the 25 cm dwell or the QR commit, and the
+/// radio — the seat check at the identity introduction, the connect hold or the QR commit, and the
 /// admission grant. The signature is still required of it, so its key is proven-held before any app
 /// frame, which is more than the retired MC radio ever asked of the same peer. Plan §7.2's "reject before any app frame … non-roster
 /// member" bullet is amended by this, and only by this: a non-roster peer may reach a *tunnel*,

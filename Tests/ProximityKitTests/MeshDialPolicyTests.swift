@@ -140,7 +140,7 @@ struct MeshDialPolicyManagerTests {
         ProximityCoordinator(
             identity: IdentityService(keychainService: "test.mesh.dialpolicy.\(UUID().uuidString)"),
             transport: MockMultipeerTransport(),
-            ranging: MockRangingProvider(),
+            ranging: MockRangingProvider(), tapRule: .packageTest,
             inspector: nil,
             replayCache: ReplayCache(),
             foregroundAnchor: nil,

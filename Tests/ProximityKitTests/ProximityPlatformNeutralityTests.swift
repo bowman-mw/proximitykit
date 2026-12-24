@@ -277,11 +277,11 @@ import Testing
     /// The facts only a host may state, which no `ProximityHost` extension in ProximityKit may default:
     /// the requirements `ProximityHost.swift` says are never defaulted (the namespace, the install
     /// binding, the trust policy, the identity, the routed rows and, since plan steps A0.6.2, A0.6.3 and
-    /// A0.6.6, the fallback name, the ranging provider and the storage root).
+    /// A0.6.6, the fallback name, the ranging provider and the storage root; and since 0.5.0 the tap rule).
     static let hostFacts: Set<String> = [
         "proximityNamespace", "proximityInstallBinding", "makeProximityTrustPolicy", "makeProximityIdentity",
         "meshRoutedTypeEntries", "proximityFallbackDisplayName", "makeProximityRangingProvider",
-        "proximitySupportDirectory"
+        "proximitySupportDirectory", "proximityTapRule"
     ]
 
     /// Every host fact ProximityKit still defaults, exactly: none since plan step A0.6.6, when the
@@ -669,6 +669,10 @@ import Testing
     /// once per connection.
     static let hostRangingArgument = "ranging: store.makeProximityRangingProvider()"
 
+    /// The argument both doors build their coordinator's tap rule with: their host's answer, read once per
+    /// connection.
+    static let hostTapRuleArgument = "tapRule: store.proximityTapRule"
+
     /// The providers no door may name: a door that builds one has made its host's decision for it.
     static let doorProviderNeedles: [Needle] = [
         .identifier("NIRangingSession"), .identifier("NoopRangingProvider"), .identifier("MockRangingProvider")
@@ -677,7 +681,8 @@ import Testing
     /// **W5.** Every channel-ready door in ProximityKit but the pair session's asks its host for each
     /// connection's ranging provider, and the pair session's ranges nobody: each door's brace-matched body (``bracedBody(after:in:)``; comments dropped, literals
     /// emptied) passes ``hostRangingArgument`` exactly once and names none of ``doorProviderNeedles``, the pair door
-    /// passes ``pairRangingArgument`` exactly once and names no provider besides,
+    /// passes ``pairRangingArgument`` exactly once and names no provider besides, both pass
+    /// ``hostTapRuleArgument`` exactly once,
     /// and `NIRangingSession` is named in ProximityKit code only in its own file. Whether a connection
     /// ranges is its host's decision (a host on macOS cannot build NearbyInteraction's types at all, and
     /// one may want no ranging), so a door, or any other ProximityKit file, that builds the
@@ -688,6 +693,8 @@ import Testing
             let code = Self.lexedCode(try PackageRoot.source(door.path))
             let body = try #require(Self.bracedBody(after: door.signature, in: code),
                                     "\(door.path) no longer declares `\(door.signature)`")
+            let rules = body.components(separatedBy: Self.hostTapRuleArgument).count - 1
+            #expect(rules == 1, "\(door.path)'s door passes `\(Self.hostTapRuleArgument)` \(rules) times")
             let isPairDoor = door.path == Self.pairDoor.path
             let argument = isPairDoor ? Self.pairRangingArgument : Self.hostRangingArgument
             let asks = body.components(separatedBy: argument).count - 1

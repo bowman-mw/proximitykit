@@ -19,7 +19,7 @@
 //   the target's own inventory, ProximityKitTests.tsv beside the target's folder under the package
 //        root's `Tests`, is the tree: each suite's file and its declared tests (I1, I2, I4, I7), the
 //        table the package repository's CI test-count floor reads;
-//   and nothing extends `ProximityHost`, whose thirteen requirements `PackageTestHost` states itself.
+//   and nothing extends `ProximityHost`, whose fourteen requirements `PackageTestHost` states itself.
 //
 // In the Fernlet repository, Fernlet's selector wall (`CIGateSelectorBoundaryTests`) holds its own rows
 // of this target to this inventory, and keeps what is Fernlet's: which CI line runs which suite.
@@ -129,7 +129,7 @@ import Testing
 
     /// **`ProximityHost` is extended nowhere.** No package file's lexed code holds an extension of
     /// `ProximityHost` (``hostExtensionPattern``), over every Swift file of the target at the walk's floor,
-    /// the matcher held to its samples and neighbours first. `PackageTestHost` states all thirteen
+    /// the matcher held to its samples and neighbours first. `PackageTestHost` states all fourteen
     /// requirements itself, so no default here can stand in for one a cell never states; a host's own tests
     /// declare their defaults in an extension in their own target.
     @Test func nothingInThePackageTestsExtendsProximityHost() throws {
@@ -144,7 +144,7 @@ import Testing
         for file in files {
             for line in Self.matchLines(Self.hostExtensionPattern, in: SwiftSourceLexer.lex(file.text).code) {
                 found.append("""
-                    \(file.path):\(line) extends `ProximityHost`: PackageTestHost states all thirteen requirements \
+                    \(file.path):\(line) extends `ProximityHost`: PackageTestHost states all fourteen requirements \
                     itself, so no default in the package's tests may stand in for one a cell never states (a host's \
                     own tests declare their defaults in their own target)
                     """)
@@ -2169,8 +2169,10 @@ import Testing
     /// RAISED at the pair radio's asked-for rotation (2026-12-19): 1082 → 1085 for three cells of
     /// `PairNameDisclosureTests`. RAISED at the pair session's key question (2026-12-19): 1085 → 1086 for
     /// `PairIntroductionTests`' tenth.
+    /// RAISED at 0.5.0's host tap rule (2026-12-24): 1086 → 1094 for `MeshDistanceCostTests`' fifth to ninth and one
+    /// cell each of `NearbyRangingSessionTests`, `TapRendezvousLinkTests` and `TapRendezvousStepAuditTests`.
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1086
+    static let measuredDeclaredTests = 1094
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three

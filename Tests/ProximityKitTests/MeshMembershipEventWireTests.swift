@@ -792,7 +792,7 @@ struct MeshMemberRemovalFrameTests {
         ProximityCoordinator(
             identity: IdentityService(keychainService: "test.mesh.removal-frame.\(UUID().uuidString)"),
             transport: MockMultipeerTransport(),
-            ranging: MockRangingProvider(),
+            ranging: MockRangingProvider(), tapRule: .packageTest,
             inspector: nil,
             replayCache: ReplayCache(),
             foregroundAnchor: nil,

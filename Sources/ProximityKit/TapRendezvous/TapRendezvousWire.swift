@@ -42,7 +42,9 @@ public nonisolated struct ProximityTapRendezvousProfile: Hashable, Sendable {
 
 // MARK: - TapRendezvousFormat
 
-/// The frozen shape of the tap rendezvous: field widths, caps and the distances it acts on.
+/// The frozen shape of the tap rendezvous: field widths, caps and the distance
+/// its rings show at. The tap's own distance and hold are the host's (``ProximityTapRule/connect``) and
+/// never cross the wire.
 ///
 /// Every constant is wire format or a bound on untrusted input, never display text. A frame whose
 /// fields miss these widths is refused before anything in it is used.
@@ -79,11 +81,6 @@ nonisolated enum TapRendezvousFormat {
 
     /// Within this distance the rings show ("Someone with Fernlet is close").
     static let closeDistanceMeters = 3.0
-
-    /// The tap: the same 25 cm, one-second, three-reading dwell the friend mesh's commit uses.
-    static let tapDistanceMeters = ProximityCommitDetector.commitDistanceMeters
-    static let tapDwellSeconds = ProximityCommitDetector.commitDwellSeconds
-    static let tapMinimumSamples = 3
 
     /// The longest one ephemeral identity is worn while running: presence's epoch.
     static let rotationInterval: TimeInterval = 900
