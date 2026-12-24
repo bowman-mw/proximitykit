@@ -49,8 +49,8 @@ public nonisolated enum MeshRoutedAckStage: String, CaseIterable, Equatable, Sen
     ///
     /// The ACK RECORD is still what must be durable (plan §3.6): nothing is acknowledged before the
     /// index write recording it returned, so "immediate" is about the CONTENT condition being empty,
-    /// never about skipping the write. Reserved in increment 1 — no control type is registered
-    /// (see ``ProximityNamespace/RoutedTypes/control``).
+    /// never about skipping the write. No row of Fernlet's uses it: its control
+    /// type is one of its namespace's ``ProximityNamespace/RoutedTypes/reserved`` tokens.
     case immediate
     /// Final when this device durably holds the item's complete ciphertext — photos and text.
     ///

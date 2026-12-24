@@ -517,7 +517,8 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         self.settings = store.proximityMesh
         let namespace = store.proximityNamespace
         self.namespace = namespace
-        let hostRoutedTypeRegistry = MeshRoutedTypeRegistry(entries: store.meshRoutedTypeEntries)
+        let hostRoutedTypeRegistry = MeshRoutedTypeRegistry(entries: store.meshRoutedTypeEntries,
+                                                            reserved: namespace.family.vocabulary.routedTypes.reserved)
         self.hostRoutedTypeRegistry = hostRoutedTypeRegistry
         self.routedResidentBlobBound = Int(clamping: hostRoutedTypeRegistry.maxItemByteCount)
         self.transport = transport ?? NetworkMeshSession(namespace: namespace)

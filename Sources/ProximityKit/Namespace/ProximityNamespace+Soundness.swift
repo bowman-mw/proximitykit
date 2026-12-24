@@ -4,7 +4,7 @@
 // The rules a namespace is judged by: alone, once, when it is built (`soundness`), and against
 // another app's namespace (`familyCollisions(with:)`, `installationCollisions(with:)`). Every loop runs
 // over the namespace's fixed shape — at most 39 protocol labels, three radios, three keychain
-// services, four storage names, forty-six vocabulary fields — or over one value whose length a guard
+// services, four storage names, forty-two vocabulary fields and the routed types the host listed — or over one value whose length a guard
 // has already bounded, or a string, token list or feature group the host wrote (its declared feature
 // labels are judged beside the protocol's).
 
@@ -278,7 +278,7 @@ nonisolated extension ProximityNamespace {
     /// - Returns: Malformed tokens, then duplicate tokens, then unknown tokens, then malformed summary
     ///   titles, each in declaration order.
     private static func vocabularyViolations(_ vocabulary: Vocabulary) -> [Violation] {
-        // R2: forty-six token fields, a set's or list's members bounded by the tokens the host listed.
+        // R2: forty-two token fields and the routed types, a set's or list's members bounded by the tokens the host listed.
         var violations = vocabulary.tokenFields
             .filter { field in
                 !field.tokens.allSatisfy { isWellFormedToken($0, maximumBytes: field.maximumBytes) }
@@ -294,7 +294,7 @@ nonisolated extension ProximityNamespace {
     }
 
     /// Tokens repeated within a group: the three session payload tokens, the capability tokens, the
-    /// four record kinds, the four routed types, the thirty mesh messages, and the session and mesh
+    /// four record kinds, the routed types with the reserved ones, the thirty mesh messages, and the session and mesh
     /// messages together, which the coordinator and the mesh manager dispatch on one after the other.
     /// Other groups may share a token, as a record kind may spell the payload token of the message
     /// that carries its record.
@@ -443,7 +443,7 @@ nonisolated extension ProximityNamespace {
     ///
     /// - Parameters:
     ///   - named: Fields and their values, in declaration order (at most thirty, or the capability
-    ///     tokens the host listed).
+    ///     tokens or routed types the host listed).
     ///   - violation: Builds the violation from the earlier and the later field.
     /// - Returns: The violations, in pair order.
     private static func duplicatePairs(
@@ -452,7 +452,7 @@ nonisolated extension ProximityNamespace {
     ) -> [Violation] {
         var violations: [Violation] = []
         // R2: every unordered pair once, over at most thirty values (435 comparisons) or the
-        // capability tokens the host listed.
+        // capability tokens or routed types the host listed.
         for (index, first) in named.enumerated() {
             for second in named.dropFirst(index + 1) where first.value == second.value {
                 violations.append(violation(first.field, second.field))
@@ -615,7 +615,7 @@ nonisolated extension ProximityNamespace.Radios {
 
 nonisolated extension ProximityNamespace.Vocabulary {
 
-    /// The forty-six token fields with their paths from the namespace root, in declaration order:
+    /// The forty-two fixed token fields and each routed type, with their paths from the namespace root, in declaration order:
     /// each with its token or, for a set or list, every member, and the most bytes its group's
     /// receivers accept. A mesh message is a payload token that the mesh also signs as its frame's
     /// summary title, so it takes the shorter of the two bounds; a well-formed token is printable
@@ -647,7 +647,7 @@ nonisolated extension ProximityNamespace.Vocabulary {
         _ named: [(field: String, value: String)],
         maximumBytes: Int
     ) -> [(field: String, tokens: [String], maximumBytes: Int)] {
-        // R2: at most thirty fields.
+        // R2: at most thirty fields, or the routed types the host listed.
         named.map { (field: $0.field, tokens: [$0.value], maximumBytes: maximumBytes) }
     }
 }
@@ -720,14 +720,12 @@ nonisolated extension ProximityNamespace.MembershipRecordKinds {
 
 nonisolated extension ProximityNamespace.RoutedTypes {
 
-    /// The four routed-type tokens with their paths from the namespace root, in declaration order.
+    /// Each listed token, then each reserved one, with its path from the namespace root, `tokens[0]` first.
     var fields: [(field: String, value: String)] {
-        [
-            (field: "family.vocabulary.routedTypes.photo", value: photo),
-            (field: "family.vocabulary.routedTypes.tempMessage", value: tempMessage),
-            (field: "family.vocabulary.routedTypes.heart", value: heart),
-            (field: "family.vocabulary.routedTypes.control", value: control)
-        ]
+        let path = "family.vocabulary.routedTypes."
+        // R2: bounded by the tokens the host listed.
+        return tokens.enumerated().map { (field: path + "tokens[\($0.offset)]", value: $0.element) }
+            + reserved.enumerated().map { (field: path + "reserved[\($0.offset)]", value: $0.element) }
     }
 }
 

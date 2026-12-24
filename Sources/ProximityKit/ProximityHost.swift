@@ -258,8 +258,8 @@ public protocol ProximityHost: AnyObject {
     ///
     /// Read once, by ``MeshNetworkManager``'s initializer, which builds its one routed type registry
     /// from these rows alone. What the engine itself applies to a row is exactly this: at most sixteen
-    /// rows are read, a token's first row wins, and a row is registered only when its relay retention is
-    /// one the engine implements, its cap is at least 1 byte and its cap is at most the wire bound
+    /// rows are read, a token's first row wins, and a row is registered only when its token is
+    /// not one its namespace reserves, its relay retention is one the engine implements, its cap is at least 1 byte and its cap is at most the wire bound
     /// (`MeshRoutedManifestFormat.maxContentByteCount`); any other row is dropped, its token then
     /// refused at every door. The widest accepted row's cap is the one resident bound the engine's
     /// seal, open and projection guard share. Every door that admits, resolves, acknowledges or

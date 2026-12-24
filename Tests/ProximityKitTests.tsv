@@ -159,7 +159,7 @@ RecipeShareTransferTests	RecipeShareTransferTests.swift	2
 ReplayCacheTests	ReplayCacheTests.swift	1
 RoutedShareRefusalCopyTests	RoutedShareRefusalCopyTests.swift	1
 SessionMessageTests	SessionMessageTests.swift	1
-SmallItemTests	SmallItemTests.swift	3
+SmallItemTests	SmallItemTests.swift	4
 TapRendezvousLinkTests	TapRendezvousTests.swift	8
 TapRendezvousRelinkTests	TapRendezvousTests.swift	7
 TapRendezvousRotationTests	TapRendezvousTests.swift	3

@@ -1017,7 +1017,9 @@ import Testing
         (file: "MeshRoutedStoreIsolationTests.swift",
          line: #"#expect(constructionSites == ["MeshNetworkManager.swift"],"#),
         (file: "MeshRoutedStoreIsolationTests.swift",
-         line: #"for name in ["MeshNetworkManager.swift"] {"#)
+         line: #"for name in ["MeshNetworkManager.swift"] {"#),
+        (file: "MeshRoutedStoreIsolationTests.swift",
+         line: #"private static let routedTypeFieldHomes: Set<String> = ["MeshNetworkManager.swift"]"#)
     ]
 
     /// The wall files rule I9 reads as code (ProximityKit plan step A1.1.13): a wall's file holds the
@@ -2184,8 +2186,10 @@ import Testing
     /// MOVED at 0.5.0's files that left for their app (2026-12-24): tests 1106 -> 1105, suites 155 -> 155, for
     /// CrossVersionFixtureTests (33 -> 32).
     /// MOVED at 0.5.0's small items (2026-12-24): tests 1105 -> 1108, suites 155 -> 156, for SmallItemTests (0 -> 3).
+    /// MOVED at 0.5.0's a row under a reserved token (2026-12-24): tests 1108 -> 1109, suites 156 -> 156, for
+    /// SmallItemTests (3 -> 4).
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1108
+    static let measuredDeclaredTests = 1109
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three

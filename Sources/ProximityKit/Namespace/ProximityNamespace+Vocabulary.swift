@@ -220,36 +220,29 @@ nonisolated extension ProximityNamespace {
 
     // MARK: - RoutedTypes
 
-    /// The family's routed type tokens: the three types its hosts' features register rows for, and
-    /// one reserved.
+    /// The routed type tokens the family's mesh carries: one for each kind of item its hosts' features send
+    /// to a mesh, as many or as few as the app has, and none for an app that sends no items.
     ///
     /// A type token is signed into every routed manifest and bound into the routed item seal's
-    /// authenticated data. ProximityKit holds them to its soundness rules and builds nothing from
-    /// them: the routed type registry's rows are the host's (``ProximityHost/meshRoutedTypeEntries``),
-    /// and Fernlet's, FernletSocial's `FernletRoutedTypes`, are built over these tokens. No row is
-    /// registered under the reserved one.
+    /// authenticated data, so its bytes are frozen once a phone has sent one. ProximityKit holds every
+    /// token listed to its soundness rules (1 to 64 bytes of printable ASCII, each listed once) and gives
+    /// none a meaning: the registry's rows are the host's (``ProximityHost/meshRoutedTypeEntries``), and
+    /// Fernlet's, FernletSocial's `FernletRoutedTypes`, are built over the tokens it lists here.
     public nonisolated struct RoutedTypes: Hashable, Sendable {
-        /// A friend photo.
-        public let photo: String
-        /// A session-scoped temporary message.
-        public let tempMessage: String
-        /// A heart, whose manifest's item id is the gift id.
-        public let heart: String
-        /// Reserved: registered for nothing, so no routed item of this type is accepted.
-        public let control: String
+        /// Every token the family's features send items under.
+        public let tokens: [String]
+        /// Tokens the family keeps for later. The mesh registers no row under one, whatever a host
+        /// declares, so no routed item of such a type is sent or accepted.
+        public let reserved: [String]
 
-        /// Names the routed-type tokens.
+        /// Lists the routed-type tokens.
         ///
         /// - Parameters:
-        ///   - photo: The friend photo's token.
-        ///   - tempMessage: The temporary message's token.
-        ///   - heart: The heart's token.
-        ///   - control: The reserved control token.
-        public init(photo: String, tempMessage: String, heart: String, control: String) {
-            self.photo = photo
-            self.tempMessage = tempMessage
-            self.heart = heart
-            self.control = control
+        ///   - tokens: Every token the family's features send items under; it may be empty.
+        ///   - reserved: Tokens no item may be sent or accepted under; it may be empty.
+        public init(tokens: [String], reserved: [String]) {
+            self.tokens = tokens
+            self.reserved = reserved
         }
     }
 

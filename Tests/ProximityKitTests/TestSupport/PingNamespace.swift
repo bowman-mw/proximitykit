@@ -173,9 +173,7 @@ private nonisolated enum ProximityPingLiterals {
         membershipRecordKinds: ProximityNamespace.MembershipRecordKinds(
             admission: "proximityping.member.joined.v1", departure: "proximityping.member.left.v1",
             removal: "proximityping.member.removed.v1", termination: "proximityping.group.ended.v1"),
-        routedTypes: ProximityNamespace.RoutedTypes(
-            photo: "proximityping.routed.photo.v1", tempMessage: "proximityping.routed.note.v1",
-            heart: "proximityping.routed.heart.v1", control: "proximityping.routed.control.v1"),
+        routedTypes: ProximityNamespace.RoutedTypes(tokens: [], reserved: []),
         mesh: mesh
     )
 

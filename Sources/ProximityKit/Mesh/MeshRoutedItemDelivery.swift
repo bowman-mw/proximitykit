@@ -110,8 +110,7 @@ nonisolated enum MeshRoutedItemDelivery {
     /// FernletSocial's `ProximityHeartLedger` dedups on and its `MeshRoutedHeartAck` proves, so a body
     /// carrying another member's gift id would
     /// offer the ledger a judgement about someone else's heart under this origin's signature — the
-    /// enforcement half of ``ProximityNamespace/RoutedTypes/heart``'s frozen `itemID == giftID`
-    /// contract.
+    /// enforcement half of a judged item's frozen rule, that its item id is its body's own id.
     ///
     /// - Parameters:
     ///   - bodyType: The body family to decode — the handler's ``MeshRoutedProjectionHandler/Body``

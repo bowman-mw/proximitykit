@@ -368,6 +368,19 @@ extension MeshRotationPolicy {
 // (`PackageTestHost.routedTypeEntries(_:)`), the shapes and caps Fernlet's rows take, as Fernlet's
 // tests restore them over Fernlet's host rows.
 
+/// The names the suites were written against, over a family that lists a photo, a temporary message and a
+/// heart, in that order, and reserves a control type. A list without one answers the empty token.
+nonisolated extension ProximityNamespace.RoutedTypes {
+    /// The first listed type.
+    var photo: String { tokens.first ?? "" }
+    /// The second listed type.
+    var tempMessage: String { tokens.dropFirst().first ?? "" }
+    /// The third listed type.
+    var heart: String { tokens.dropFirst(2).first ?? "" }
+    /// The first reserved type.
+    var control: String { reserved.first ?? "" }
+}
+
 /// The routed-type tokens the suites were written against, each read off `.packageTest`'s
 /// `family.vocabulary.routedTypes`, never respelled here.
 enum MeshRoutedTypeToken {

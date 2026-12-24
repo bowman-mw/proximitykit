@@ -53,6 +53,10 @@ change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, s
 - **Heart words leave the API**: `MeshRoutedReentryReport.heartsPending` is `smallItemsPending`, and
   `MeshNetworkManager.heartDropBundleProvider` is `prekeyBundleProvider`. The introduction's JSON key
   `heartDropPrekeyBundle` and every audit event and key stay as they were.
+- **The routed types are the app's own list.** `ProximityNamespace.RoutedTypes(tokens:reserved:)` replaces the four
+  fields `photo`, `tempMessage`, `heart` and `control`. The list may be empty; every token on it is held to the same
+  rules, and a violation names it by place (`family.vocabulary.routedTypes.tokens[0]`). A row under a reserved token is
+  now refused by the mesh, not only by custom. An app that keeps its spellings keeps its bytes.
 - `ProximityCommitDetector`'s initializer is `init(hold:)`.
 - **What goes wrong inside a mesh is a reason, not an English sentence.** `MeshNetworkManager.meshProblem`, a
   `MeshSessionProblem`, replaces `meshError`; `clearMeshProblem()` dismisses it. An app that wrote its own sentences into

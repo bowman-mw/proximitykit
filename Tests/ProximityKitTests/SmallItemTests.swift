@@ -25,6 +25,15 @@ struct SmallItemTests {
         #expect(registry.maxItemByteCount == ceiling, "a cut row is registered, not dropped")
     }
 
+    /// A row under a token the namespace reserves is dropped, and widens nothing; the same row is registered
+    /// when nothing is reserved.
+    @Test func aRowUnderAReservedTokenIsDropped() {
+        let entry = row(553, .durableRecipientStorage)
+        let refusing = MeshRoutedTypeRegistry(entries: [entry], reserved: [entry.token])
+        #expect(refusing.entry(for: entry.token) == nil && refusing.maxItemByteCount == 0)
+        #expect(MeshRoutedTypeRegistry(entries: [entry], reserved: ["pktest.other.v1"]).tokens == [entry.token])
+    }
+
     /// Plain bytes come back as they went, an empty body included, over a frozen framing.
     @Test func plainBytesComeBackAsTheyWent() throws {
         let id = try #require(UUID(uuidString: "00000000-0000-4000-8000-000000000001"))

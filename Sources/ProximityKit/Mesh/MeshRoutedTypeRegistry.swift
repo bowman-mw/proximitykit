@@ -312,7 +312,7 @@ public nonisolated struct MeshRoutedTypeEntry: Equatable, Sendable {
 /// builds `MeshRoutedTypeRegistry(entries:)` over its host's ``ProximityHost/meshRoutedTypeEntries``,
 /// spelling the type in full. Shipping code names no other registry member,
 /// reads a routed type off the namespace only where a host's rows are built (FernletSocial's
-/// `FernletRoutedTypes.swift`) and in the namespace's own soundness rules, and branches on no routed
+/// `FernletRoutedTypes.swift`), and branches on no routed
 /// type token anywhere — three source-scan walls in `MeshRoutedStoreIsolationTests` are what keep
 /// that true. A fixture registry is a test-only affordance, reached through the manager's one
 /// `@testable` seam.
@@ -341,17 +341,21 @@ nonisolated struct MeshRoutedTypeRegistry: Equatable, Sendable {
 
     /// Builds a registry from declarations, first row winning for a repeated token.
     ///
-    /// Three registerability predicates, all fail-closed: a dropped row's token answers nil at every
+    /// Four registerability predicates, all fail-closed: a dropped row's token answers nil at every
     /// door, which refuses it rather than admitting it under a policy this build does not implement.
     /// The widest accepted row's cap becomes ``maxItemByteCount``.
     ///
-    /// - Parameter entries: The declarations, at most ``maxEntries``.
-    init(entries: [MeshRoutedTypeEntry]) {
+    /// - Parameters:
+    ///   - entries: The declarations, at most ``maxEntries``.
+    ///   - reserved: The namespace's reserved tokens (``ProximityNamespace/RoutedTypes/reserved``): a row
+    ///     under one is dropped like any other unregisterable row.
+    init(entries: [MeshRoutedTypeEntry], reserved: [String] = []) {
         var resolved: [String: MeshRoutedTypeEntry] = [:]
         // R2: bounded by `maxEntries`. An entry declaring a relay-retention increment 1 does not
-        // implement, or a size cap outside the wire bound, is DROPPED rather than registered.
+        // implement, a reserved token, or a size cap outside the wire bound, is DROPPED rather than registered.
         for entry in entries.prefix(Self.maxEntries)
         where resolved[entry.token] == nil
+            && !reserved.contains(entry.token)
             && entry.relayRetention.isRegisterableInIncrement1
             && entry.maxItemByteCount >= 1
             && entry.maxItemByteCount <= MeshRoutedManifestFormat.maxContentByteCount {
