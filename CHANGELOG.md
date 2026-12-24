@@ -14,7 +14,7 @@ ceremony, through today's QR writer and ceremony on both sides (each JSON payloa
 value the tag wrote, a fresh nonce or signature aside); a format a tag's table marks "no fixture" is
 not held.
 
-## 0.5.0 — unreleased
+## 0.5.0 — 2026-12-24
 
 ProximityKit's own choices about what an app's connections do become the app's, so y moves. **No wire or on-disk
 change to anything 0.4.x has; 0.4.x and 0.5.0 phones meet on every radio.** The hosted session is a new radio of its
@@ -128,7 +128,7 @@ no fixture folder.
 - `ProximityCoordinator.maxTrainerModeInboundBytes`: the size is the policy's.
 - Trainer mode's second, 5 cm gate. It never fired: distance is measured only after the introduction it stood before.
 
-## 0.4.1 — proposed 2026-12-19 (not tagged)
+## 0.4.1 — 2026-12-19
 
 Additions and fixes, so z moves. **No wire or on-disk change; 0.4.0 and 0.4.1 phones meet on every radio.**
 It writes no new format, so it adds no fixture folder. The one public signature that grows,
