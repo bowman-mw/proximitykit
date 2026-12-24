@@ -17,13 +17,21 @@ What a leg is: a command line (backslash continuations joined, shell comments sk
 after any leading VAR=value assignments. `xcodebuild -version` and the like are not legs.
 
 Checks:
-    CI-SHAPE   The workflow reads: one `steps:` list whose items carry `name`/`uses`, `if` and
+    CI-JOBS    The workflow has exactly the jobs in JOBS: MAIN_JOB, the required one, and CONNECTION_JOB,
+               which runs the suites that open real connections (CONNECTION_SUITES in
+               Scripts/test-count-floor.py) and is not required. Neither carries a job-level `if:` or
+               `continue-on-error`. Every check below but CI-LEG's list and CI-WALLS holds in both.
+    CI-SPLIT   Every test leg of MAIN_JOB leaves out exactly those suites, by name (`--skip`, or
+               `-skip-testing:`), and every test leg of CONNECTION_JOB runs exactly those (`--filter`,
+               or `-only-testing:`). No leg selects tests in any other way.
+    CI-SHAPE   The workflow reads: one `steps:` list a job, whose items carry `name`/`uses`, `if` and
                `run` keys in the form this file uses (a `run: |` block or a one-line `run:`). A
                build or test command that does not start its line cannot be read as a leg and
                fails here instead of passing unread.
     CI-STRICT  Every SwiftPM leg passes `-Xswiftc -warnings-as-errors`; every xcodebuild leg passes
                XCODEBUILD_OVERRIDES; no leg passes a flag in CONTRARY_FLAGS.
-    CI-LEG     Every leg in REQUIRED_LEGS exists: the Debug and Release builds, both macOS test
+    CI-LEG     CONNECTION_JOB has the three test lanes and no other leg. In MAIN_JOB every leg in
+               REQUIRED_LEGS exists: the Debug and Release builds, both macOS test
                lanes (swift test and xcodebuild test), the iOS Simulator build and its test lane,
                and the example app's builds for macOS and the iOS Simulator (plan step A1.2). The
                package's xcodebuild legs name no `-project` and the example's name EXAMPLE_PROJECT,
@@ -31,11 +39,12 @@ Checks:
                A leg's own status decides its step: nothing follows it on its line but an optional
                `| tee <file>`, and a piped leg sits after `set -o pipefail` in its step.
     CI-GATE    A step holding a test leg runs if TEST_CONDITION, any other leg's step if
-               BUILD_CONDITION, and no step carries `continue-on-error`.
+               BUILD_CONDITION, and no step carries `continue-on-error`. In CONNECTION_JOB every leg's
+               step runs if CONNECTION_CONDITION, so that one lane's failure hides no other lane.
     CI-FLOOR   After each test leg, later in its own step, the test-count floor reads what ran:
                `python3 Scripts/test-count-floor.py swift-test <the leg's tee file>` after swift
                test, and `... xcresult <the leg's -resultBundlePath> --log <its tee file>` after
-               each xcodebuild test.
+               each xcodebuild test; with `--connections` after them in CONNECTION_JOB.
     CI-WALLS   The step named "Walls" runs before every leg, under no `if:`, and names every
                Python script in Scripts/ and `test-count-floor.py declared`, so a wall cannot be
                dropped from CI by leaving it out of the loop.
@@ -43,6 +52,7 @@ Checks:
 Before the import: ci.yml existed from the start, so nothing here is held. On a tree without
 Package.swift the legs are skipped in CI, and this scan holds their text all the same.
 """
+import importlib.util
 import os
 import re
 import shlex
@@ -52,6 +62,10 @@ WORKFLOW = os.path.join(".github", "workflows", "ci.yml")
 SCRIPTS = "Scripts"
 FLOOR = "Scripts/test-count-floor.py"
 WALLS_STEP = "Walls"
+MAIN_JOB = "ci"
+CONNECTION_JOB = "connections"
+JOBS = (MAIN_JOB, CONNECTION_JOB)
+TEST_BUNDLE = "ProximityKitTests"
 
 SWIFTPM_FLAG = ("-Xswiftc", "-warnings-as-errors")
 XCODEBUILD_OVERRIDES = ("SUPPRESS_WARNINGS=NO", "SWIFT_TREAT_WARNINGS_AS_ERRORS=YES",
@@ -61,6 +75,7 @@ CONTRARY_FLAGS = ("-suppress-warnings", "-no-warnings-as-errors", "SUPPRESS_WARN
 XCODEBUILD_ACTIONS = ("build", "test", "build-for-testing", "test-without-building", "analyze", "archive")
 TEST_CONDITION = "steps.describe.outputs.tests == 'true'"
 BUILD_CONDITION = "steps.package.outputs.present == 'true'"
+CONNECTION_CONDITION = "${{ !cancelled() }}"
 IOS_DESTINATION = "$PROXIMITYKIT_DESTINATION"
 IOS_DESTINATION_EXPORT = "PROXIMITYKIT_DESTINATION=platform=iOS Simulator,"
 CONTROL_TOKENS = ("|", "||", "&&", ";", "&", "|&", ";;")
@@ -129,6 +144,22 @@ REQUIRED_LEGS = (
 )
 
 
+# The connection job's legs, by shape: the main job's three test lanes, and nothing else.
+CONNECTION_LEGS = tuple(entry for entry in REQUIRED_LEGS if "test lane" in entry[0])
+
+
+def connection_suites(repo):
+    """CONNECTION_SUITES, read from the floor script, so that the two walls cannot disagree."""
+    spec = importlib.util.spec_from_file_location("test_count_floor", os.path.join(repo, FLOOR))
+    floor = importlib.util.module_from_spec(spec)
+    writes, sys.dont_write_bytecode = sys.dont_write_bytecode, True
+    try:
+        spec.loader.exec_module(floor)
+    finally:
+        sys.dont_write_bytecode = writes
+    return floor.CONNECTION_SUITES
+
+
 def indent_of(line):
     return len(line) - len(line.lstrip(" "))
 
@@ -170,6 +201,30 @@ def read_key(lines, index, content, key_indent, step, findings):
     step["keys"][key] = unquote(value)
     step["lines"][key] = index + 1
     return end
+
+
+def read_jobs(lines, findings):
+    """Each job's lines by its name, every line outside the job blanked, so line numbers stay the file's."""
+    top = [i for i, line in enumerate(lines) if line.rstrip() == "jobs:"]
+    if len(top) != 1:
+        findings.append(f"CI-JOBS {WORKFLOW}: {len(top)} `jobs:` lists")
+        return {}
+    starts = [i for i in range(top[0] + 1, len(lines))
+              if not is_comment_or_blank(lines[i]) and indent_of(lines[i]) <= 2]
+    jobs = {}
+    for start, end in zip(starts, starts[1:] + [len(lines)]):
+        name = lines[start].strip().rstrip(":")
+        if name in jobs:
+            findings.append(f"CI-JOBS {WORKFLOW}:{start + 1}: the job `{name}` is given twice")
+        jobs[name] = [""] * start + lines[start:end] + [""] * (len(lines) - end)
+        for offset in range(start, end):
+            key = lines[offset].strip().split(":")[0]
+            if indent_of(lines[offset]) == 4 and key in ("if", "continue-on-error"):
+                findings.append(f"CI-JOBS {WORKFLOW}:{offset + 1}: the job `{name}` carries `{key}`; it runs on "
+                                f"every event, and its own result is what shows")
+    if sorted(jobs) != sorted(JOBS):
+        findings.append(f"CI-JOBS {WORKFLOW}: the jobs are {', '.join(jobs)}, not {', '.join(JOBS)}")
+    return jobs
 
 
 def read_steps(lines, findings):
@@ -296,7 +351,30 @@ def check_flags(leg, findings):
                         f"errors")
 
 
-def check_floor(leg, lines_of_step, findings):
+def selection_of(leg):
+    """How this leg selects tests, as (flag, value) pairs."""
+    out, tokens = [], leg["tokens"]
+    for index, token in enumerate(tokens):
+        name, separator, value = token.partition("=" if leg["tool"] == "swift" else ":")
+        if name in ("--skip", "--filter", "--specifier", "-s", "-skip-testing", "-only-testing", "-testPlan",
+                    "-only-test-configuration", "-skip-test-configuration", "-xctestrun"):
+            out.append((name, value if separator else "".join(tokens[index + 1:index + 2])))
+    return out
+
+
+def check_split(leg, job, suites, findings):
+    """The main job leaves out the connection suites, by name, and the connection job runs only them."""
+    main = job == MAIN_JOB
+    if leg["tool"] == "swift":
+        wanted = [("--skip" if main else "--filter", suite) for suite in suites]
+    else:
+        wanted = [("-skip-testing" if main else "-only-testing", f"{TEST_BUNDLE}/{suite}") for suite in suites]
+    if sorted(selection_of(leg)) != sorted(wanted):
+        findings.append(f"CI-SPLIT {WORKFLOW}:{leg['line']}: `{leg['tool']} {leg['action']}` in the job `{job}` must "
+                        f"select tests by exactly " + ", ".join(" ".join(pair) for pair in wanted))
+
+
+def check_floor(leg, job, lines_of_step, findings):
     """The floor reads what this test leg ran, later in the same step."""
     where = f"CI-FLOOR {WORKFLOW}:{leg['line']}"
     label = f"{leg['tool']} {leg['action']}"
@@ -310,6 +388,8 @@ def check_floor(leg, lines_of_step, findings):
         return
     else:
         expected = ["python3", FLOOR, "xcresult", leg["bundle"], "--log", leg["tee"]]
+    if job == CONNECTION_JOB:
+        expected.append("--connections")
     later = [tokens_of(text) for number, text in lines_of_step if number > leg["line"]]
     if expected not in later:
         findings.append(f"{where}: no `{' '.join(expected)}` after `{label}` in its step; the test-count floor "
@@ -356,7 +436,32 @@ def scan(repo, findings):
         return {}
     with open(path, encoding="utf-8", errors="replace") as f:
         text = f.read()
-    steps = read_steps(text.split("\n"), findings)
+    lines, suites = text.split("\n"), connection_suites(repo)
+    totals = {"steps": 0, "legs": [], "floors": 0, "walls": 0}
+    for job, job_lines in read_jobs(lines, findings).items():
+        steps = read_steps(job_lines, findings)
+        legs, floors = scan_job(job, steps, suites, findings)
+        required = REQUIRED_LEGS if job == MAIN_JOB else CONNECTION_LEGS
+        for label, wanted in required:
+            if not any(wanted(leg) for leg in legs):
+                findings.append(f"CI-LEG {WORKFLOW}: no leg of the job `{job}` is {label}")
+        if job == MAIN_JOB:
+            totals["walls"] = check_walls(steps, legs, repo, findings)
+        elif len(legs) != len(CONNECTION_LEGS):
+            findings.append(f"CI-LEG {WORKFLOW}: the job `{job}` has {len(legs)} legs, not its "
+                            f"{len(CONNECTION_LEGS)} test lanes")
+        totals["steps"] += len(steps)
+        totals["legs"] += legs
+        totals["floors"] += floors
+    named = any(is_ios(leg) and leg["destination"] == IOS_DESTINATION for leg in totals["legs"])
+    if named and IOS_DESTINATION_EXPORT not in text:
+        findings.append(f"CI-LEG {WORKFLOW}: the iOS test leg's {IOS_DESTINATION} is never set to an iOS "
+                        f"Simulator")
+    return totals
+
+
+def scan_job(job, steps, suites, findings):
+    """One job's legs, each held to its flags, gate, split and floor; and how many the floor follows."""
     legs, floors = [], 0
     for index, step in enumerate(steps):
         lines_of_step = logical_lines(step)
@@ -365,28 +470,23 @@ def scan(repo, findings):
             check_flags(leg, findings)
             check_pipefail(leg, lines_of_step, findings)
             if is_test(leg):
+                check_split(leg, job, suites, findings)
                 before = len(findings)
-                check_floor(leg, lines_of_step, findings)
+                check_floor(leg, job, lines_of_step, findings)
                 floors += len(findings) == before
         if "continue-on-error" in step["keys"]:
             findings.append(f"CI-GATE {WORKFLOW}:{step['line']}: `continue-on-error` lets a failing step pass "
                             f"the job")
         if step_legs:
             wanted = TEST_CONDITION if any(is_test(leg) for leg in step_legs) else BUILD_CONDITION
+            if job == CONNECTION_JOB:
+                wanted = CONNECTION_CONDITION
             if step["keys"].get("if") != wanted:
                 findings.append(f"CI-GATE {WORKFLOW}:{step['line']}: the step runs if "
                                 f"`{step['keys'].get('if')}`, "
                                 f"not `{wanted}`")
         legs.extend(step_legs)
-    for label, wanted in REQUIRED_LEGS:
-        if not any(wanted(leg) for leg in legs):
-            findings.append(f"CI-LEG {WORKFLOW}: no leg is {label}")
-    named = any(is_ios(leg) and leg["destination"] == IOS_DESTINATION for leg in legs)
-    if named and IOS_DESTINATION_EXPORT not in text:
-        findings.append(f"CI-LEG {WORKFLOW}: the iOS test leg's {IOS_DESTINATION} is never set to an iOS "
-                        f"Simulator")
-    walls = check_walls(steps, legs, repo, findings)
-    return {"steps": len(steps), "legs": legs, "floors": floors, "walls": walls}
+    return legs, floors
 
 
 def main():

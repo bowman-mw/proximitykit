@@ -41,17 +41,18 @@ extension ProximityNamespace {
         let description: String
     }
 
-    /// Polls `condition` until it holds. The time is long because the package's other suites may hold the
-    /// main actor for many seconds of it; a test whose condition comes true never waits it out.
+    /// Polls `condition` until it holds. Only time in which the main actor was free counts: the package's other
+    /// suites may hold it for many seconds, and one such stretch is one poll here, however long it was.
     ///
-    /// - Throws: ``TimedOut`` naming `what` after `seconds`.
+    /// - Throws: ``TimedOut`` naming `what` after `seconds` of polls.
     static func until(_ what: String, seconds: Double = 120, _ condition: () -> Bool) async throws {
-        let deadline = ContinuousClock.now + .seconds(seconds)
-        // R2: ends at the deadline.
-        while !condition() {
-            guard ContinuousClock.now < deadline else { throw TimedOut(description: "timed out waiting: \(what)") }
-            try await Task.sleep(for: .milliseconds(5))
+        let pause = Duration.milliseconds(5)
+        // R2: bounded by the polls that fit into `seconds`.
+        for _ in 0..<Int(.seconds(seconds) / pause) {
+            guard !condition() else { return }
+            try await Task.sleep(for: pause)
         }
+        guard condition() else { throw TimedOut(description: "timed out waiting: \(what)") }
     }
 
     /// A new folder of this test's own.

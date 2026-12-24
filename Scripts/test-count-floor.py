@@ -14,10 +14,16 @@ Two pins, so that lowering coverage takes an edit to both:
       the test target with its file and its declared tests. The package's own
       PackageTestHygieneTests holds that inventory to the test tree.
 
+Two jobs: the suites in CONNECTION_SUITES open real connections, which GitHub's macOS runners may refuse
+(https://github.com/actions/runner-images/issues/10924), so ci.yml runs them in a job of their own. Every
+inventory row belongs to exactly one job. The main job's floors are MIN_TESTS and MIN_SUITES; the other
+job's are MIN_CONNECTION_TESTS and MIN_CONNECTION_SUITES, read with `--connections`. A suite that runs in
+the wrong job is a violation in both, and neither accepts a skipped test.
+
 Usage:
     Scripts/test-count-floor.py declared
-    Scripts/test-count-floor.py xcresult <bundle.xcresult> [--log <xcodebuild output>]
-    Scripts/test-count-floor.py swift-test <swift test output>
+    Scripts/test-count-floor.py xcresult <bundle.xcresult> [--log <xcodebuild output>] [--connections]
+    Scripts/test-count-floor.py swift-test <swift test output> [--connections]
 Prints one line per violation and a summary to stderr; exits 1 on any violation, 2 on a usage error.
 
 Modes:
@@ -26,8 +32,8 @@ Modes:
                  and the two pins against each other (TF-DECLARED).
     xcresult     Runs after each `xcodebuild test`, on the result bundle it wrote (TF-XCRESULT):
                  the run passed, totalTestCount >= MIN_TESTS, 0 failed, 0 skipped; the suite
-                 census: every inventory suite ran at least one case, no suite ran that the
-                 inventory lacks, and every node of the tree parsed. With --log, the run's console
+                 census: every inventory suite of the job ran at least one case, no other suite
+                 ran, and every node of the tree parsed. With --log, the run's console
                  output holds no restart line: xcodebuild restarts a run after a crash or a timeout
                  and re-runs suites, which inflates totalTestCount past what the floor means.
     swift-test   Runs after `swift test`, on its console output captured through `tee` with
@@ -36,8 +42,8 @@ Modes:
                  N >= MIN_TESTS and M == MIN_SUITES. No such line is a refusal, never a pass.
 
 Checks:
-    TF-LITERALS   ci.yml defines MIN_TESTS and MIN_SUITES once each, as positive integers in an
-                  `env:` block. When the environment carries either (as every CI step's does), it
+    TF-LITERALS   ci.yml defines each of the four literals once, as a positive integer in an
+                  `env:` block. When the environment carries one (as every CI step's does), it
                   equals the literal, so a step cannot lower the floor for itself.
     TF-INVENTORY  The inventory exists and reads: `#` lines are comments; the first other line is
                   exactly INVENTORY_HEADER; every other line has three tab-separated fields; a suite
@@ -46,8 +52,9 @@ Checks:
                   Tests/ProximityKitTests. The format is the hygiene suite's rule I1.
     TF-TREE       Tests/ProximityKitTests holds Swift files. Without this, a deleted test folder
                   would only make `swift package describe` warn, and CI would pass without tests.
-    TF-DECLARED   MIN_TESTS >= the inventory's declared tests (the cells' sum) and
-                  MIN_SUITES == its row count.
+    TF-DECLARED   For each job: its tests literal >= the declared tests of its inventory rows (the
+                  cells' sum), and its suites literal == their number. Every suite in
+                  CONNECTION_SUITES has a row.
     TF-XCRESULT   The result bundle's checks, above.
     TF-SWIFT-TEST The summary line's checks, above.
 
@@ -73,11 +80,15 @@ INVENTORY = os.path.join("Tests", "ProximityKitTests.tsv")
 TEST_FOLDER = os.path.join("Tests", "ProximityKitTests")
 TEST_BUNDLE = "ProximityKitTests"   # the test target, as a result bundle names its bundle
 INVENTORY_HEADER = "suite\tfile\tcells"
-LITERALS = ("MIN_TESTS", "MIN_SUITES")
+MAIN_LITERALS = ("MIN_TESTS", "MIN_SUITES")
+CONNECTION_LITERALS = ("MIN_CONNECTION_TESTS", "MIN_CONNECTION_SUITES")
+LITERALS = MAIN_LITERALS + CONNECTION_LITERALS
+# The suites the connection job runs and the main job leaves out. Scripts/ci-scan.py reads this too.
+CONNECTION_SUITES = ("HostedSessionConnectionTests",)
 RESTART_MARKER = "Restarting after unexpected exit, crash, or test timeout"
 # Swift Testing's summary of a passing run, after its U+2714 check mark.
 SUMMARY_RE = re.compile("^\u2714" r" Test run with (\d+) tests? in (\d+) suites? passed after ")
-LITERAL_RE = re.compile(r"^(\s*)(MIN_TESTS|MIN_SUITES):(.*)$")
+LITERAL_RE = re.compile(r"^(\s*)(MIN_(?:CONNECTION_)?(?:TESTS|SUITES)):(.*)$")
 IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 MAX_TREE_NODES = 1000000   # the census walk's bound: far above any tree this package can write
 
@@ -196,6 +207,11 @@ def read_inventory(repo, findings):
     return rows
 
 
+def share(rows, connections):
+    """The inventory rows of one job: the connection job's when `connections`, else the main job's."""
+    return [row for row in rows if (row[0] in CONNECTION_SUITES) == connections]
+
+
 def swift_files(root):
     found = []
     for dirpath, dirnames, filenames in os.walk(root):
@@ -216,14 +232,23 @@ def declared(repo):
                         f"would build with no tests and CI would pass without running any")
     rows = read_inventory(repo, findings)
     declared_tests = sum(cells for _, _, cells in rows)
-    if literals and rows:
-        if literals["MIN_TESTS"] < declared_tests:
-            findings.append(f"TF-DECLARED {WORKFLOW}: MIN_TESTS is {literals['MIN_TESTS']} but {INVENTORY} "
-                            f"declares {declared_tests} tests; raise the floor with a measurement note in the "
-                            f"same commit as the tests")
-        if literals["MIN_SUITES"] != len(rows):
-            findings.append(f"TF-DECLARED {WORKFLOW}: MIN_SUITES is {literals['MIN_SUITES']} but {INVENTORY} "
-                            f"holds {len(rows)} suites; the two pins move together, never one in passing")
+    for name in CONNECTION_SUITES:
+        if rows and name not in [suite for suite, _, _ in rows]:
+            findings.append(f"TF-DECLARED {INVENTORY}: no row for {name}, which the connection job runs")
+    for connections, names in ((False, MAIN_LITERALS), (True, CONNECTION_LITERALS)):
+        if not (literals and rows):
+            break
+        mine = share(rows, connections)
+        cells = sum(row[2] for row in mine)
+        tests_name, suites_name = names
+        if literals[tests_name] < cells:
+            findings.append(f"TF-DECLARED {WORKFLOW}: {tests_name} is {literals[tests_name]} but {INVENTORY} "
+                            f"declares {cells} tests for that job; raise the floor with a measurement note in "
+                            f"the same commit as the tests")
+        if literals[suites_name] != len(mine):
+            findings.append(f"TF-DECLARED {WORKFLOW}: {suites_name} is {literals[suites_name]} but {INVENTORY} "
+                            f"holds {len(mine)} suites for that job; the two pins move together, never one in "
+                            f"passing")
     return findings, (f"Swift files under {TEST_FOLDER}: {len(tests)}; inventory: {len(rows)} suites declaring "
                       f"{declared_tests} tests; literals: " +
                       ", ".join(f"{k} {v}" for k, v in sorted(literals.items())))
@@ -274,10 +299,11 @@ def suite_census(tree):
     return counts, unparsed
 
 
-def run_xcresult(repo, bundle, log):
+def run_xcresult(repo, bundle, log, connections):
     findings = []
     literals = read_literals(repo, findings)
-    rows = read_inventory(repo, findings)
+    tests_name = (CONNECTION_LITERALS if connections else MAIN_LITERALS)[0]
+    rows = share(read_inventory(repo, findings), connections)
     if not os.path.isdir(bundle):
         return findings + [f"TF-XCRESULT {bundle}: no result bundle there; did the test leg write one?"], ""
     try:
@@ -293,8 +319,8 @@ def run_xcresult(repo, bundle, log):
         findings.append(f"TF-XCRESULT {bundle}: result is {result} with {failed} failed test(s)")
     if skipped:
         findings.append(f"TF-XCRESULT {bundle}: {skipped} test(s) skipped; a skipped test proves nothing")
-    if literals and total < literals["MIN_TESTS"]:
-        findings.append(f"TF-XCRESULT {bundle}: only {total} test(s) ran but MIN_TESTS is {literals['MIN_TESTS']}: "
+    if literals and total < literals[tests_name]:
+        findings.append(f"TF-XCRESULT {bundle}: only {total} test(s) ran but {tests_name} is {literals[tests_name]}: "
                         f"a suite that did not run, a bundle that did not start, or tests deleted; never lower "
                         f"the floor in passing")
     counts, unparsed = suite_census(tree)
@@ -309,8 +335,9 @@ def run_xcresult(repo, bundle, log):
             findings.append(f"TF-XCRESULT {bundle}: inventory suites that ran no test case: " + ", ".join(unrun))
         unlisted = sorted(set(counts) - set(inventory))
         if rows and unlisted:
-            findings.append(f"TF-XCRESULT {bundle}: suites that ran but {INVENTORY} lacks: " + ", ".join(unlisted)
-                            + "; add each one's row in the same commit")
+            findings.append(f"TF-XCRESULT {bundle}: suites that ran but {INVENTORY} lacks for this job: "
+                            + ", ".join(unlisted) + "; add each one's row in the same commit, or run it in its own "
+                            "job")
     if log is not None:
         if not os.path.isfile(log):
             findings.append(f"TF-XCRESULT {log}: the run's console output is missing, so the restart check "
@@ -327,9 +354,10 @@ def run_xcresult(repo, bundle, log):
                       "; literals: " + ", ".join(f"{k} {v}" for k, v in sorted(literals.items())))
 
 
-def run_swift_test(repo, log):
+def run_swift_test(repo, log, connections):
     findings = []
     literals = read_literals(repo, findings)
+    tests_name, suites_name = CONNECTION_LITERALS if connections else MAIN_LITERALS
     if not os.path.isfile(log):
         return findings + [f"TF-SWIFT-TEST {log}: missing; capture swift test's output with `tee` under "
                            f"`set -o pipefail`"], ""
@@ -342,11 +370,11 @@ def run_swift_test(repo, log):
                         f"in M suites passed\"; one passing run prints exactly one")
         return findings, ""
     tests, suites = int(matches[0].group(1)), int(matches[0].group(2))
-    if literals and tests < literals["MIN_TESTS"]:
-        findings.append(f"TF-SWIFT-TEST {log}: {tests} tests ran but MIN_TESTS is {literals['MIN_TESTS']}; never "
+    if literals and tests < literals[tests_name]:
+        findings.append(f"TF-SWIFT-TEST {log}: {tests} tests ran but {tests_name} is {literals[tests_name]}; never "
                         f"lower the floor in passing")
-    if literals and suites != literals["MIN_SUITES"]:
-        findings.append(f"TF-SWIFT-TEST {log}: {suites} suites ran but MIN_SUITES is {literals['MIN_SUITES']}: a "
+    if literals and suites != literals[suites_name]:
+        findings.append(f"TF-SWIFT-TEST {log}: {suites} suites ran but {suites_name} is {literals[suites_name]}: a "
                         f"suite that did not run, or one the inventory and the literal do not hold yet")
     return findings, (f"swift test ran {tests} tests in {suites} suites; literals: " +
                       ", ".join(f"{k} {v}" for k, v in sorted(literals.items())))
@@ -354,7 +382,7 @@ def run_swift_test(repo, log):
 
 def usage(message):
     print(f"test-count-floor.py: {message}\nusage: test-count-floor.py declared | xcresult <bundle> "
-          f"[--log <output>] | swift-test <output>", file=sys.stderr)
+          f"[--log <output>] [--connections] | swift-test <output> [--connections]", file=sys.stderr)
     sys.exit(2)
 
 
@@ -363,12 +391,15 @@ def main(argv):
     if not argv:
         usage("a mode is required")
     mode, args = argv[0], argv[1:]
+    connections = mode != "declared" and args[-1:] == ["--connections"]
+    if connections:
+        args = args[:-1]
     if mode == "declared" and not args:
         findings, note = declared(repo)
     elif mode == "xcresult" and len(args) in (1, 3) and (len(args) == 1 or args[1] == "--log"):
-        findings, note = run_xcresult(repo, args[0], args[2] if len(args) == 3 else None)
+        findings, note = run_xcresult(repo, args[0], args[2] if len(args) == 3 else None, connections)
     elif mode == "swift-test" and len(args) == 1:
-        findings, note = run_swift_test(repo, args[0])
+        findings, note = run_swift_test(repo, args[0], connections)
     else:
         usage(f"unreadable arguments: {' '.join(argv)}")
     for line in findings:

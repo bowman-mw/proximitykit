@@ -280,7 +280,7 @@ import Testing
         /// review holds both (no listed file has either); and a `@Suite` nested in another type is no
         /// top-level suite here, its lines read as a member of the type it is nested in (so a `private`
         /// one passes), while the inventory (I4: every suite declared at column 0 of its row's file) and
-        /// the test-count floor (exactly MIN_SUITES suites in swift test's summary, and no suite the
+        /// the test-count floor (exactly its job's number of suites in swift test's summary, and no suite the
         /// inventory lacks in a result bundle's census) refuse one.
         case suite
         /// The installer: every keychain line sits in the initializer of its `static let keychain`,
@@ -2121,9 +2121,11 @@ import Testing
     /// RAISED for the hosted session (2026-12-24): 158 → 167 for `HostedFilePiecesTests`, `HostedJoinTests`,
     /// `HostedListingTests`, `HostedLockedFileTests`, `HostedPairTransferTests`, `HostedSealTests`, `HostedSessionAttackTests`, `HostedSessionPublicAPITests` and
     /// `HostedSessionRuleTests` (one device lists, one joins, sealed messages and large files).
+    /// RAISED at the connection tests' own suite (2026-12-24): 167 → 168 for `HostedSessionConnectionTests`, six cells
+    /// that moved out of `HostedSessionPublicAPITests` (7 → 1) so that CI can run them in a job of their own.
     /// A suite added, moved out or deleted changes it in the same commit,
     /// argued and measured; a deletion lowers it only with the retirement argued.
-    static let measuredInventoryRows = 167
+    static let measuredInventoryRows = 168
 
     /// The MEASURED sum of the rows' declared tests (rule I7). MEASURED at ProximityKit plan step A1.1.13
     /// (2026-10-14): 173 at A1.1.10 + this suite's 6. RAISED at A1.1.14 (2026-10-14): 179 → 185, for

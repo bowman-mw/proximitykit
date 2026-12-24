@@ -42,9 +42,10 @@ in-memory keychain, exists only under `#if DEBUG`, so `swift test -c release` do
 `swift build -c release` builds the library alone and works. With Xcode, the scheme is
 `ProximityKit`, on a Mac (`-destination 'platform=macOS'`) or on an iOS simulator.
 
-`HostedSessionPublicAPITests` opens a real listener and connects to it on the same machine. With the
+`HostedSessionConnectionTests` opens a real listener and connects to it on the same machine. With the
 Mac's firewall on, macOS asks once for each test runner (`swiftpm-testing-helper`, `xctest`) whether it
-may accept incoming connections; until it is allowed, that suite's six connecting tests fail.
+may accept incoming connections; until it is allowed, that suite's six tests fail. To run the rest
+without them: `swift test --skip HostedSessionConnectionTests`.
 
 The test target is unhosted: no app and no keychain entitlement. Its support folder,
 `Tests/ProximityKitTests/TestSupport`, installs an in-memory keychain store and an audit sink, and gives
@@ -98,6 +99,21 @@ today's decoders on the tag's bytes. So a break fails in this repository's
 CI before a tag exists, rather than first in a host's update to the tag (tags never move). A later
 tag's folder sits beside the older ones, and the older ones keep decoding. The CHANGELOG's table for
 each tag names its formats, and marks those with no fixture.
+
+### Before a release
+
+CI cannot vouch for real connections, so a person does. Before every tag, on the commit to be tagged and
+on a Mac that lets the test runners take incoming connections, all of `swift test` must pass, and with it
+the six tests of `HostedSessionConnectionTests`. They must pass on a simulator too:
+
+```sh
+swift test
+swift test --filter HostedSessionConnectionTests
+xcodebuild test -scheme ProximityKit -destination 'platform=iOS Simulator,name=iPhone 17' \
+  -only-testing:ProximityKitTests/HostedSessionConnectionTests
+```
+
+A release does not go out while one of the six fails, whatever CI says.
 
 ## Example app
 
@@ -163,7 +179,7 @@ and copy it over in the same commit.
 
 The workflow is `.github/workflows/ci.yml`. It runs on every pull request into `main` and every
 push to `main`. It picks the newest Xcode 26 or later on the runner and stops if Swift is older
-than 6.2. Then it runs seven walls and the first half of a test-count floor. Each is a Python
+than 6.2 (`Scripts/select-xcode.sh`). Then it runs seven walls and the first half of a test-count floor. Each is a Python
 script in `Scripts/` that uses only the standard library. You can run one locally with
 `python3 Scripts/<name>.py`. It exits with an error when it finds a violation.
 
@@ -194,8 +210,9 @@ script in `Scripts/` that uses only the standard library. You can run one locall
   because GitHub never reports a rule that matches nothing, and that the walls, the manifest, the
   label registry and the inventory of the tests keep their rules.
 - `ci-scan.py` checks the workflow itself: every build and test command still treats warnings as
-  errors, the Release build, every test run and the example app's two builds are still there, and
-  the test-count floor still reads each test run.
+  errors, the Release build, every test run and the example app's two builds are still there, the
+  test-count floor still reads each test run, and the required job leaves out the connection tests
+  and nothing else.
 - `test-count-floor.py declared` checks the inventory of the package's tests,
   `Tests/ProximityKitTests.tsv`, against the floor in the workflow: at least as many tests as the
   inventory declares, and exactly as many suites. A test inside the package can count the tests it
@@ -216,7 +233,14 @@ setting lives on the build commands, never in `Package.swift`, as in the Fernlet
 - after each test run, checks what ran with `test-count-floor.py`. The summary line of
   `swift test` must report at least the floor's number of tests, in exactly its number of suites.
   Each `xcodebuild test` result bundle must hold at least the floor's number of tests, none failed
-  or skipped, run by every suite in the inventory and by no other.
+  or skipped, run by every suite in the inventory that belongs to the job and by no other.
+
+A second job, `Real connections (not required)`, runs the six tests of `HostedSessionConnectionTests`
+and nothing else, with a floor of its own that accepts no skipped test either. GitHub's macOS runners
+may refuse a test runner the local network, with no way to allow it
+([actions/runner-images#10924](https://github.com/actions/runner-images/issues/10924)), so its red
+result shows without holding up a merge. The first job leaves out those six by name and is the one to
+require in branch protection.
 
 Other walls are suites in the package's own tests, so they run on every test lane: the namespace
 wall, the platform wall (which also keeps CloudKit out), the keychain door's wall, the tests' own

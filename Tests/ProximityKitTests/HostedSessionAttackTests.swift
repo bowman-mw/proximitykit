@@ -499,10 +499,15 @@ import Testing
         try guest?.startBrowsing()
         try await HostedTestSupport.until("the host is listed") { guest?.listings.isEmpty == false }
         try guest?.dial(try #require(guest?.listings.first), as: "Guest")
-        weak let weakGuest = guest
-        weak let weakHost = host
-        weak let attempt = guest?.attempt
-        weak let door = guest?.attempt?.door
+        // `weak let` needs Swift 6.3, and the package builds with 6.2.
+        weak var weakGuest: ProximityGuestSession?
+        weakGuest = guest
+        weak var weakHost: ProximityHostedSession?
+        weakHost = host
+        weak var attempt: HostedAttempt?
+        attempt = guest?.attempt
+        weak var door: HostedDoor?
+        door = guest?.attempt?.door
         try await Task.sleep(for: .milliseconds(50))
         let cable = try #require(air.cables.first)
         guest?.leave()
@@ -537,7 +542,8 @@ import Testing
         try await HostedTestSupport.until("the host is listed") { !guest.listings.isEmpty }
         try guest.dial(try #require(guest.listings.first), as: "Guest")
         try await HostedTestSupport.until("both are in") { guest.pair.isConnected && host?.pair.link?.hasHeardFrame == true }
-        weak let weakHost = host
+        weak var weakHost: ProximityHostedSession?
+        weakHost = host
         host = nil
         try await HostedTestSupport.until("the host is gone") { weakHost == nil }
         try await HostedTestSupport.until("the guest hears it") { guest.phase == .ended(.hostEnded) }

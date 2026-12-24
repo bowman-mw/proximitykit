@@ -4,7 +4,8 @@
 # I1 its format, I2 its row count, I4 each suite's home, I7 each row's declared tests and their sum. In the package's
 # own repository, CI's test-count floor (Scripts/test-count-floor.py) reads it: the floor is at least the cells' sum
 # and the suite count its rows', and in each xcodebuild lane's result bundle every suite named here runs at least one
-# case and no other suite runs.
+# case and no other suite runs. HostedSessionConnectionTests, whose cells open real connections, runs in a CI job of its
+# own: each job is held to its share of these rows, and `swift test` with no filter runs them all.
 # Columns, tab-separated: suite (the type Swift Testing reports); file (relative to the test target's folder);
 # cells (the suite's @Test attributes, summed over every file of the folder, an extension's included; a
 # parameterized test is one). Rows sorted by suite. A suite added, moved, renamed or deleted edits its row, and the
@@ -24,7 +25,8 @@ HostedLockedFileTests	HostedLockedFileTests.swift	13
 HostedPairTransferTests	HostedSessionRuleTests.swift	9
 HostedSealTests	HostedJoinTests.swift	5
 HostedSessionAttackTests	HostedSessionAttackTests.swift	18
-HostedSessionPublicAPITests	HostedSessionPublicAPITests.swift	7
+HostedSessionConnectionTests	HostedSessionConnectionTests.swift	6
+HostedSessionPublicAPITests	HostedSessionPublicAPITests.swift	1
 HostedSessionRuleTests	HostedSessionRuleTests.swift	19
 IdentityProvisioningReadTests	IdentityProvisioningReadTests.swift	1
 IdentityServiceTests	IdentityServiceTests.swift	16
