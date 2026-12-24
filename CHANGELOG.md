@@ -29,6 +29,8 @@ accepts, so it adds no fixture folder.
   pairing step; everything after it is sealed. The listing is withdrawn once someone is in. After a drop only
   the same guest gets back in, by a secret that lives in memory. A dial follows a listing that is replaced
   under it, and a listener that dies while the app is away is back when the app says it is active again.
+  A host answers at most ten joins that are then broken off, and a guest gives up after ten such dials
+  (`ProximityHostedError.tooManyUnfinishedJoins`), so nobody can try numbers until two match.
 - **Large files over a hosted session,** disk to disk in 1 MiB pieces: the receiving app is asked first, a drop
   carries on from the last whole piece, and a file whose SHA-256 is wrong is deleted.
 - **`ProximityNamespace.Family.hostedSession`,** an optional group, nil by default: a radio and four labels,

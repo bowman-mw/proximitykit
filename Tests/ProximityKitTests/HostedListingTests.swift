@@ -8,7 +8,7 @@ import Foundation
 @testable import ProximityKit
 import Testing
 
-/// A listing says a name and a number, or a mark, and nothing else; a dial stays on the host it was for: five cells.
+/// A listing says a name and a number, or a mark, and nothing else; a dial stays on the host it was for: six cells.
 @Suite struct HostedListingTests {
 
     /// Listings holding exactly the fields the design allows, reading back as themselves.
@@ -54,9 +54,9 @@ import Testing
         #expect(ProximityHostedNumber.given("007").digits() == "007" && ProximityHostedNumber.given("7 ").digits() == nil)
     }
 
-    /// The rule of a listing that goes away: stay while it is there and nothing newer is; follow the one
-    /// that took its place, at once when it appeared after the dial began; wait when there is none, or
-    /// when two fit.
+    /// The rule of a listing that goes away: stay while it is there, whatever else is; then follow the one
+    /// that took its place, the one that appeared after the dial began before any other; wait when there
+    /// is none, or when two fit.
     @Test func aDialFollowsTheListingThatTookItsPlace() {
         func sighting(_ endpoint: String, _ name: String = "Host", number: String = "1") -> HostedSighting {
             HostedSighting(endpointID: endpoint, listing: HostedListing(for: .anyone(name: name, number: number)), interfaces: [])
@@ -69,7 +69,8 @@ import Testing
         }
         #expect(step([dialed, other]) == .stay)
         #expect(step([dialed, older]) == .stay, "it was there when the person picked the other one")
-        #expect(step([dialed, new]) == .follow(new), "a host lists once, so the newer one is where it is now")
+        #expect(step([dialed, new]) == .stay, "anyone can list the same name and number")
+        #expect(step([older, new]) == .follow(new), "the newer one is where the host is now")
         #expect(step([new, other]) == .follow(new))
         #expect(step([older]) == .follow(older), "the only one left that fits")
         #expect(step([]) == .wait)
@@ -77,6 +78,15 @@ import Testing
         #expect(step([new, newer]) == .wait, "two that fit are a question for the person")
         let copy = HostedSighting(endpointID: "copy", listing: dialed.listing, interfaces: [])
         #expect(step([copy]) == .follow(copy) && copy.key != dialed.key, "a copy of the fields is not the listing")
+    }
+
+    /// A browse keeps so many listings and no more, and what is not a listing takes no place of one.
+    @Test func whatIsNotAListingCrowdsNothingOut() {
+        let junk = (0..<HostedSighting.maximum).map { ["v": "9", "sid": "\($0)"] }
+        let real = (0..<HostedSighting.maximum + 5).map { HostedListing(for: .anyone(name: "Host \($0)", number: "1")).fields }
+        let kept = HostedSighting.readable(junk + real) { $0 }
+        #expect(kept.map(\.entry) == Array(real.prefix(HostedSighting.maximum)))
+        #expect(kept.allSatisfy { $0.listing.fields == $0.entry })
     }
 
     /// A hosted session's labels and radio are judged with all the others, and a family without one has no

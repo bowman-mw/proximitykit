@@ -27,6 +27,10 @@ final class HostedAttempt {
     var limit: Task<Void, Never>?
     /// Serves the connection's streams, and so keeps it alive, until the link takes it over.
     var serving: Task<Void, Never>?
+    /// The connection; nil once the dial is given up.
+    var connection: (any HostedConnection)?
+    /// Where the host's streams wait for the join.
+    let door = HostedDoor()
 
     /// A dial about to begin.
     init(pursuit: HostedPursuit, follows: Int) {
@@ -34,46 +38,20 @@ final class HostedAttempt {
         self.follows = follows
     }
 
-    deinit {
+    isolated deinit {
         exchange?.cancel()
         limit?.cancel()
         serving?.cancel()
+        door.settle(nil)
     }
 
-    /// Gives the dial up.
+    /// Gives the dial up, and with it everything that waits for it.
     func cancel() {
         exchange?.cancel()
         limit?.cancel()
         serving?.cancel()
-    }
-}
-
-// MARK: - HostedDoor
-
-/// Where the host's streams wait until the join is done. The host may open one the moment it lets the
-/// guest in, and a stream that arrives while nobody takes streams is lost, so the guest takes them from
-/// the start and holds them here.
-final class HostedDoor {
-    private var link: HostedLink?
-    private var isSettled = false
-    private var waiting: [CheckedContinuation<HostedLink?, Never>] = []
-
-    /// Lets everyone through to `link`, or sends everyone away. Only the first word counts.
-    func settle(_ link: HostedLink?) {
-        guard !isSettled else { return }
-        isSettled = true
-        self.link = link
-        let waiting = waiting
-        self.waiting = []
-        // R2: bounded by `HostedLink.maximumServedStreams`.
-        for one in waiting { one.resume(returning: link) }
-    }
-
-    /// The link, once there is one; nil when there will be none, or when too many wait.
-    func passed() async -> HostedLink? {
-        guard !isSettled else { return link }
-        guard waiting.count < HostedLink.maximumServedStreams else { return nil }
-        return await withCheckedContinuation { waiting.append($0) }
+        connection = nil
+        door.settle(nil)
     }
 }
 
@@ -83,36 +61,31 @@ extension ProximityGuestSession {
 
     /// Dials `sighting` in place of any dial before it.
     func startAttempt(to sighting: HostedSighting, follows: Int) {
-        guard isUnderWay, let transport else { return }
+        guard isUnderWay, let transport, let hosted = namespace.family.hostedSession else { return }
         attempt?.cancel()
         // R2: bounded by the radio's cap on listings.
         let known = Set(sightings.map(\.key))
         let next = HostedAttempt(pursuit: HostedPursuit(dialed: sighting, knownKeys: known), follows: follows)
         let id = next.id
-        let connection: any HostedConnection
+        attempt = next
         do {
-            connection = try transport.dial(sighting)
+            let connection = try transport.dial(sighting)
+            next.connection = connection
+            connection.watch { [weak self] in self?.connectionClosed($0, attempt: id) }
+            next.serving = Task { [weak self, door = next.door] in
+                await Self.serveStreams(of: connection, past: door)
+                self?.connectionClosed("the connection's streams ended", attempt: id)
+            }
         } catch {
-            attempt = next
             return attemptFailed(id, error: error)
         }
-        connection.watch { [weak self] in self?.connectionClosed($0, attempt: id) }
-        let door = HostedDoor()
-        next.serving = Task { [weak self] in
-            await Self.serveStreams(of: connection, past: door)
-            self?.connectionClosed("the connection's streams ended", attempt: id)
-        }
-        next.exchange = Task { [weak self] in
-            await self?.greet(over: connection, sighting: sighting, attempt: id, door: door)
-            door.settle(nil)
-        }
+        next.exchange = exchange(for: next, with: sighting.listing, labels: hosted)
         if case .returning = phase {
             next.limit = Task { [weak self, timing] in
                 guard await HostedTiming.pause(timing.returnAttempt) else { return }
                 self?.attemptFailed(id, error: HostedJoinError.unexpectedMessage)
             }
         }
-        attempt = next
         ProximityAudit.log("hosted.guest.dialing", context: ["follows": String(follows)])
     }
 
@@ -123,37 +96,51 @@ extension ProximityGuestSession {
         pair.link?.end(.lost(reason))
     }
 
-    /// Joins, or comes back, and hands over the link.
-    private func greet(
-        over connection: any HostedConnection, sighting: HostedSighting, attempt id: UUID, door: HostedDoor
-    ) async {
-        do {
-            let stream = try await connection.openStream()
-            guard let hosted = namespace.family.hostedSession, attempt?.id == id else { return }
-            let isReturn = pair.secret != nil
-            let greeting = HostedGuestGreeting(
-                stream: stream, connection: connection, labels: hosted, limits: pair.limits, timing: timing
-            )
-            let answered: () -> Void = { [weak self] in self?.hostAnswered(id) }
-            let (link, secret) = if let secret = pair.secret {
-                (try await greeting.back(to: sighting.listing, secret: secret, answered: answered), HostedSecret?.none)
-            } else {
-                try await greeting.join(sighting.listing, name: ownName, answered: answered)
+    /// Joins, or comes back, and hands over the link. The task holds neither the session nor the attempt
+    /// nor its connection: a send in it may never return.
+    private func exchange(
+        for attempt: HostedAttempt, with listing: HostedListing, labels: ProximityNamespace.HostedSession
+    ) -> Task<Void, Never> {
+        let id = attempt.id
+        let (secret, name, limits, timing) = (pair.secret, ownName, pair.limits, timing)
+        return Task { [weak self, weak attempt] in
+            do {
+                guard let stream = try await attempt?.connection?.openStream(), attempt != nil else { return }
+                let greeting = HostedGuestGreeting(
+                    stream: stream, connection: { [weak attempt] in attempt?.connection }, labels: labels,
+                    limits: limits, timing: timing
+                )
+                let answered: () -> Void = { [weak self] in self?.hostAnswered(id) }
+                if let secret {
+                    let link = try await greeting.back(to: listing, secret: secret, answered: answered)
+                    self?.greeted(id, link: link, secret: nil)
+                } else {
+                    let (link, new) = try await greeting.join(listing, name: name, answered: answered)
+                    self?.greeted(id, link: link, secret: new)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                self?.attemptFailed(id, error: error)
             }
-            guard let attempt, attempt.id == id else { return }
-            attempt.limit?.cancel()
-            lastJoined = id
-            link.start(servingTask: attempt.serving)
-            attempt.serving = nil
-            joined(over: link, secret: secret, route: ProximityHostedRoute(
-                interfaces: connection.interfaces,
-                secondsToJoin: (ContinuousClock.now - attempt.startedAt) / .seconds(1), isReturn: isReturn
-            ))
-            door.settle(link)
-        } catch {
-            guard !Task.isCancelled else { return }
-            attemptFailed(id, error: error)
         }
+    }
+
+    /// The host let this guest in: the link takes the connection over from the attempt.
+    private func greeted(_ id: UUID, link: HostedLink, secret: HostedSecret?) {
+        guard let attempt, attempt.id == id else { return link.close() }
+        attempt.limit?.cancel()
+        lastJoined = id
+        link.start(servingTask: attempt.serving)
+        attempt.serving = nil
+        let isIn = joined(over: link, secret: secret, route: ProximityHostedRoute(
+            interfaces: link.connection?.interfaces ?? [],
+            secondsToJoin: (ContinuousClock.now - attempt.startedAt) / .seconds(1), isReturn: secret == nil
+        ))
+        guard isIn else {
+            link.close()
+            return attemptFailed(id, error: HostedJoinError.unexpectedMessage)
+        }
+        attempt.door.settle(link)
     }
 
     /// Reads the control stream and serves the streams the host opens, both once the join is done.
@@ -162,7 +149,9 @@ extension ProximityGuestSession {
             group.addTask { await door.passed()?.run() }
             group.addTask {
                 do {
-                    try await connection.serveStreams { await door.passed()?.serve($0) }
+                    try await connection.serveStreams { stream in
+                        await HostedAside.run { await door.passed()?.serve(stream) }
+                    }
                 } catch {
                     guard !Task.isCancelled else { return }
                     ProximityAudit.log("hosted.guest.streamsEnded", context: ["error": "\(error)"])
@@ -211,19 +200,24 @@ extension ProximityGuestSession {
             attempt?.limit?.cancel()
             attempt?.limit = nil
         case .follow(let sighting):
-            // Only the pair's host can make a mark, so a return follows as often as that host lists.
-            guard case .dialing = phase else { return startAttempt(to: sighting, follows: 0) }
+            guard case .dialing = phase else { return moveReturnOn() }
             guard current.follows < HostedPursuit.maximumFollows else { return end(.listingWithdrawn) }
             ProximityAudit.log("hosted.guest.listingReplaced")
             startAttempt(to: sighting, follows: current.follows + 1)
         case .wait:
-            guard case .dialing = phase else {
-                current.cancel()
-                attempt = nil
-                return
-            }
+            guard case .dialing = phase else { return moveReturnOn() }
             waitForReplacement(of: current.id, orEnd: .listingWithdrawn)
         }
+    }
+
+    /// The listing a return was trying has gone: on to the next, at once a few times, then at the pace
+    /// of any other retry, so listings that come and go cannot keep this guest dialing without a pause.
+    private func moveReturnOn() {
+        attempt?.cancel()
+        attempt = nil
+        returnFollows += 1
+        guard returnFollows <= HostedPursuit.maximumFollows else { return seekHostSoon() }
+        seekHost()
     }
 
     /// Gives a listing that went away a moment to be replaced, then ends the dial.
@@ -243,16 +237,20 @@ extension ProximityGuestSession {
         return pair.secret?.recognizes(listing) == true
     }
 
-    /// Dials the host again, once it is listed with a mark this guest recognizes. Several can fit when an
-    /// old listing lingers or someone copies one; each is tried in turn, the latest first.
+    /// Dials the host again, once it is listed with a mark this guest recognizes. Only the pair's host can
+    /// make a mark, but anyone can list a copy of the whole listing, and an old one may linger. So each
+    /// is tried in turn, the one seen first first and a tried one last: a copy costs one try, and however
+    /// many keep coming, the host's own turn comes.
     func seekHost() {
-        guard case .returning = phase, returnsByItself, attempt == nil, let secret = pair.secret else { return }
+        guard case .returning = phase, let secret = pair.secret else { return }
         // R2: bounded by the radio's cap on listings.
         let own = sightings.filter { secret.recognizes($0.listing) }
-        guard !own.isEmpty else { return }
-        if own.allSatisfy({ triedReturns.contains($0.key) }) { triedReturns = [] }
-        guard let next = own.last(where: { !triedReturns.contains($0.key) }) else { return }
-        triedReturns.insert(next.key)
+        returnQueue.removeAll { key in !own.contains { $0.key == key } }
+        returnQueue += own.map(\.key).filter { !returnQueue.contains($0) }
+        guard returnsByItself, attempt == nil, retryTask == nil, let key = returnQueue.first,
+              let next = own.first(where: { $0.key == key }) else { return }
+        returnQueue.removeFirst()
+        returnQueue.append(key)
         startAttempt(to: next, follows: 0)
     }
 }
@@ -263,8 +261,8 @@ extension ProximityGuestSession {
 struct HostedGuestGreeting {
     /// The control stream, the guest's first.
     let stream: any HostedByteStream
-    /// Its connection.
-    let connection: any HostedConnection
+    /// Its connection; nil once the dial is given up.
+    let connection: () -> (any HostedConnection)?
     /// The namespace's hosted-session labels.
     let labels: ProximityNamespace.HostedSession
     /// The app's limits.
@@ -311,6 +309,7 @@ struct HostedGuestGreeting {
         // The one plain answer left: someone else got in while this guest was joining.
         guard bytes != HostedJoinMessage.refused.bytes else { throw HostedJoinError.refused }
         guard try seals.open.open(bytes).kind == .welcome else { throw HostedJoinError.unexpectedMessage }
+        guard let connection = connection() else { throw CancellationError() }
         return HostedLink(
             connection: connection, control: stream, seals: seals, streams: streams, keys: keys,
             isHost: false, messageCeiling: limits.messageBytes, timing: timing

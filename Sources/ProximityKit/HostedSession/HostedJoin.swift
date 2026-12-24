@@ -14,6 +14,8 @@
 // device in the middle could try keys by the million until both of its connections gave one number. With
 // the commitment, whoever answers the guest has fixed its own key before it learns the guest's, and the
 // guest cannot change its key afterwards, so a device in the middle gets one guess in a million a join.
+// It can break a join off and try again, so both sides count the joins that were answered and not
+// finished, and stop at `HostedJoinLimit.maximumUnfinished`.
 //
 // TLS on this radio accepts any certificate, so nothing here leans on it.
 
@@ -246,6 +248,15 @@ nonisolated struct HostedHostJoin: Sendable {
     }
 }
 
+// MARK: - HostedJoinLimit
+
+/// How many guesses at a matching number a device in the middle gets.
+nonisolated enum HostedJoinLimit {
+    /// The most joins one side answers, or gets answered, without one being finished. With ten tries at a
+    /// million numbers, a device in the middle of one dial succeeds about once in 100,000 times.
+    static let maximumUnfinished = 10
+}
+
 // MARK: - HostedSecret
 
 /// The secret two joined devices share, for as long as they are a pair. Memory only: nothing stores it.
@@ -291,6 +302,12 @@ nonisolated struct HostedSecret: Sendable {
 
     /// 32 bytes only these two devices can compute, for the app to sign when it pairs them for good.
     var binding: Data { bytes(for: .binding) }
+
+    /// Whether `other` is this very secret.
+    func isSame(as other: HostedSecret?) -> Bool {
+        guard let other else { return false }
+        return key == other.key
+    }
 
     /// The mark a waiting host lists under `sessionID`, which tells nobody else anything.
     func returnMark(sessionID: String) -> String {

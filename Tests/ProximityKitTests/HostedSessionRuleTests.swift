@@ -113,7 +113,8 @@ import Testing
     }
 
     /// **The first device fault.** The host's listing is replaced while the guest dials the old one, which
-    /// reaches nobody. The guest is in through the new one, with an hour of its app's patience left.
+    /// reaches nobody. The dial stays while the old one is still shown, because a copy looks the same, and
+    /// moves the moment it goes. The guest is in through the new one, with an hour of its app's patience left.
     @Test func aDialFollowsAListingThatIsReplacedUnderIt() async throws {
         let room = HostedFakeRoom()
         room.air.keepsStaleListings = true
@@ -123,6 +124,9 @@ import Testing
         try room.guest.dial(row, as: "Guest")
         #expect(room.guest.phase == .dialing(host: "Host"))
         try room.host.start(displayName: "Host", number: .given("42"))
+        try await HostedTestSupport.until("both are shown") { room.guest.listings.count == 2 }
+        #expect(room.air.cables.count == 1)
+        room.air.forgetStaleListings()
         try await room.bothIn("the guest is in through the replacement")
         #expect(room.air.cables.count == 2 && room.air.cables.first?.isDead == true)
     }
@@ -318,7 +322,7 @@ import Testing
     }
 }
 
-/// Messages and files over a connection that breaks: seven cells.
+/// Messages and files over a connection that breaks: eight cells.
 @Suite @MainActor struct HostedPairTransferTests {
 
     /// Bytes in a file of three pieces and a bit.
@@ -507,6 +511,36 @@ import Testing
             room.guest.leave()
             try await HostedTestSupport.until("the pair is over") { room.host.pair.files.last?.state == .failed(.sessionEnded) }
             #expect(try HostedTestSupport.contents(of: folder).isEmpty, "nothing is left of it")
+        }
+    }
+
+    /// The receiving side cancels in the instant between the file's last move and the word that it is here.
+    /// The cancel stands, on both sides, and the moved file is deleted.
+    @Test func aCancelDuringTheLastMoveStands() async throws {
+        try await Self.joined { room, folder in
+            let source = try HostedTestSupport.makeFile(in: folder, byteCount: Self.fileBytes)
+            let destination = folder.appendingPathComponent("incoming")
+            let receiver = room.guest.pair
+            receiver.onFileOffer = { _ in .accept(ProximityFileDestination(url: destination, protection: nil)) }
+            var wasMoved = false, ends: [ProximityFileTransfer.State] = []
+            receiver.onFileChange = { transfer in
+                if transfer.state.isOver { ends.append(transfer.state) }
+                guard transfer.state == .checking else { return }
+                Task {
+                    // Holds the main actor until the file is moved, so the cancel comes before the word of it.
+                    for _ in 0..<10_000 where !wasMoved {
+                        wasMoved = FileManager.default.fileExists(atPath: destination.path)
+                        if !wasMoved { usleep(1_000) }
+                    }
+                    receiver.cancelFile(transfer.id)
+                }
+            }
+            try room.host.pair.sendFile(at: source, named: "clip")
+            try await HostedTestSupport.until("the sender knows") { room.host.pair.files.last?.state.isOver == true }
+            try await Task.sleep(for: .milliseconds(50))
+            #expect(wasMoved && ends == [.failed(.canceledHere)] && receiver.files.last?.state == .failed(.canceledHere))
+            #expect(room.host.pair.files.last?.state == .failed(.canceledThere))
+            #expect(try HostedTestSupport.contents(of: folder) == [source.lastPathComponent])
         }
     }
 

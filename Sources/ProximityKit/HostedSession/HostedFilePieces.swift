@@ -158,8 +158,8 @@ nonisolated final class HostedPartialFile: Sendable {
     let partialURL: URL
     /// The whole file's size.
     let byteCount: Int
-    /// The latest turn's number and the open file.
-    private let state = Mutex<(turn: Int, handle: FileHandle?)>((turn: 0, handle: nil))
+    /// The latest turn's number, the open file, and whether the whole file is at its destination.
+    private let state = Mutex<(turn: Int, handle: FileHandle?, isMoved: Bool)>((turn: 0, handle: nil, isMoved: false))
 
     /// Makes the empty partial file, refusing a destination that is taken.
     init(for destination: ProximityFileDestination, byteCount: Int) throws {
@@ -176,16 +176,18 @@ nonisolated final class HostedPartialFile: Sendable {
         self.byteCount = byteCount
     }
 
-    /// Takes the file over for a new connection, cut back to its last whole piece.
+    /// Takes the file over for a new connection, cut back to its last whole piece. One that is already at
+    /// its destination needs nothing more.
     func takeTurn() throws -> Turn {
         try state.withLock { state in
+            guard !state.isMoved else { return Turn(number: state.turn, offset: byteCount) }
             do {
                 try state.handle?.close()
                 let handle = try FileHandle(forWritingTo: partialURL)
                 let length = Int(clamping: try handle.seekToEnd())
                 let whole = HostedFilePieces.wholeLength(of: length, byteCount: byteCount)
                 try handle.truncate(atOffset: UInt64(whole))
-                state = (turn: state.turn + 1, handle: handle)
+                state = (turn: state.turn + 1, handle: handle, isMoved: false)
                 return Turn(number: state.turn, offset: whole)
             } catch {
                 throw HostedFileError.notStored
@@ -209,12 +211,14 @@ nonisolated final class HostedPartialFile: Sendable {
     ///
     /// - Returns: Whether the contents were right.
     func finish(sha256: Data, turn: Turn) async throws -> Bool {
-        try state.withLock { state in
+        let isMoved = try state.withLock { state in
             guard state.turn == turn.number else { throw HostedFileError.overtaken }
             try state.handle?.synchronize()
             try state.handle?.close()
             state.handle = nil
+            return state.isMoved
         }
+        guard !isMoved else { return true }
         let found = try await HostedFilePieces.digest(of: partialURL, byteCount: byteCount)
         return try state.withLock { state in
             guard state.turn == turn.number else { throw HostedFileError.overtaken }
@@ -227,11 +231,13 @@ nonisolated final class HostedPartialFile: Sendable {
             } catch {
                 throw HostedFileError.notStored
             }
+            state.isMoved = true
             return true
         }
     }
 
-    /// Ends every turn and deletes what is here.
+    /// Ends every turn and deletes what is here, the moved file too: this is only called for a file that
+    /// did not end as finished.
     ///
     /// - Returns: Whether nothing is left.
     @discardableResult
@@ -241,8 +247,10 @@ nonisolated final class HostedPartialFile: Sendable {
             do {
                 try state.handle?.close()
                 state.handle = nil
-                guard FileManager.default.fileExists(atPath: partialURL.path) else { return true }
-                try FileManager.default.removeItem(at: partialURL)
+                let left = state.isMoved ? destination.url : partialURL
+                state.isMoved = false
+                guard FileManager.default.fileExists(atPath: left.path) else { return true }
+                try FileManager.default.removeItem(at: left)
                 return true
             } catch {
                 ProximityAudit.log("hosted.file.partialLeft", context: ["error": "\(error)"])

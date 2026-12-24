@@ -14,9 +14,6 @@ import Network
 /// The radio of one hosted or guest session.
 final class HostedNetworkTransport: HostedTransport {
 
-    /// The most listings one browse keeps.
-    static let maximumSightings = 32
-
     private let serviceType: String
     private let alpn: String
     private let commonName: String
@@ -64,9 +61,8 @@ final class HostedNetworkTransport: HostedTransport {
     /// The listings among `found`, and the endpoints a dial will need. Anything else is dropped unread.
     private func sightings(of found: [Bonjour.Endpoint]) -> [HostedSighting] {
         endpoints = [:]
-        // R2: bounded by `maximumSightings`.
-        return found.prefix(Self.maximumSightings).compactMap { endpoint in
-            guard let listing = HostedListing(fields: endpoint.txtRecord.dictionary) else { return nil }
+        // R2: bounded by `HostedSighting.maximum`.
+        return HostedSighting.readable(found) { $0.txtRecord.dictionary }.map { endpoint, listing in
             endpoints[endpoint.id] = endpoint
             return HostedSighting(
                 endpointID: endpoint.id, listing: listing,

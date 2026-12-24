@@ -104,6 +104,10 @@ public nonisolated enum ProximityHostedError: Error, Equatable, Sendable {
     case busy
     /// The listing is no longer there.
     case listingGone
+    /// Too many joins were answered and then broken off. ProximityKit allows ten, because each one gives a
+    /// device in the middle one more try at a matching number. A host that hits this is off the air until
+    /// its app starts it again; a guest cannot dial until its app stops browsing and starts again.
+    case tooManyUnfinishedJoins
     /// Nobody is connected.
     case notConnected
     /// The message is empty or larger than the limit.

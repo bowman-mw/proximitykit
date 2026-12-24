@@ -70,8 +70,12 @@ public final class ProximityGuestSession {
     @ObservationIgnored var attempt: HostedAttempt?
     /// The dial whose connection is, or was last, the live one.
     @ObservationIgnored var lastJoined: UUID?
-    /// Return listings already tried since the drop.
-    @ObservationIgnored var triedReturns: Set<String> = []
+    /// The keys of the listings a return may try, the next one first.
+    @ObservationIgnored var returnQueue: [String] = []
+    /// How often this return moved on at once because the listing it tried had gone.
+    @ObservationIgnored var returnFollows = 0
+    /// Dials a host answered that were never finished, since the app last started browsing.
+    @ObservationIgnored private var unfinishedJoins = 0
     /// The host's cleaned name, while there is one.
     @ObservationIgnored private(set) var joinedName = ""
     /// The name this device gives a host.
@@ -79,7 +83,7 @@ public final class ProximityGuestSession {
     /// Ends the dial, or the search for the host, when the app's patience is over.
     @ObservationIgnored private var patienceTask: Task<Void, Never>?
     /// The pause before the browse, or the return, is tried again.
-    @ObservationIgnored private var retryTask: Task<Void, Never>?
+    @ObservationIgnored private(set) var retryTask: Task<Void, Never>?
     @ObservationIgnored private var browse: (any HostedRadioRun)?
     @ObservationIgnored private var browsesLeft = HostedRetry.maximum
 
@@ -126,6 +130,7 @@ public final class ProximityGuestSession {
         if transport == nil {
             transport = HostedNetworkTransport(hosted, commonName: namespace.family.radios.tlsCommonName)
         }
+        if !isBrowsing { unfinishedJoins = 0 }
         isBrowsing = true
         browsesLeft = HostedRetry.maximum
         syncBrowse()
@@ -146,7 +151,8 @@ public final class ProximityGuestSession {
     ///   - listing: A row of ``listings``.
     ///   - displayName: This device's name, which the host's app shows. Only that host gets it.
     /// - Throws: ``ProximityHostedError/busy`` while a dial, a connection or a return is on,
-    ///   ``ProximityHostedError/listingGone``, or ``ProximityHostedError/unusableName``.
+    ///   ``ProximityHostedError/listingGone``, ``ProximityHostedError/unusableName``, or
+    ///   ``ProximityHostedError/tooManyUnfinishedJoins`` until the app stops browsing and starts again.
     public func dial(_ listing: ProximityHostedListing, as displayName: String) throws {
         switch phase {
         case .dialing, .connected, .returning: throw ProximityHostedError.busy
@@ -157,6 +163,9 @@ public final class ProximityGuestSession {
         }
         guard let sighting = sightings.first(where: { $0.key == listing.id }) else {
             throw ProximityHostedError.listingGone
+        }
+        guard unfinishedJoins < HostedJoinLimit.maximumUnfinished else {
+            throw ProximityHostedError.tooManyUnfinishedJoins
         }
         ownName = name
         joinedName = listing.name
@@ -197,13 +206,15 @@ public final class ProximityGuestSession {
     }
 
     /// The guest is in.
-    func joined(over link: HostedLink, secret: HostedSecret?, route: ProximityHostedRoute) {
-        guard isUnderWay, link.isOpen else { return }
+    ///
+    /// - Returns: Whether the link is the pair's now.
+    func joined(over link: HostedLink, secret: HostedSecret?, route: ProximityHostedRoute) -> Bool {
+        guard isUnderWay, link.isOpen else { return false }
+        if let secret, !pair.begin(secret: secret, peerName: joinedName) { return false }
         attempt = nil
         patienceTask?.cancel()
         retryTask?.cancel()
         retryTask = nil
-        if let secret { pair.begin(secret: secret, peerName: joinedName) }
         link.onEnd = { [weak self, weak link] end in
             guard let self, pair.link === link else { return }
             linkEnded(end)
@@ -212,6 +223,7 @@ public final class ProximityGuestSession {
         pair.attach(link, route: route)
         syncBrowse()
         ProximityAudit.log("hosted.guest.in", context: ["return": String(route.isReturn)])
+        return true
     }
 
     /// The connection is over: for good after a goodbye, else the host is looked for.
@@ -220,7 +232,8 @@ public final class ProximityGuestSession {
         guard case .lost(let reason) = how else { return end(.hostEnded, goodbye: false) }
         ProximityAudit.log("hosted.guest.dropped", context: ["reason": reason])
         pair.detach()
-        triedReturns = []
+        returnQueue = []
+        returnFollows = 0
         phase = .returning(host: joinedName)
         browsesLeft = HostedRetry.maximum
         wait(patience.return, then: .hostNotFound)
@@ -235,6 +248,8 @@ public final class ProximityGuestSession {
         patienceTask?.cancel()
         retryTask?.cancel()
         retryTask = nil
+        // A device in the middle can work out the number once it has answered, so these are counted.
+        if case .dialing = phase, attempt?.hasAnswer == true { unfinishedJoins += 1 }
         attempt?.cancel()
         attempt = nil
         phase = .ended(how)

@@ -227,7 +227,7 @@ import Testing
     @Test func aCeilingIsCheckedBeforeAFrameIsRead() async throws {
         let cable = FakeHostedCable()
         let near = FakeHostedPipe(), far = FakeHostedPipe()
-        let stream = FakeHostedStream(streamID: 0, cable: cable, outgoing: far, incoming: near)
+        let stream = FakeHostedStream(streamID: 0, side: .host, cable: cable, outgoing: far, incoming: near)
         #expect(near.offer(NetworkMeshWire.header(for: 101) + Data(repeating: 7, count: 101), isLast: false))
         await #expect(throws: MeshTransportError.invalidFrameLength) {
             try await HostedFraming.receive(from: stream, ceiling: 100)

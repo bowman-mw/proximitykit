@@ -27,8 +27,8 @@ final class HostedLink {
     /// The most streams of the other side served at one time.
     static let maximumServedStreams = 16
 
-    /// What the connection runs over.
-    let connection: any HostedConnection
+    /// What the link runs over; nil once it is over, so a send that never returns keeps no connection.
+    private(set) var connection: (any HostedConnection)?
     /// When the other side was last heard from.
     let heard = HostedHeard()
     /// Whether the link is still up.
@@ -135,12 +135,12 @@ final class HostedLink {
         }
     }
 
-    /// Says goodbye behind whatever is already waiting, then lets the connection go. Nothing of this
-    /// link is reported any more.
+    /// Says goodbye behind whatever is already waiting, then lets the connection go. Nothing this link
+    /// still hears is reported: by then the app may have another guest.
     func leave() async {
         guard isOpen, !isLeaving else { return }
         isLeaving = true
-        onEnd = nil
+        silenceCallbacks()
         beatTask?.cancel()
         watchTask?.cancel()
         waiting.append((kind: .goodbye, payload: Data()))
@@ -167,11 +167,20 @@ final class HostedLink {
         guard isOpen else { return }
         isOpen = false
         waiting = []
-        onEnd = nil
+        connection = nil
+        silenceCallbacks()
         pumpTask?.cancel()
         beatTask?.cancel()
         watchTask?.cancel()
         servingTask?.cancel()
+    }
+
+    /// Nothing more goes to the pair.
+    private func silenceCallbacks() {
+        onEnd = nil
+        onMessage = nil
+        onFileStop = nil
+        onStream = nil
     }
 
     // MARK: Control frames
@@ -260,7 +269,7 @@ final class HostedLink {
 
     /// Opens a stream for a file.
     func openStream() async throws -> HostedSealedStream {
-        guard isOpen, !isLeaving else { throw ProximityHostedError.notConnected }
+        guard isOpen, !isLeaving, let connection else { throw ProximityHostedError.notConnected }
         let stream = try await connection.openStream()
         guard isOpen else { throw ProximityHostedError.notConnected }
         return try sealed(stream)

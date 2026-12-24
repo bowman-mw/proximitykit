@@ -84,6 +84,23 @@ nonisolated struct HostedListing: Equatable, Sendable {
 
 /// One listing a browse can see: the listing, where it was seen, and the radio's own name for it.
 nonisolated struct HostedSighting: Equatable, Sendable {
+    /// The most listings one browse keeps.
+    static let maximum = 32
+
+    /// What of `found` is a listing, up to ``maximum``. Anything else is dropped before the count, so it
+    /// cannot crowd a real listing out.
+    static func readable<Entry>(
+        _ found: [Entry], fields: (Entry) -> [String: String]
+    ) -> [(entry: Entry, listing: HostedListing)] {
+        var kept: [(entry: Entry, listing: HostedListing)] = []
+        // R2: bounded by what the browse found; keeps `maximum`.
+        for entry in found where kept.count < maximum {
+            guard let listing = HostedListing(fields: fields(entry)) else { continue }
+            kept.append((entry: entry, listing: listing))
+        }
+        return kept
+    }
+
     /// The radio's name for the endpoint, which a dial hands back to it.
     let endpointID: String
     /// The listing.
@@ -126,7 +143,8 @@ public nonisolated struct ProximityHostedListing: Identifiable, Equatable, Senda
 ///
 /// A host that stops and lists again has a new id, a new name on the network and a new key, so a dial to
 /// the old listing reaches nobody: it hangs until its timeout. This is the rule that keeps a dial on the
-/// host the person picked: at once onto the listing that took the old one's place, else a stop.
+/// host the person picked: at once onto the listing that took the old one's place, else a stop. While the
+/// picked listing is still there the dial stays on it: anyone can list a copy.
 nonisolated struct HostedPursuit: Sendable {
 
     /// What a dial does next.
@@ -152,15 +170,15 @@ nonisolated struct HostedPursuit: Sendable {
     /// - Parameters:
     ///   - sightings: What the browse sees now, most recent last.
     ///   - isSameHost: Whether a listing may take the dialed one's place.
-    /// - Returns: ``Step/follow(_:)`` for a listing that appeared after the dial began, or, once the
-    ///   dialed one is gone, for the only one that fits; two that fit is a question for the person.
+    /// - Returns: ``Step/stay`` while the dialed listing is there. Once it is gone, ``Step/follow(_:)`` for
+    ///   the only fitting one that appeared after the dial began, or else for the only one that fits at
+    ///   all; two that fit is a question for the person.
     func step(seeing sightings: [HostedSighting], isSameHost: (HostedListing) -> Bool) -> Step {
-        let isListed = sightings.contains { $0.key == dialed.key }
+        guard !sightings.contains(where: { $0.key == dialed.key }) else { return .stay }
         // R2: bounded by the radio's cap on listings.
         let candidates = sightings.filter { $0.key != dialed.key && isSameHost($0.listing) }
         let newcomers = candidates.filter { !knownKeys.contains($0.key) }
         if newcomers.count == 1, let newcomer = newcomers.first { return .follow(newcomer) }
-        guard !isListed else { return .stay }
         guard candidates.count == 1, let candidate = candidates.first else { return .wait }
         return .follow(candidate)
     }

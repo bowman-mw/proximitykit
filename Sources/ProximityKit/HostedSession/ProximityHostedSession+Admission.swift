@@ -2,7 +2,8 @@
 // ProximityKit/HostedSession
 //
 // Who gets in: the host's side of the join and of the return, for each connection that arrives. Every
-// step after a wait asks again whether the place is still free, so two guests at once cannot both have it.
+// step after a wait asks again whether the place is still free and still offered to this arrival, so two
+// guests at once cannot both have it, and one that stalls cannot take it over later from another.
 
 import Foundation
 
@@ -40,17 +41,52 @@ nonisolated enum HostedGate {
 /// One connection that arrived, until it is refused or its link ends.
 struct HostedArrival {
     /// When it arrived.
-    let arrivedAt: ContinuousClock.Instant
+    let arrivedAt = ContinuousClock.now
+    /// The id of the listing it came in on. It can only ever be let in through that one.
+    let sessionID: String
+    /// The connection.
+    let connection: any HostedConnection
     /// Serves its streams, and so keeps it alive.
     let serving: Task<Void, Never>
     /// Ends it if it does not finish the join in time.
     let deadline: Task<Void, Never>
+    /// The control stream, once it has said something.
+    var control: (any HostedByteStream)?
+    /// Whether its commitment was answered, from which on it can tell what the number would be.
+    var wasAnswered = false
 
     /// Lets the connection go.
     func cancel() {
         serving.cancel()
         deadline.cancel()
     }
+
+    /// Says no, then lets the connection go. The word may never get out, so nothing waits for it.
+    func refuse(flush: Duration) {
+        guard let control else { return cancel() }
+        let word = Task {
+            do {
+                try await HostedFraming.send(HostedJoinMessage.refused.bytes, on: control, isLast: true)
+            } catch {
+                ProximityAudit.log("hosted.host.refusalNotSent", context: ["error": "\(error)"])
+            }
+        }
+        Task {
+            _ = await HostedTiming.pause(flush)
+            word.cancel()
+            cancel()
+        }
+    }
+}
+
+// MARK: - HostedAdmission
+
+/// What the host does with an arrival's first word.
+enum HostedAdmission {
+    /// Answers its commitment.
+    case join(HostedGreeting, HostedHostJoin)
+    /// Lets it prove that it holds `secret`.
+    case back(HostedGreeting, random: Data, secret: HostedSecret, sessionID: String)
 }
 
 // MARK: - Arrivals
@@ -62,27 +98,39 @@ extension ProximityHostedSession {
 
     /// Takes a connection as an arrival. Nobody is let in here.
     func arrived(_ connection: any HostedConnection) {
-        guard listing != nil, admitted == nil, arrivals.count < Self.maximumArrivals else {
+        guard let listing, admitted == nil else { return }
+        makeRoom()
+        guard arrivals.count < Self.maximumArrivals else {
             ProximityAudit.log("hosted.host.arrivalRefused", context: ["waiting": String(arrivals.count)])
             return
         }
         let id = UUID()
-        let serving = Task { [weak self] in
-            do {
-                try await connection.serveStreams { [weak self] in await self?.serve($0, of: connection, id: id) }
-            } catch {
-                guard !Task.isCancelled else { return }
-                ProximityAudit.log("hosted.host.arrivalEnded", context: ["error": "\(error)"])
-            }
-            self?.connectionEnded(id, reason: "the connection's streams ended")
-        }
         let deadline = Task { [weak self, timing] in
             guard await HostedTiming.pause(timing.joinDeadline), let self, admitted != id else { return }
             ProximityAudit.log("hosted.host.arrivalTimedOut")
-            arrivals.removeValue(forKey: id)?.cancel()
+            drop(id)
         }
-        arrivals[id] = HostedArrival(arrivedAt: .now, serving: serving, deadline: deadline)
+        arrivals[id] = HostedArrival(
+            sessionID: listing.sessionID, connection: connection, serving: serve(connection, id: id), deadline: deadline
+        )
         connection.watch { [weak self] in self?.connectionEnded(id, reason: $0) }
+    }
+
+    /// With every place taken, frees the one held longest by a connection that has not said a word.
+    private func makeRoom() {
+        guard arrivals.count >= Self.maximumArrivals else { return }
+        let silent = arrivals.filter { $0.value.control == nil }
+        guard let oldest = silent.min(by: { $0.value.arrivedAt < $1.value.arrivedAt }) else { return }
+        ProximityAudit.log("hosted.host.silentArrivalEvicted")
+        drop(oldest.key)
+    }
+
+    /// Frees an arrival's place, and counts its join when it was answered and is not finished.
+    func drop(_ id: UUID, isRefused: Bool = false) {
+        guard let arrival = arrivals.removeValue(forKey: id) else { return }
+        if isRefused { arrival.refuse(flush: timing.flush) } else { arrival.cancel() }
+        guard arrival.wasAnswered else { return }
+        joinBrokenOff()
     }
 
     /// A connection is gone: its link ends if it had one, and its place is free.
@@ -91,66 +139,128 @@ extension ProximityHostedSession {
             pair.link?.end(.lost(reason))
             return
         }
-        arrivals.removeValue(forKey: id)?.cancel()
+        drop(id)
     }
 
-    /// One stream of an arrival: its first is the control stream, every later one a file's.
-    private func serve(_ stream: any HostedByteStream, of connection: any HostedConnection, id: UUID) async {
-        guard stream.streamID == HostedGreeting.controlStreamID else {
-            guard admitted == id else { return }
-            await pair.link?.serve(stream)
-            return
-        }
-        do {
-            guard let link = try await greet(stream, of: connection, id: id) else {
-                try await HostedFraming.send(HostedJoinMessage.refused.bytes, on: stream, isLast: true)
-                ProximityAudit.log("hosted.host.guestRefused")
-                _ = await HostedTiming.pause(timing.flush)
-                arrivals.removeValue(forKey: id)?.cancel()
-                return
+    /// Serves an arrival's streams: its first is the control stream, every later one a file's. Holds the
+    /// session only between waits, so an app that lets go of it ends it.
+    private func serve(_ connection: any HostedConnection, id: UUID) -> Task<Void, Never> {
+        Task { [weak self] in
+            do {
+                try await connection.serveStreams { [weak self] stream in
+                    if stream.streamID == HostedGreeting.controlStreamID {
+                        await HostedAside.run { [weak self] in
+                            let session: () -> ProximityHostedSession? = { [weak self] in self }
+                            await Self.greet(stream, id: id, session: session)?.run()
+                        }
+                    } else if self?.admitted == id, let link = self?.pair.link {
+                        await HostedAside.run { await link.serve(stream) }
+                    }
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                ProximityAudit.log("hosted.host.arrivalEnded", context: ["error": "\(error)"])
             }
-            await link.run()
-        } catch {
-            ProximityAudit.log("hosted.host.joinFailed", context: ["error": "\(error)"])
-            connectionEnded(id, reason: "the join failed: \(error)")
+            self?.connectionEnded(id, reason: "the connection's streams ended")
         }
     }
 
     /// Reads who is there and lets them in or not.
     ///
-    /// - Returns: The link of a guest that is in; nil for one to refuse.
-    private func greet(
-        _ stream: any HostedByteStream, of connection: any HostedConnection, id: UUID
-    ) async throws -> HostedLink? {
-        let first = try await HostedFraming.receiveJoinMessage(from: stream)
-        guard admitted == nil, let listing, let hosted = namespace.family.hostedSession else { return nil }
-        let greeting = HostedGreeting(stream: stream, connection: connection, labels: hosted, limits: pair.limits, timing: timing)
-        switch (first, listing.audience, pair.secret) {
-        case (.commit(let commitment), .anyone, nil):
-            let join = HostedHostJoin(through: listing, commitment: commitment, labels: hosted)
-            let (link, secret, name) = try await greeting.join(join)
-            // The listing is withdrawn the moment someone is in, so no listing means no place.
-            guard admitted == nil, self.listing != nil, let arrival = arrivals[id] else { return nil }
-            let guest = ProximityDisplayName.peerDisplayName(name, in: namespace)
-            return try letIn(id, arrival, link: link, secret: secret, guest: guest)
-        case (.returning(let random), .returning, let secret?):
-            let link = try await greeting.returning(random, secret: secret, listing: listing)
-            guard admitted == nil, self.listing != nil, let arrival = arrivals[id] else { return nil }
-            return try letIn(id, arrival, link: link, secret: nil, guest: "")
-        default:
+    /// - Parameter session: The session, for as long as its app keeps it.
+    /// - Returns: The link of a guest that is in.
+    private static func greet(
+        _ stream: any HostedByteStream, id: UUID, session: () -> ProximityHostedSession?
+    ) async -> HostedLink? {
+        do {
+            let first = try await HostedFraming.receiveJoinMessage(from: stream)
+            switch session()?.admission(for: first, on: stream, id: id) {
+            case .join(let greeting, let join)?:
+                let done = try await greeting.join(join)
+                return try session()?.finish(id, link: done.link, secret: done.secret, name: done.name)
+            case .back(let greeting, let random, let secret, let sessionID)?:
+                let link = try await greeting.returning(random, secret: secret, sessionID: sessionID)
+                return try session()?.finish(id, link: link, returningWith: secret)
+            case nil:
+                return nil
+            }
+        } catch {
+            ProximityAudit.log("hosted.host.joinFailed", context: ["error": "\(error)"])
+            session()?.connectionEnded(id, reason: "the join failed: \(error)")
             return nil
         }
     }
 
-    /// Gives the free place to a guest whose join is done, and says so to it.
-    private func letIn(
-        _ id: UUID, _ arrival: HostedArrival, link: HostedLink, secret: HostedSecret?, guest: String
-    ) throws -> HostedLink {
+    /// Whether an arrival may still be let in through the listing it came in on.
+    private func isWelcome(_ id: UUID) -> Bool {
+        guard admitted == nil, let arrival = arrivals[id], let listing else { return false }
+        return arrival.sessionID == listing.sessionID
+    }
+
+    /// What to do with an arrival's first word; nil after refusing it.
+    private func admission(
+        for first: HostedJoinMessage, on stream: any HostedByteStream, id: UUID
+    ) -> HostedAdmission? {
+        arrivals[id]?.control = stream
+        guard isWelcome(id), let listing, let hosted = namespace.family.hostedSession else {
+            refuse(id)
+            return nil
+        }
+        let greeting = HostedGreeting(
+            stream: stream, connection: { [weak self] in self?.arrivals[id]?.connection }, labels: hosted,
+            limits: pair.limits, timing: timing
+        )
+        switch (first, listing.audience, pair.secret) {
+        case (.commit(let commitment), .anyone, nil) where mayAnswerJoin:
+            arrivals[id]?.wasAnswered = true
+            return .join(greeting, HostedHostJoin(through: listing, commitment: commitment, labels: hosted))
+        case (.returning(let random), .returning, let secret?):
+            return .back(greeting, random: random, secret: secret, sessionID: listing.sessionID)
+        default:
+            refuse(id)
+            return nil
+        }
+    }
+
+    private func refuse(_ id: UUID) {
+        ProximityAudit.log("hosted.host.guestRefused")
+        drop(id, isRefused: true)
+    }
+
+    /// Gives the free place to a guest that finished a first join: only through a listing open to anyone,
+    /// and only while there is no pair.
+    private func finish(_ id: UUID, link: HostedLink, secret: HostedSecret, name: String) throws -> HostedLink? {
+        guard isWelcome(id), case .anyone = listing?.audience, pair.secret == nil else {
+            refuse(id)
+            return nil
+        }
+        return try letIn(id, link: link, secret: secret, guest: ProximityDisplayName.peerDisplayName(name, in: namespace))
+    }
+
+    /// Gives the place back to the guest it is kept for: only for the very secret the exchange proved.
+    private func finish(_ id: UUID, link: HostedLink, returningWith secret: HostedSecret) throws -> HostedLink? {
+        guard isWelcome(id), case .returning = listing?.audience, secret.isSame(as: pair.secret) else {
+            refuse(id)
+            return nil
+        }
+        return try letIn(id, link: link, secret: nil, guest: "")
+    }
+
+    /// Lets a guest in, says so to it, and refuses everyone else who is still at the door.
+    private func letIn(_ id: UUID, link: HostedLink, secret: HostedSecret?, guest: String) throws -> HostedLink? {
+        guard let arrival = arrivals[id], link.isOpen else { return nil }
+        if let secret, !pair.begin(secret: secret, peerName: guest) {
+            refuse(id)
+            return nil
+        }
         try link.enqueue(.welcome)
+        arrivals[id]?.wasAnswered = false
         arrival.deadline.cancel()
         link.start(servingTask: arrival.serving)
         let seconds = (ContinuousClock.now - arrival.arrivedAt) / .seconds(1)
-        admit(id, link: link, secret: secret, guest: guest, seconds: seconds)
+        admit(id, link: link, isReturn: secret == nil, seconds: seconds)
+        // R2: bounded by the cap on arrivals.
+        for other in arrivals.keys where other != id { drop(other, isRefused: true) }
         return link
     }
 }
@@ -166,8 +276,8 @@ struct HostedGreeting {
 
     /// The control stream.
     let stream: any HostedByteStream
-    /// Its connection.
-    let connection: any HostedConnection
+    /// Its connection; nil once the arrival is gone.
+    let connection: () -> (any HostedConnection)?
     /// The namespace's hosted-session labels.
     let labels: ProximityNamespace.HostedSession
     /// The app's limits.
@@ -188,10 +298,10 @@ struct HostedGreeting {
     }
 
     /// Answers a returning guest, whose first sealed frame must be under keys only the pair's secret gives.
-    func returning(_ random: Data, secret: HostedSecret, listing: HostedListing) async throws -> HostedLink {
+    func returning(_ random: Data, secret: HostedSecret, sessionID: String) async throws -> HostedLink {
         let own = HostedJoinMessage.randomField()
         try await HostedFraming.send(HostedJoinMessage.returnAnswer(random: own).bytes, on: stream)
-        let keys = secret.returnKeys(sessionID: listing.sessionID, guestRandom: random, hostRandom: own)
+        let keys = secret.returnKeys(sessionID: sessionID, guestRandom: random, hostRandom: own)
         let (link, frame) = try await link(keys: keys)
         guard frame.kind == .back, frame.payload.isEmpty else { throw HostedJoinError.unexpectedMessage }
         return link
@@ -206,6 +316,7 @@ struct HostedGreeting {
             from: stream, ceiling: Self.nameCeiling + HostedSeal.overheadBytes
         )
         let frame = try seals.open.open(bytes)
+        guard let connection = connection() else { throw CancellationError() }
         let link = HostedLink(
             connection: connection, control: stream, seals: seals, streams: streams, keys: keys,
             isHost: true, messageCeiling: limits.messageBytes, timing: timing

@@ -9,7 +9,7 @@ import Foundation
 @testable import ProximityKit
 import Testing
 
-/// A file carries on from whole pieces only, one writer at a time, and nothing a device says becomes a path: five cells.
+/// A file carries on from whole pieces only, one writer at a time, and nothing a device says becomes a path: six cells.
 @Suite struct HostedFilePiecesTests {
 
     /// Runs `body` with a folder that is gone afterwards.
@@ -83,6 +83,23 @@ import Testing
             #expect(throws: HostedFileError.notStored) {
                 try HostedPartialFile(for: ProximityFileDestination(url: nowhere, protection: nil), byteCount: 3)
             }
+        }
+    }
+
+    /// A file that is given up on after it was moved is deleted where it was moved to; one that is finished
+    /// needs nothing more of a later turn.
+    @Test func aMovedFileCanStillBeGivenUp() async throws {
+        try await Self.inFolder { folder in
+            let bytes = Data([1, 2, 3])
+            let destination = ProximityFileDestination(url: folder.appendingPathComponent("clip"), protection: nil)
+            let file = try HostedPartialFile(for: destination, byteCount: bytes.count)
+            let turn = try file.takeTurn()
+            try file.append(bytes, turn: turn)
+            #expect(try await file.finish(sha256: Data(SHA256.hash(data: bytes)), turn: turn))
+            #expect(try file.takeTurn().offset == bytes.count)
+            #expect(try await HostedTestSupport.contents(of: folder) == ["clip"])
+            #expect(file.discard())
+            #expect(try await HostedTestSupport.contents(of: folder).isEmpty)
         }
     }
 

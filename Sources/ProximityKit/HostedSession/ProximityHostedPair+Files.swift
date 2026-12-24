@@ -221,6 +221,8 @@ extension ProximityHostedPair {
         var id: UUID?
         do {
             let frame = try await stream.receive(ceiling: Self.offerCeiling)
+            // An offer that was under way when its guest was let go is not the next guest's.
+            guard self.link === link else { throw HostedFileError.overtaken }
             guard frame.kind == .fileOffer else { throw HostedFileError.unexpected }
             let offer = try JSONDecoder().decode(ProximityFileOffer.self, from: frame.payload)
             id = offer.id
@@ -277,7 +279,10 @@ extension ProximityHostedPair {
         guard incoming[offer.id]?.attempt == attempt else { throw HostedFileError.overtaken }
         change(offer.id) { $0.state = .checking }
         let isRight = try await file.finish(sha256: offer.sha256, turn: turn)
-        guard incoming[offer.id] != nil else { return }
+        // A cancel that came while the file was being moved has won, and has deleted it.
+        guard let now = files.first(where: { $0.id == offer.id })?.state, now == .finished || !now.isOver else {
+            throw HostedFileError.overtaken
+        }
         let state: ProximityFileTransfer.State = isRight ? .finished : .failed(.wrongContent)
         endFile(offer.id, state)
         try await sayOver(state, on: &stream)
@@ -384,8 +389,10 @@ extension ProximityHostedPair {
         }
     }
 
-    /// Ends a file here: its tries, and, unless it arrived whole, what is on disk of it.
+    /// Ends a file here: its tries, and, unless it arrived whole, what is on disk of it. How a file ended
+    /// is final, so the first end wins.
     private func endFile(_ id: UUID, _ state: ProximityFileTransfer.State) {
+        guard files.first(where: { $0.id == id })?.state.isOver == false else { return }
         outgoing[id]?.task?.cancel()
         outgoing[id] = nil
         incoming[id]?.answer.cancel()
@@ -406,9 +413,9 @@ extension ProximityHostedPair {
         onFileChange?(transfer)
     }
 
-    /// Changes a listed transfer and says so.
+    /// Changes a listed transfer that is not over, and says so.
     private func change(_ id: UUID, _ edit: (inout ProximityFileTransfer) -> Void) {
-        guard let index = files.firstIndex(where: { $0.id == id }) else { return }
+        guard let index = files.firstIndex(where: { $0.id == id }), !files[index].state.isOver else { return }
         var transfer = files[index]
         edit(&transfer)
         guard transfer != files[index] else { return }

@@ -33,7 +33,9 @@ public final class ProximityHostedSession {
         case open
         /// One guest is in, by its cleaned name. `isConnected` is false while that guest is away.
         case locked(guest: String, isConnected: Bool)
-        /// The session could not be listed. ``ProximityHostedSession/appBecameActive()`` tries again.
+        /// The session is off the air. After ``ProximityHostedError/radio(_:)``
+        /// ``ProximityHostedSession/appBecameActive()`` tries again; after
+        /// ``ProximityHostedError/tooManyUnfinishedJoins`` only a new start does.
         case failed(ProximityHostedError)
     }
 
@@ -66,6 +68,8 @@ public final class ProximityHostedSession {
     @ObservationIgnored private var listener: (any HostedRadioRun)?
     @ObservationIgnored private var relistTask: Task<Void, Never>?
     @ObservationIgnored private var relistsLeft = HostedRetry.maximum
+    /// Joins that were answered and then broken off since the start. Nothing but a new start resets it.
+    @ObservationIgnored private var unfinishedJoins = 0
 
     /// A session that is not started.
     ///
@@ -97,7 +101,7 @@ public final class ProximityHostedSession {
 
     // MARK: What the app calls
 
-    /// Lists the session and waits for a guest.
+    /// Lists the session and waits for a guest. A session that failed is started afresh.
     ///
     /// - Parameters:
     ///   - displayName: The name to list. Anyone nearby can read it.
@@ -108,7 +112,10 @@ public final class ProximityHostedSession {
     ///   ``ProximityHostedError/radio(_:)`` when the listener cannot start.
     public func start(displayName: String, number: ProximityHostedNumber) throws {
         let hosted = try HostedGate.hostedSession(of: namespace, event: "hosted.host.namespaceRefused")
-        guard phase == .idle else { throw ProximityHostedError.busy }
+        switch phase {
+        case .idle, .failed: break
+        case .open, .locked: throw ProximityHostedError.busy
+        }
         guard let name = HostedListing.listedName(displayName, in: namespace) else {
             throw ProximityHostedError.unusableName
         }
@@ -116,6 +123,8 @@ public final class ProximityHostedSession {
         if transport == nil {
             transport = HostedNetworkTransport(hosted, commonName: namespace.family.radios.tlsCommonName)
         }
+        stop()
+        unfinishedJoins = 0
         self.displayName = name
         self.number = digits
         relistsLeft = HostedRetry.maximum
@@ -245,10 +254,35 @@ extension ProximityHostedSession {
 
     /// Opens the session to anyone, under the same name and number.
     private func openAgain() {
+        guard unfinishedJoins < HostedJoinLimit.maximumUnfinished else { return failForUnfinishedJoins() }
         phase = .open
         relistsLeft = HostedRetry.maximum
         listing = HostedListing(for: .anyone(name: displayName, number: number))
         relist()
+    }
+
+    /// Whether one more join may be answered, those under way counted as if they were broken off.
+    var mayAnswerJoin: Bool {
+        // R2: bounded by the cap on arrivals.
+        let underWay = arrivals.values.filter(\.wasAnswered).count
+        return unfinishedJoins + underWay < HostedJoinLimit.maximumUnfinished
+    }
+
+    /// A join was answered and not finished. A device in the middle can work out the number it would get
+    /// before it finishes, and break off when it is the wrong one, so these are counted, and at the limit
+    /// the session leaves the air. A pair that is in keeps its session; nobody new is let in after it.
+    func joinBrokenOff() {
+        unfinishedJoins += 1
+        guard unfinishedJoins >= HostedJoinLimit.maximumUnfinished, pair.secret == nil, listing != nil else { return }
+        failForUnfinishedJoins()
+    }
+
+    private func failForUnfinishedJoins() {
+        ProximityAudit.log("hosted.host.tooManyUnfinishedJoins")
+        withdraw()
+        phase = .failed(.tooManyUnfinishedJoins)
+        // R2: bounded by the cap on arrivals.
+        for id in arrivals.keys { drop(id, isRefused: true) }
     }
 
     /// Drops everything that is going on, but not the name and the number.
@@ -272,24 +306,21 @@ extension ProximityHostedSession {
     /// - Parameters:
     ///   - id: The arrival.
     ///   - link: Its link.
-    ///   - secret: The new pair's secret; nil for a return to the pair there is.
-    ///   - guest: The guest's name.
+    ///   - isReturn: Whether it came back to the pair there was.
     ///   - seconds: How long the join took.
-    func admit(_ id: UUID, link: HostedLink, secret: HostedSecret?, guest: String, seconds: Double) {
-        guard admitted == nil, arrivals[id] != nil else { return }
+    func admit(_ id: UUID, link: HostedLink, isReturn: Bool, seconds: Double) {
+        guard admitted == nil, arrivals[id] != nil, let name = pair.peerName else { return }
         admitted = id
         withdraw()
-        if let secret { pair.begin(secret: secret, peerName: guest) }
-        let name = pair.peerName ?? guest
         link.onEnd = { [weak self, weak link] end in
             guard let self, let link, admitted == id else { return }
             linkEnded(link, end)
         }
         phase = .locked(guest: name, isConnected: true)
         pair.attach(link, route: ProximityHostedRoute(
-            interfaces: link.connection.interfaces, secondsToJoin: seconds, isReturn: secret == nil
+            interfaces: link.connection?.interfaces ?? [], secondsToJoin: seconds, isReturn: isReturn
         ))
-        ProximityAudit.log("hosted.host.guestIn", context: ["return": String(secret == nil)])
+        ProximityAudit.log("hosted.host.guestIn", context: ["return": String(isReturn)])
     }
 
     /// The guest's connection is over. A goodbye ends the pair. A drop waits for the guest, unless it
@@ -308,6 +339,8 @@ extension ProximityHostedSession {
         let isReturn = pair.route?.isReturn ?? false
         guard link.hasHeardFrame || isReturn, let secret = pair.secret else {
             pair.finish(goodbye: false)
+            // A join whose guest never spoke afterwards was not finished either.
+            unfinishedJoins += 1
             return openAgain()
         }
         pair.detach()

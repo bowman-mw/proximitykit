@@ -323,13 +323,13 @@ jobs:
     # PairNameDisclosureTests (4 -> 7); no new suite. ARITHMETIC CHECK: 1082 + 3 = 1085.
     # RAISED 1085 -> 1086 at the pair session's key question on a Mac, 2026-12-19, for one cell of
     # PairIntroductionTests (9 -> 10); no new suite. ARITHMETIC CHECK: 1085 + 1 = 1086.
-    # RAISED 1086 -> 1135 and 154 -> 161 for the hosted session on a Mac, 2026-12-24, for its seven NEW suites
-    # (HostedFilePiecesTests 5, HostedJoinTests 7, HostedListingTests 5, HostedPairTransferTests 7,
-    # HostedSealTests 5, HostedSessionPublicAPITests 7, HostedSessionRuleTests 13). ARITHMETIC CHECK:
-    # 1086 + 49 = 1135 and 154 + 7 = 161.
+    # RAISED 1086 -> 1151 and 154 -> 162 for the hosted session on a Mac, 2026-12-24, for its eight NEW suites
+    # (HostedFilePiecesTests 6, HostedJoinTests 7, HostedListingTests 6, HostedPairTransferTests 8,
+    # HostedSealTests 5, HostedSessionAttackTests 13, HostedSessionPublicAPITests 7, HostedSessionRuleTests 13).
+    # ARITHMETIC CHECK: 1086 + 65 = 1151 and 154 + 8 = 162.
     env:
-      MIN_TESTS: 1135
-      MIN_SUITES: 161
+      MIN_TESTS: 1151
+      MIN_SUITES: 162
     steps:
       - uses: actions/checkout@v4
 

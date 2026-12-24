@@ -75,6 +75,10 @@ import Synchronization
     private(set) var cables: [FakeHostedCable] = []
     /// Whether a stopped listing stays in the browses until ``forgetStaleListings()``.
     var keepsStaleListings = false
+    /// The listing each dial was for, in order.
+    private(set) var dialed: [String] = []
+    /// Whether every new connection starts with its sends held on both sides.
+    var holdsNewCables = false
     /// Whether every new listener fails to start.
     var refusesListeners = false
 
@@ -105,10 +109,13 @@ import Synchronization
         publish()
     }
 
-    /// Lists `fields` as a stranger would, answering nobody.
+    /// Lists `fields` as a stranger would, answering nobody unless `onConnection` does.
     @discardableResult
-    func plant(_ listing: HostedListing) -> Listing {
-        let planted = Listing(listing, in: self, onConnection: { _ in }, onChange: { _ in })
+    func plant(
+        _ listing: HostedListing,
+        onConnection: @escaping @MainActor @Sendable (any HostedConnection) -> Void = { _ in }
+    ) -> Listing {
+        let planted = Listing(listing, in: self, onConnection: onConnection, onChange: { _ in })
         listings.append(planted)
         publish()
         return planted
@@ -142,6 +149,8 @@ import Synchronization
     func dial(_ endpointID: String) -> any HostedConnection {
         let cable = FakeHostedCable()
         cables.append(cable)
+        dialed.append(endpointID)
+        if holdsNewCables { cable.held = [.guest, .host] }
         if let target = listings.first(where: { $0.endpointID == endpointID }), target.isAlive {
             target.onConnection(cable.hostEnd)
         } else {
@@ -184,6 +193,9 @@ import Synchronization
 /// One connection: two ends, and the streams between them.
 final class FakeHostedCable: Sendable {
 
+    /// The two ends.
+    enum Side: Hashable { case guest, host }
+
     /// What the cable knows.
     private struct State {
         /// Nobody is at the other end, and nothing comes back.
@@ -192,6 +204,8 @@ final class FakeHostedCable: Sendable {
         var isCut = false
         /// One side let go of the connection: what was sent before still arrives, then receives throw.
         var isClosed = false
+        /// The sides whose sends wait, for as long as they are in here, cancelled or not.
+        var held: Set<Side> = []
         /// Bytes vanish in both directions.
         var isQuiet = false
         /// Whether the guest takes streams yet. One the host opens before that is lost, as it is on a real
@@ -213,6 +227,11 @@ final class FakeHostedCable: Sendable {
     }
     /// Whether the cable was cut.
     var isCut: Bool { state.withLock { $0.isCut } }
+    /// The sides whose sends wait.
+    var held: Set<Side> {
+        get { state.withLock { $0.held } }
+        set { state.withLock { $0.held = newValue } }
+    }
     /// Whether a side let go.
     var isClosed: Bool { state.withLock { $0.isClosed } }
     /// Whether bytes vanish.
@@ -246,8 +265,8 @@ final class FakeHostedCable: Sendable {
                 let id = isHost ? state.next.host : state.next.guest
                 if isHost { state.next.host += 4 } else { state.next.guest += 4 }
                 let there = FakeHostedPipe(), back = FakeHostedPipe()
-                let own = FakeHostedStream(streamID: id, cable: cable, outgoing: there, incoming: back)
-                let other = FakeHostedStream(streamID: id, cable: cable, outgoing: back, incoming: there)
+                let own = FakeHostedStream(streamID: id, side: isHost ? .host : .guest, cable: cable, outgoing: there, incoming: back)
+                let other = FakeHostedStream(streamID: id, side: isHost ? .guest : .host, cable: cable, outgoing: back, incoming: there)
                 if !isHost { state.opened.forHost.append(other) } else if state.isGuestServing { state.opened.forGuest.append(other) }
                 return own
             }
@@ -308,6 +327,7 @@ struct FakeHostedStream: HostedByteStream {
     /// Sends that will never return, kept so nobody is told they leaked.
     private static let stuck = Mutex<[CheckedContinuation<Void, Never>]>([])
     let streamID: UInt64
+    let side: FakeHostedCable.Side
     let cable: FakeHostedCable
     let outgoing: FakeHostedPipe
     let incoming: FakeHostedPipe
@@ -316,6 +336,12 @@ struct FakeHostedStream: HostedByteStream {
     static var stuckSends: Int { stuck.withLock { $0.count } }
 
     func send(_ data: Data, isLast: Bool) async throws {
+        // R2: ends when the test lets the side go on. A held send ignores a cancel, as a real one does.
+        while cable.held.contains(side) {
+            await withCheckedContinuation { waiting in
+                DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(2)) { waiting.resume() }
+            }
+        }
         // R2: ends when the task is cancelled, unless the cable is cut under it.
         while !Task.isCancelled || cable.isCut {
             if cable.isCut {

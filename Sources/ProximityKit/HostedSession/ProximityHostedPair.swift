@@ -86,12 +86,15 @@ public final class ProximityHostedPair {
     // MARK: Life, for the sessions
 
     /// Two devices joined.
-    func begin(secret: HostedSecret, peerName: String) {
-        guard self.secret == nil else { return }
+    ///
+    /// - Returns: False when there is a pair already. Then nothing changed, and the caller must not attach.
+    func begin(secret: HostedSecret, peerName: String) -> Bool {
+        guard self.secret == nil else { return false }
         self.secret = secret
         self.peerName = peerName
         checkNumber = secret.checkNumber
         binding = secret.binding
+        return true
     }
 
     /// A connection of this pair is up.
@@ -101,11 +104,18 @@ public final class ProximityHostedPair {
         self.link = link
         self.route = route
         isConnected = true
-        link.onMessage = { [weak self] in self?.received($0) }
-        link.onFileStop = { [weak self] in self?.fileStopArrived($0) }
+        // Each asks whether the link is still the pair's: an older one must never speak for a new guest.
+        link.onMessage = { [weak self, weak link] message in
+            guard let self, let link, self.link === link else { return }
+            received(message)
+        }
+        link.onFileStop = { [weak self, weak link] stop in
+            guard let self, let link, self.link === link else { return }
+            fileStopArrived(stop)
+        }
         link.onStream = { [weak self, weak link] stream in
-            guard let link else { return }
-            await self?.serveFile(on: stream, over: link)
+            guard let self, let link, self.link === link else { return }
+            await serveFile(on: stream, over: link)
         }
         carryFilesOn(over: link)
     }
