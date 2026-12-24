@@ -75,9 +75,9 @@ protocol HostedTransport: AnyObject {
 nonisolated final class HostedHeard: Sendable {
     private let last = Mutex(ContinuousClock.now)
 
-    /// Bytes arrived.
-    func note() {
-        last.withLock { $0 = .now }
+    /// Bytes arrived, now unless a test says when.
+    func note(at instant: ContinuousClock.Instant = .now) {
+        last.withLock { $0 = instant }
     }
 
     /// How long nothing has arrived.

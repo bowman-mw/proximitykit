@@ -190,6 +190,8 @@ final class FakeHostedCable: Sendable {
         var isDead = false
         /// The connection was cut: receives throw, and sends never return.
         var isCut = false
+        /// One side let go of the connection: what was sent before still arrives, then receives throw.
+        var isClosed = false
         /// Bytes vanish in both directions.
         var isQuiet = false
         /// Whether the guest takes streams yet. One the host opens before that is lost, as it is on a real
@@ -211,6 +213,8 @@ final class FakeHostedCable: Sendable {
     }
     /// Whether the cable was cut.
     var isCut: Bool { state.withLock { $0.isCut } }
+    /// Whether a side let go.
+    var isClosed: Bool { state.withLock { $0.isClosed } }
     /// Whether bytes vanish.
     var isQuiet: Bool {
         get { state.withLock { $0.isQuiet } }
@@ -251,6 +255,8 @@ final class FakeHostedCable: Sendable {
 
         func serveStreams(_ handler: @escaping @MainActor @Sendable (any HostedByteStream) async -> Void) async throws {
             if !isHost { cable.state.withLock { $0.isGuestServing = true } }
+            // The task that serves the streams is what holds a connection, so its end closes it.
+            defer { cable.state.withLock { $0.isClosed = true } }
             try await withThrowingTaskGroup(of: Void.self) { group in
                 while !Task.isCancelled {
                     let arrived = cable.state.withLock { state in
@@ -326,6 +332,7 @@ struct FakeHostedStream: HostedByteStream {
         while !Task.isCancelled {
             guard !cable.isCut else { throw CocoaError(.fileReadUnknown) }
             if !cable.isQuiet, let part = incoming.take(limit) { return part }
+            guard !cable.isClosed || cable.isQuiet else { throw CocoaError(.fileReadUnknown) }
             try await Task.sleep(for: .milliseconds(1))
         }
         throw CancellationError()

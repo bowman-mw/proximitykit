@@ -41,10 +41,11 @@ extension ProximityNamespace {
         let description: String
     }
 
-    /// Polls `condition` until it holds.
+    /// Polls `condition` until it holds. The time is long because the package's other suites may hold the
+    /// main actor for many seconds of it; a test whose condition comes true never waits it out.
     ///
     /// - Throws: ``TimedOut`` naming `what` after `seconds`.
-    static func until(_ what: String, seconds: Double = 30, _ condition: () -> Bool) async throws {
+    static func until(_ what: String, seconds: Double = 120, _ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(seconds)
         // R2: ends at the deadline.
         while !condition() {

@@ -21,7 +21,7 @@ import Testing
         let host = ProximityHostedSession(namespace: .hostedTest, limits: HostedSessionPublicAPITests.limits)
         let guest = ProximityGuestSession(
             namespace: .hostedTest, limits: HostedSessionPublicAPITests.limits,
-            patience: ProximityGuestPatience(dial: .seconds(20), return: .seconds(60))
+            patience: ProximityGuestPatience(dial: .seconds(30), return: .seconds(60))
         )
         let name = "Host \(UUID().uuidString.prefix(8))"
 
@@ -35,10 +35,15 @@ import Testing
             try await HostedTestSupport.until("the host is listed") { row != nil }
         }
 
-        /// Dials the host and waits for both sides to be in.
+        /// Dials the host and waits for both sides to be in, or for the dial to end: on a Mac whose firewall
+        /// holds the test runner's incoming connections it ends as `.timedOut`.
         func join() async throws {
             try guest.dial(try #require(row), as: "Guest")
-            try await HostedTestSupport.until("both are in") { guest.pair.isConnected && host.pair.isConnected }
+            try await HostedTestSupport.until("both are in, or the dial is over") {
+                if case .ended = guest.phase { return true }
+                return guest.pair.isConnected && host.pair.isConnected
+            }
+            try #require(guest.phase == .connected(host: name), "is a firewall holding the test runner's connections?")
         }
 
         /// Ends both.
@@ -198,7 +203,7 @@ import Testing
             guest.dropConnection()
         }
         try room.host.pair.sendFile(at: source, named: "clip.mov")
-        try await HostedTestSupport.until("the file is whole on both sides", seconds: 120) {
+        try await HostedTestSupport.until("the file is whole on both sides") {
             room.host.pair.files.last?.state == .finished && guest.pair.files.last?.state == .finished
         }
         let arrived = try #require(guest.pair.files.last)

@@ -42,6 +42,10 @@ in-memory keychain, exists only under `#if DEBUG`, so `swift test -c release` do
 `swift build -c release` builds the library alone and works. With Xcode, the scheme is
 `ProximityKit`, on a Mac (`-destination 'platform=macOS'`) or on an iOS simulator.
 
+`HostedSessionPublicAPITests` opens a real listener and connects to it on the same machine. With the
+Mac's firewall on, macOS asks once for each test runner (`swiftpm-testing-helper`, `xctest`) whether it
+may accept incoming connections; until it is allowed, that suite's six connecting tests fail.
+
 The test target is unhosted: no app and no keychain entitlement. Its support folder,
 `Tests/ProximityKitTests/TestSupport`, installs an in-memory keychain store and an audit sink, and gives
 the tests a namespace of their own, `.packageTest`, a host built from the public API alone, and an

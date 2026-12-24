@@ -12,12 +12,20 @@ import Testing
 /// A host and its guests in one fake room.
 @MainActor final class HostedFakeRoom {
 
-    /// Waits short enough for a test, in the proportions of the real ones.
+    /// Quick beats and retries, and every wait that ends something out of the way: the package's other
+    /// suites may hold the main actor for seconds. A cell about one of those waits shortens that one.
     static let timing = HostedTiming(
-        beat: .milliseconds(20), silence: .milliseconds(400), joinDeadline: .milliseconds(400),
-        replacementGrace: .milliseconds(200), returnAttempt: .milliseconds(400), retryPause: .milliseconds(20),
-        goodbyeWait: .milliseconds(200), flush: .milliseconds(10)
+        beat: .milliseconds(20), silence: .seconds(600), joinDeadline: .seconds(600),
+        replacementGrace: .seconds(600), returnAttempt: .seconds(600), retryPause: .milliseconds(20),
+        goodbyeWait: .seconds(600), flush: .milliseconds(10)
     )
+
+    /// ``timing`` with one wait changed.
+    static func timing(_ edit: (inout HostedTiming) -> Void) -> HostedTiming {
+        var timing = timing
+        edit(&timing)
+        return timing
+    }
     static let limits = ProximityHostedLimits(messageBytes: 1_024, fileBytes: 16 * 1_024 * 1_024)
 
     let air = FakeHostedAir()
@@ -33,11 +41,11 @@ import Testing
 
     /// Another guest in the room, as patient as a person.
     static func guest(
-        in air: FakeHostedAir, timing: HostedTiming = HostedFakeRoom.timing, return: Duration = .seconds(60)
+        in air: FakeHostedAir, timing: HostedTiming = HostedFakeRoom.timing, return: Duration = .seconds(3_600)
     ) -> ProximityGuestSession {
         ProximityGuestSession(
             namespace: .hostedTest, limits: limits,
-            patience: ProximityGuestPatience(dial: .seconds(30), return: `return`), timing: timing, transport: FakeHostedRadio(air)
+            patience: ProximityGuestPatience(dial: .seconds(3_600), return: `return`), timing: timing, transport: FakeHostedRadio(air)
         )
     }
 
@@ -64,7 +72,7 @@ import Testing
     }
 }
 
-/// Who gets in, who gets back in, and what a dead listener or a listing that goes away does: twelve cells.
+/// Who gets in, who gets back in, and what a dead listener or a listing that goes away does: thirteen cells.
 @Suite @MainActor struct HostedSessionRuleTests {
 
     /// The host lists under its number until someone is in, and is then off the air. Its app opens it again
@@ -105,19 +113,17 @@ import Testing
     }
 
     /// **The first device fault.** The host's listing is replaced while the guest dials the old one, which
-    /// reaches nobody. The guest is in through the new one long before its thirty seconds are over.
+    /// reaches nobody. The guest is in through the new one, with an hour of its app's patience left.
     @Test func aDialFollowsAListingThatIsReplacedUnderIt() async throws {
         let room = HostedFakeRoom()
         room.air.keepsStaleListings = true
         let row = try await room.open()
         // The old listing is still shown when the person taps it, and nobody answers there any more.
         room.host.stop()
-        let started = ContinuousClock.now
         try room.guest.dial(row, as: "Guest")
         #expect(room.guest.phase == .dialing(host: "Host"))
         try room.host.start(displayName: "Host", number: .given("42"))
         try await room.bothIn("the guest is in through the replacement")
-        #expect(ContinuousClock.now - started < .seconds(10))
         #expect(room.air.cables.count == 2 && room.air.cables.first?.isDead == true)
     }
 
@@ -135,16 +141,14 @@ import Testing
     }
 
     /// The same fault with nothing in the old listing's place: the dial stops after the short wait, not
-    /// after the app's thirty seconds, and a host of another name or number is left alone.
+    /// after the app's hour, and a host of another name or number is left alone.
     @Test func aDialToAListingThatIsWithdrawnStops() async throws {
-        let room = HostedFakeRoom()
+        let room = HostedFakeRoom(timing: HostedFakeRoom.timing { $0.replacementGrace = .milliseconds(200) })
         let row = try await room.open()
         room.host.stop()
-        let started = ContinuousClock.now
         try room.guest.dial(row, as: "Guest")
         try room.host.start(displayName: "Host", number: .given("43"))
         try await HostedTestSupport.until("the dial stops") { room.guest.phase == .ended(.listingWithdrawn) }
-        #expect(ContinuousClock.now - started < .seconds(10))
         #expect(room.host.phase == .open)
         #expect(throws: ProximityHostedError.listingGone) { try room.guest.dial(row, as: "Guest") }
     }
@@ -242,7 +246,7 @@ import Testing
 
     /// A copy of the waiting host's listing, answered by nobody, holds the guest up for one try, not for good.
     @Test func aCopiedReturnListingDoesNotKeepTheGuestAway() async throws {
-        let room = HostedFakeRoom()
+        let room = HostedFakeRoom(timing: HostedFakeRoom.timing { $0.returnAttempt = .seconds(1) })
         try await room.join()
         room.guest.returnsByItself = false
         room.air.cables.last?.cut()
@@ -252,20 +256,38 @@ import Testing
         try await room.bothIn("the guest is back past \(copy.endpointID)")
     }
 
-    /// Silence ends a connection nobody closed, on both sides, and the guest finds its way back. A
-    /// connection that arrives and says nothing is let go, and holds no place.
-    @Test func silenceIsNoticedAndASilentArrivalHoldsNoPlace() async throws {
+    /// Beats alone keep the other side heard. When they stop, silence ends a connection nobody closed, and
+    /// the guest finds its way back.
+    @Test func silenceIsNoticed() async throws {
+        let idle = HostedFakeRoom()
+        try await idle.join()
+        let link = try #require(idle.host.pair.link)
+        for _ in 0..<3 {
+            try await Task.sleep(for: .milliseconds(100))
+            let before = link.heard.silence
+            try await HostedTestSupport.until("another beat") { link.heard.silence < before }
+        }
+        #expect(idle.host.pair.link === link && idle.host.pair.isConnected)
+
         let room = HostedFakeRoom()
         try await room.join()
-        let started = ContinuousClock.now
-        try await Task.sleep(for: HostedFakeRoom.timing.silence * 2)
-        #expect(room.guest.pair.route?.isReturn == false, "beats alone keep an idle connection up")
         room.air.cables.last?.isQuiet = true
-        try await HostedTestSupport.until("both noticed") { !room.guest.pair.isConnected || !room.host.pair.isConnected }
-        try await room.bothIn("the guest is back")
-        #expect(room.guest.pair.route?.isReturn == true && ContinuousClock.now - started < .seconds(20))
+        let links = [try #require(room.guest.pair.link), try #require(room.host.pair.link)]
+        let longAgo = ContinuousClock.now - HostedFakeRoom.timing.silence - .seconds(1)
+        try await HostedTestSupport.until("both sides noticed") {
+            // Set again each time: a byte that was already through may still be noted.
+            for link in links where link.isOpen { link.heard.note(at: longAgo) }
+            return !links.contains(where: \.isOpen)
+        }
+        try await HostedTestSupport.until("the guest is back") {
+            room.guest.pair.isConnected && room.host.pair.isConnected && room.guest.pair.route?.isReturn == true
+        }
+    }
 
-        room.host.admitAnother()
+    /// Connections that arrive and say nothing are let go, and hold their places no longer than that.
+    @Test func aSilentArrivalHoldsNoPlaceForLong() async throws {
+        let room = HostedFakeRoom(timing: HostedFakeRoom.timing { $0.joinDeadline = .milliseconds(300) })
+        _ = try await room.open()
         let listing = try #require(room.air.live)
         let silent = (0..<ProximityHostedSession.maximumArrivals + 2).map { _ in room.air.dial(listing.endpointID) }
         #expect(silent.count == 6 && room.host.arrivals.count == ProximityHostedSession.maximumArrivals)
