@@ -41,7 +41,7 @@ import Testing
         #expect(other.familyCollisions(with: example).isEmpty, "\(other.familyCollisions(with: example))")
         #expect(example.installationCollisions(with: other).isEmpty)
         #expect(other.installationCollisions(with: example).isEmpty)
-        #expect(example.labelRows.count == 38, "the 40 protocol labels less the legacy pair the example refuses")
+        #expect(example.labelRows.count == 5, "a family with no mesh states five labels, and the example refuses the legacy pair")
     }
 
     /// A ping envelope an example identity signs and seals verifies at another example identity and is
@@ -85,7 +85,7 @@ import Testing
         let others = ProximityNamespace.packageTest.labelRows.map(\.purpose)
             .filter { $0.role != .signature(.absent) }
         var signed = 0
-        // R2: bounded by the example's 37 label rows, each against `.packageTest`'s 39 domain-binding labels.
+        // R2: bounded by the example's five label rows, each against `.packageTest`'s 39 domain-binding labels.
         for row in ProximityNamespace.proximityPing.labelRows
         where row.purpose.role == .signature(.lengthPrefixed) || row.purpose.role == .signature(.rawPrefix) {
             let transcript = row.purpose.prefixBytes + Data("the same bytes".utf8)
@@ -97,7 +97,7 @@ import Testing
             }
             signed += 1
         }
-        #expect(signed == 19, "the 17 canonical and 2 fixed-width signature labels")
+        #expect(signed == 3, "the envelope's label and the two fixed-width ones")
     }
 
     /// The twin this suite compiles is the example's own file, byte for byte, so a label the example

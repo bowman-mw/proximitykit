@@ -69,6 +69,13 @@ change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, s
 
 ### Added
 
+- **A mesh is optional.** An app that runs none states none of it: `ProximityNamespace`'s `Signature`, `KeyDerivation`,
+  `AEAD`, `Purposes`, `Radios` and `Vocabulary` each gain an initializer without the mesh's part. `Family.hasMesh` says
+  which kind it is, and `Radios.mesh`, `Radios.meshHeartbeat` and the vocabulary's `mesh`, `routedTypes` and
+  `membershipRecordKinds` are optional. A mesh is stated whole or not at all (`Violation.incompleteMesh(field:)`). A
+  `MeshNetworkManager` on a namespace without one starts nothing: `meshProblem` is `namespaceHasNoMesh`, and
+  `mesh.namespace.hasNoMesh` is logged. A pair session, a tap rendezvous and presence work as before. The example app's
+  namespace now states five labels where it stated thirty-seven.
 - **Small items are any app's**, a short message or a snippet such as JSON, sent to a mesh and delivered only when the
   app's `MeshRoutedLedgerJudge` accepts it. Its row says how large one may be, at most
   `MeshRoutedTypeEntry.smallItemCeilingBytes` (64 KiB); a larger row is cut to it. `MeshRoutedOpaqueBody` is a ready body

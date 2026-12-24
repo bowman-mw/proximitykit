@@ -274,7 +274,7 @@ struct MeshRoutedStoreIsolationTests {
     ///
     /// The allowlist is **per substring**, not per file, because the spelling needles have different
     /// single-source rules. The tokens are the host's list: no shipping file here picks one off it
-    /// (`vocabulary.routedTypes.tokens`), and the reserved ones are read only where the manager refuses
+    /// (`vocabulary.routedTypes?.tokens`), and the reserved ones are read only where the manager refuses
     /// rows under them. The host's rows are built where the host is. No
     /// ProximityKit or FernletSocial file may spell one: the raw `fernlet.mesh.routed-type.` literal
     /// lives in FernletConnections, which spells Fernlet's, and the old `MeshRoutedTypeToken.`
@@ -323,8 +323,8 @@ struct MeshRoutedStoreIsolationTests {
     private static let routedTokenNeedles: [String: Set<String>] = [
         "MeshRoutedTypeToken.": [],
         "fernlet.mesh.routed-type.": [],
-        "vocabulary.routedTypes.tokens": [],
-        "vocabulary.routedTypes.reserved": routedTypeFieldHomes,
+        "vocabulary.routedTypes?.tokens": [],
+        "vocabulary.routedTypes?.reserved": routedTypeFieldHomes,
         "typeToken ==": [],
         "== manifest.typeToken": [],
         "switch manifest.typeToken": [],
@@ -431,8 +431,8 @@ struct MeshRoutedStoreIsolationTests {
         let registryRead = "MeshRoutedTypeRegistry(entries: store.meshRoutedTypeEntries)"
         #expect(routedTokenNeedles.keys.contains { registryRead.contains($0) } == false,
                 "the manager's registry read is being read as a per-type read")
-        let senderRead = "let token = namespace.family.vocabulary.routedTypes.tokens[0]"
-        #expect(routedTokenNeedles.keys.filter { senderRead.contains($0) } == ["vocabulary.routedTypes.tokens"],
+        let senderRead = "let token = namespace.family.vocabulary.routedTypes?.tokens[0]"
+        #expect(routedTokenNeedles.keys.filter { senderRead.contains($0) } == ["vocabulary.routedTypes?.tokens"],
                 "the field needles no longer catch a sender reading a routed type off its namespace")
         let rawInRegistry = "let token = \"fernlet.mesh.routed-type.photo.v1\""
         #expect(routedTokenNeedles.keys.contains { rawInRegistry.contains($0) },

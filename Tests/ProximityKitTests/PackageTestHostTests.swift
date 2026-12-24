@@ -108,7 +108,7 @@ import Testing
     /// the host's fingerprint check; and its two names.
     @MainActor @Test func aHostStatesItsRowsItsPolicyAndItsRadioItself() throws {
         let host = PackageTestHost()
-        let types = ProximityNamespace.packageTest.family.vocabulary.routedTypes
+        let types = ProximityNamespace.packageTestRoutedTypes
         let rows = host.meshRoutedTypeEntries
         #expect(rows.map(\.token) == [types.tempMessage, types.heart, types.photo], "the host's rows are \(rows.map(\.token))")
         #expect(rows.map(\.maxItemByteCount) == [9_065, 553, 10_551_337], "the rows' caps are \(rows.map(\.maxItemByteCount))")

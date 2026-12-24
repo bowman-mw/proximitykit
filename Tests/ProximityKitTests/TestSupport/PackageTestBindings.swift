@@ -368,6 +368,12 @@ extension MeshRotationPolicy {
 // (`PackageTestHost.routedTypeEntries(_:)`), the shapes and caps Fernlet's rows take, as Fernlet's
 // tests restore them over Fernlet's host rows.
 
+extension ProximityNamespace {
+    /// `.packageTest`'s routed types, which its family states with its mesh.
+    nonisolated static let packageTestRoutedTypes =
+        packageTest.family.vocabulary.routedTypes ?? RoutedTypes(tokens: [], reserved: [])
+}
+
 /// The names the suites were written against, over a family that lists a photo, a temporary message and a
 /// heart, in that order, and reserves a control type. A list without one answers the empty token.
 nonisolated extension ProximityNamespace.RoutedTypes {
@@ -385,13 +391,13 @@ nonisolated extension ProximityNamespace.RoutedTypes {
 /// `family.vocabulary.routedTypes`, never respelled here.
 enum MeshRoutedTypeToken {
     /// `.packageTest`'s routed photo type.
-    static let photo = ProximityNamespace.packageTest.family.vocabulary.routedTypes.photo
+    static let photo = ProximityNamespace.packageTestRoutedTypes.photo
     /// `.packageTest`'s routed temporary-message type.
-    static let tempMessage = ProximityNamespace.packageTest.family.vocabulary.routedTypes.tempMessage
+    static let tempMessage = ProximityNamespace.packageTestRoutedTypes.tempMessage
     /// `.packageTest`'s routed heart type, whose manifest's item id is the gift id.
-    static let heart = ProximityNamespace.packageTest.family.vocabulary.routedTypes.heart
+    static let heart = ProximityNamespace.packageTestRoutedTypes.heart
     /// `.packageTest`'s reserved control type, registered for nothing.
-    static let control = ProximityNamespace.packageTest.family.vocabulary.routedTypes.control
+    static let control = ProximityNamespace.packageTestRoutedTypes.control
 }
 
 /// The shipping registry in the shapes the suites were written against, over the package host's rows
@@ -406,7 +412,7 @@ extension MeshRoutedTypeRegistry {
 
     /// ``increment1(_:)`` over `.packageTest`'s `family.vocabulary.routedTypes`.
     static var increment1: MeshRoutedTypeRegistry {
-        increment1(ProximityNamespace.packageTest.family.vocabulary.routedTypes)
+        increment1(ProximityNamespace.packageTestRoutedTypes)
     }
 }
 
@@ -437,7 +443,7 @@ extension MeshRoutedManifest {
             meshID: meshID, target: target, typeToken: typeToken, contentHash: contentHash, size: size,
             createdAt: createdAt, hardDeadline: hardDeadline, contentKey: contentKey,
             recipientKeys: recipientKeys, identity: identity,
-            types: MeshRoutedTypeRegistry.increment1(ProximityNamespace.packageTest.family.vocabulary.routedTypes))
+            types: MeshRoutedTypeRegistry.increment1(ProximityNamespace.packageTestRoutedTypes))
     }
 }
 

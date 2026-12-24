@@ -547,7 +547,9 @@ certificates' common name), the verify QR's URL scheme, and the payload vocabula
 (``ProximityNamespace/Vocabulary``: the coordinator's three session messages with their signed
 summary titles, every payload token the host dispatches and those that must arrive sealed, the
 capability tokens with the wire2 token and what a peer that lists none is taken to support, the four
-membership record kinds, the routed-type tokens and the mesh engine's twenty-nine messages). Tokens are
+membership record kinds, the routed-type tokens and the mesh engine's twenty-nine messages). A family that runs no mesh states no mesh radio, heartbeat, label,
+record kind, routed type or message (``ProximityNamespace/Family/hasMesh``), and a ``MeshNetworkManager`` on
+it starts nothing (``MeshSessionProblem/namespaceHasNoMesh``). Tokens are
 plain `String`s, wire data rather than labels, and decoding never produces one. Its
 ``ProximityNamespace/Installation`` is what belongs to one app on one device: the identity's
 keychain service and its four accounts, the two seal-key rows, the default directory name and the

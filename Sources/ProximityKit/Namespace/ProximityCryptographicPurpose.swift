@@ -84,6 +84,9 @@ public nonisolated struct ProximityCryptographicPurpose: Hashable, Sendable {
         case aeadAssociatedData
         /// The label a QUIC connection's TLS exporter derives its channel-binding secret under.
         case tlsExporterLabel
+        /// No consumer: a label its family does not state, because it runs no mesh. It has no bytes, is no
+        /// ``ProximityNamespace/labelRows`` row, and authorizes no signature.
+        case unstated
     }
 
     /// The label's spelling, exactly as the host's literal wrote it. For goldens, validation and
@@ -201,6 +204,10 @@ public nonisolated struct ProximityCryptographicPurpose: Hashable, Sendable {
         }
     }
 
+    /// The label a family leaves out: no bytes, and a role no consumer signs or verifies under. It fills the
+    /// mesh fields of a family that runs no mesh, whose mesh manager never starts.
+    static let unstated = ProximityCryptographicPurpose("", role: .unstated)
+
     /// `transcript`, unchanged, when ``role`` is a signature role and the transcript begins with
     /// ``prefixBytes``; otherwise `nil`.
     ///
@@ -225,6 +232,8 @@ public nonisolated struct ProximityCryptographicPurpose: Hashable, Sendable {
             return framing
         case .keyDerivationSalt, .columnSeal, .aeadAssociatedData, .tlsExporterLabel:
             return .rawPrefix
+        case .unstated:
+            return .absent
         }
     }
 

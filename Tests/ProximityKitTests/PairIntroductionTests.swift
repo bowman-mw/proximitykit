@@ -180,9 +180,11 @@ import Testing
 
     // MARK: - Friends
 
-    /// **Two friends trade a share and the wire shows no envelope.**
-    @Test func twoFriendsTradeAShareWithEveryFrameSealed() async throws {
-        let robin = try Phone("Robin Featherstone"), sam = try Phone("Samantha Delacroix")
+    /// **Two friends trade a share and the wire shows no envelope**, in an app with a mesh and in one without.
+    @Test(arguments: [true, false])
+    func twoFriendsTradeAShareWithEveryFrameSealed(_ hasMesh: Bool) async throws {
+        let namespace = hasMesh ? ProximityNamespace.packageTest : .packageTestWithoutMesh
+        let robin = try Phone("Robin Featherstone", in: namespace), sam = try Phone("Samantha Delacroix", in: namespace)
         robin.keeps(sam, tag: "pair-tag-01=")
         sam.keeps(robin, tag: "pair-tag-01=")
         let samRow = try robin.browse(sam.record), robinRow = try sam.browse(robin.record)
@@ -329,8 +331,8 @@ import Testing
 
         /// `name` is long on purpose: ``Wire/identifying(_:besidesName:)`` searches sealed bytes for it, and a short one
         /// turns up in ciphertext by chance ("Sam" did).
-        init(_ name: String) throws {
-            host = PackageTestHost(displayName: name)
+        init(_ name: String, in namespace: ProximityNamespace = .packageTest) throws {
+            host = PackageTestHost(namespace: namespace, displayName: name)
             let profile = ProximityPairProfile(
                 auditArea: "pktest.pair", radio: host.proximityNamespace.family.radios.pair, advertisementMode: "pair", policy: .packagePair)
             radio = NetworkPairSession(namespace: host.proximityNamespace, profile: profile)

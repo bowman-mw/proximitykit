@@ -46,6 +46,10 @@ nonisolated extension ProximityNamespace {
             self.verifyQR = verifyQR
             self.vocabulary = vocabulary
         }
+
+        /// Whether this family runs a mesh. One that does states the mesh's radio, heartbeat, labels and
+        /// tokens, all of them; one that does not states none, and ``MeshNetworkManager`` then refuses to start.
+        public var hasMesh: Bool { vocabulary.mesh != nil }
     }
 
     // MARK: - Purposes
@@ -82,6 +86,20 @@ nonisolated extension ProximityNamespace {
             self.aead = aead
             self.hash = hash
             self.feature = feature
+        }
+
+        /// Assembles the labels of a family that runs no mesh, from groups that state no mesh label. A hash
+        /// is the mesh's alone, so there is none to state.
+        ///
+        /// - Parameters:
+        ///   - signature: The signature transcript labels.
+        ///   - keyDerivation: The key-derivation label.
+        ///   - aead: The authenticated-data label.
+        ///   - feature: The feature salts the host declares; none unless it passes some.
+        public init(
+            signature: Signature, keyDerivation: KeyDerivation, aead: AEAD, feature: FeaturePurposes = .none
+        ) {
+            self.init(signature: signature, keyDerivation: keyDerivation, aead: aead, hash: Hash(), feature: feature)
         }
     }
 
@@ -193,6 +211,40 @@ nonisolated extension ProximityNamespace {
             self.proximityQRResponseV1 = ProximityCryptographicPurpose(proximityQRResponseV1, role: fixedWidth)
             self.legacyV1 = legacyV1
         }
+
+        /// Mints the signature labels of a family that runs no mesh.
+        ///
+        /// - Parameters:
+        ///   - identityEnvelopeV2: The identity envelope's canonical transcript label.
+        ///   - proximityQRIdentityV1: The verify QR identity transcript's label.
+        ///   - proximityQRResponseV1: The verify challenge response's label.
+        ///   - legacyV1: The legacy pair, or ``LegacyV1/refused``.
+        public init(
+            identityEnvelopeV2: StaticString, proximityQRIdentityV1: StaticString,
+            proximityQRResponseV1: StaticString, legacyV1: LegacyV1
+        ) {
+            let fixedWidth = ProximityCryptographicPurpose.Role.signature(.rawPrefix)
+            self.identityEnvelopeV2 = ProximityCryptographicPurpose(identityEnvelopeV2, role: .signature(.lengthPrefixed))
+            self.meshAdmissionTokenV2 = .unstated
+            self.meshChannelIntroductionV1 = .unstated
+            self.meshMemberDepartureV1 = .unstated
+            self.meshMemberRemovalV1 = .unstated
+            self.meshTerminatedV1 = .unstated
+            self.meshInventoryDigestV1 = .unstated
+            self.meshEpochHeadsV1 = .unstated
+            self.meshRemovalProposalV1 = .unstated
+            self.meshRemovalVoteV1 = .unstated
+            self.meshKeyAgreementV1 = .unstated
+            self.meshRoutedManifestV1 = .unstated
+            self.meshRoutedChunkV1 = .unstated
+            self.meshCustodyReceiptV1 = .unstated
+            self.meshRecipientReceiptV1 = .unstated
+            self.meshRoutedInventoryDigestV1 = .unstated
+            self.meshRoutedDrainAnswerV1 = .unstated
+            self.proximityQRIdentityV1 = ProximityCryptographicPurpose(proximityQRIdentityV1, role: fixedWidth)
+            self.proximityQRResponseV1 = ProximityCryptographicPurpose(proximityQRResponseV1, role: fixedWidth)
+            self.legacyV1 = legacyV1
+        }
     }
 
     // MARK: - LegacyV1
@@ -291,6 +343,19 @@ nonisolated extension ProximityNamespace {
             self.meshRoutedStoreV1 = ProximityCryptographicPurpose(meshRoutedStoreV1, role: seal)
             self.meshDialProofV1 = ProximityCryptographicPurpose(meshDialProofV1, role: salt)
         }
+
+        /// Mints the one key-derivation label of a family that runs no mesh.
+        ///
+        /// - Parameter proximityTransportV1: The sealed payload's HKDF salt.
+        public init(proximityTransportV1: StaticString) {
+            self.proximityTransportV1 = ProximityCryptographicPurpose(proximityTransportV1, role: .keyDerivationSalt)
+            self.meshGroupKeyWrapV1 = .unstated
+            self.meshTLSExporterV1 = .unstated
+            self.meshRoutedContentKeyWrapV1 = .unstated
+            self.meshSessionContextV1 = .unstated
+            self.meshRoutedStoreV1 = .unstated
+            self.meshDialProofV1 = .unstated
+        }
     }
 
     // MARK: - AEAD
@@ -330,6 +395,17 @@ nonisolated extension ProximityNamespace {
             self.meshEncryptedMetadataV2 = ProximityCryptographicPurpose(meshEncryptedMetadataV2, role: associatedData)
             self.meshRoutedContentKeyWrapV1 = ProximityCryptographicPurpose(meshRoutedContentKeyWrapV1, role: associatedData)
             self.meshRoutedItemV1 = ProximityCryptographicPurpose(meshRoutedItemV1, role: associatedData)
+        }
+
+        /// Mints the one AEAD label of a family that runs no mesh.
+        ///
+        /// - Parameter proximityTransportV2: The sealed payload's authenticated-data label.
+        public init(proximityTransportV2: StaticString) {
+            self.proximityTransportV2 = ProximityCryptographicPurpose(proximityTransportV2, role: .aeadAssociatedData)
+            self.meshGroupKeyWrapV2 = .unstated
+            self.meshEncryptedMetadataV2 = .unstated
+            self.meshRoutedContentKeyWrapV1 = .unstated
+            self.meshRoutedItemV1 = .unstated
         }
     }
 
@@ -381,6 +457,17 @@ nonisolated extension ProximityNamespace {
             self.meshCustodyReceiptIDV1 = ProximityCryptographicPurpose(meshCustodyReceiptIDV1, role: framed)
             self.meshRecipientReceiptIDV1 = ProximityCryptographicPurpose(meshRecipientReceiptIDV1, role: framed)
             self.meshEpochIDV1 = ProximityCryptographicPurpose(meshEpochIDV1, role: .hashDomain(.rawPrefix))
+        }
+
+        /// The hash labels of a family that runs no mesh: none.
+        init() {
+            self.meshInventoryDigestV1 = .unstated
+            self.meshRoutedContentV1 = .unstated
+            self.meshRoutedChunkV1 = .unstated
+            self.meshRoutedChunkIDV1 = .unstated
+            self.meshCustodyReceiptIDV1 = .unstated
+            self.meshRecipientReceiptIDV1 = .unstated
+            self.meshEpochIDV1 = .unstated
         }
     }
 
@@ -486,16 +573,17 @@ nonisolated extension ProximityNamespace {
     /// instance names and certificates under them, and its peer-name display hides the mesh prefix of
     /// the namespace its caller passes.
     public nonisolated struct Radios: Hashable, Sendable {
-        /// The friend mesh's radio.
-        public let mesh: Radio
+        /// The mesh's radio, or nil for a family that runs no mesh.
+        public let mesh: Radio?
         /// The presence radio.
         public let presence: Radio
         /// The pair session's radio: the one pair-session row a ``ProximityPairSession`` accepts a
         /// profile's radio as, and the radio Fernlet's recipe pair-session profile runs on,
         /// FernletConnections' `ProximityPairProfile.recipeShare(in:)`.
         public let pair: Radio
-        /// The mesh heartbeat datagram, which the receive path drops by byte equality alone.
-        public let meshHeartbeat: Data
+        /// The mesh heartbeat datagram, which the receive path drops by byte equality alone, or nil for a
+        /// family that runs no mesh.
+        public let meshHeartbeat: Data?
         /// The start of the mesh and pair-session radios' Bonjour instance names, which go on with 12
         /// lowercase hex characters. A display layer never shows a name that begins with it as a
         /// person's name.
@@ -529,6 +617,28 @@ nonisolated extension ProximityNamespace {
             self.presenceInstanceNamePrefix = presenceInstanceNamePrefix
             self.tlsCommonName = tlsCommonName
         }
+
+        /// Assembles the radios' values of a family that runs no mesh.
+        ///
+        /// - Parameters:
+        ///   - presence: The presence radio.
+        ///   - pair: The pair session's radio.
+        ///   - pairInstanceNamePrefix: The pair-session radio's instance-name prefix, kept as
+        ///     ``meshInstanceNamePrefix``, the one prefix both radios share.
+        ///   - presenceInstanceNamePrefix: The presence radio's instance-name prefix.
+        ///   - tlsCommonName: The ephemeral certificates' common name.
+        public init(
+            presence: Radio, pair: Radio, pairInstanceNamePrefix: String, presenceInstanceNamePrefix: String,
+            tlsCommonName: String
+        ) {
+            self.mesh = nil
+            self.presence = presence
+            self.pair = pair
+            self.meshHeartbeat = nil
+            self.meshInstanceNamePrefix = pairInstanceNamePrefix
+            self.presenceInstanceNamePrefix = presenceInstanceNamePrefix
+            self.tlsCommonName = tlsCommonName
+        }
     }
 
     // MARK: - VerifyQR
@@ -552,7 +662,7 @@ nonisolated extension ProximityNamespace {
 
 nonisolated extension ProximityNamespace.LabelRow {
 
-    /// One row per named label, each field path under `path`, in the order given.
+    /// One row per named label the family states, each field path under `path`, in the order given.
     ///
     /// - Parameters:
     ///   - named: Field names and their labels, in declaration order.
@@ -562,7 +672,8 @@ nonisolated extension ProximityNamespace.LabelRow {
         _ named: [(name: String, purpose: ProximityCryptographicPurpose)],
         under path: String
     ) -> [ProximityNamespace.LabelRow] {
-        named.map { ProximityNamespace.LabelRow(field: path + "." + $0.name, purpose: $0.purpose) }
+        named.filter { $0.purpose.role != .unstated }
+            .map { ProximityNamespace.LabelRow(field: path + "." + $0.name, purpose: $0.purpose) }
     }
 }
 

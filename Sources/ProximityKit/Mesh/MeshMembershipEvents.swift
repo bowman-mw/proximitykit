@@ -142,7 +142,7 @@ nonisolated struct MeshInventoryDigest: Codable, Equatable, Sendable {
         removalCount = ledger.removals.count
         terminationCount = ledger.terminations.count
         recordsHash = Self.hash(
-            of: Self.identities(in: ledger, recordKinds: family.vocabulary.membershipRecordKinds), in: family.purposes
+            of: Self.identities(in: ledger, recordKinds: family.vocabulary.membershipRecordKinds ?? .unstated), in: family.purposes
         )
     }
 

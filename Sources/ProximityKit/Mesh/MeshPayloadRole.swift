@@ -92,8 +92,9 @@ nonisolated enum MeshPayloadRole: CaseIterable, Sendable {
     /// titled with.
     ///
     /// - Parameter mesh: The mesh messages of the namespace the caller holds.
-    /// - Returns: The token.
-    func token(in mesh: ProximityNamespace.MeshMessages) -> String {
+    /// - Returns: The token; empty when the namespace runs no mesh, which the signing door refuses.
+    func token(in mesh: ProximityNamespace.MeshMessages?) -> String {
+        guard let mesh else { return "" }
         switch self {
         case .meshDescriptor: return mesh.descriptor
         case .meshAdmissionGrant: return mesh.admissionGrant
@@ -138,8 +139,9 @@ nonisolated enum MeshPayloadRole: CaseIterable, Sendable {
     ///   - token: The token a received envelope carries.
     ///   - mesh: The mesh messages of the namespace the caller holds.
     /// - Returns: The role, or nil.
-    static func role(for token: String, in mesh: ProximityNamespace.MeshMessages) -> MeshPayloadRole? {
+    static func role(for token: String, in mesh: ProximityNamespace.MeshMessages?) -> MeshPayloadRole? {
+        guard let mesh else { return nil }
         // R2: bounded by the twenty-nine roles.
-        allCases.first { $0.token(in: mesh) == token }
+        return allCases.first { $0.token(in: mesh) == token }
     }
 }

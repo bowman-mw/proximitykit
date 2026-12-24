@@ -341,9 +341,11 @@ jobs:
     # SmallItemTests (3 -> 4).
     # MOVED at 0.5.0's join messages (2026-12-24): tests 1109 -> 1112, suites 156 -> 157, for JoinMessageTests (0 ->
     # 3).
+    # MOVED at 0.5.0's optional mesh (2026-12-24): tests 1112 -> 1115, suites 157 -> 158, for MeshlessNamespaceTests
+    # (0 -> 3).
     env:
-      MIN_TESTS: 1112
-      MIN_SUITES: 157
+      MIN_TESTS: 1115
+      MIN_SUITES: 158
     steps:
       - uses: actions/checkout@v4
 

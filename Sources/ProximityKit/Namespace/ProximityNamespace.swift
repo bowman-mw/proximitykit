@@ -220,6 +220,8 @@ public nonisolated struct ProximityNamespace: Hashable, Sendable {
         /// empty, longer than the cap, or not exactly what ProximityKit's sanitizer makes of it under
         /// the cap, which would show a floored name differently each time it is moderated again.
         case malformedPeerNames(field: String)
+        /// The family states part of the mesh and leaves out this field: a mesh is stated whole or not at all.
+        case incompleteMesh(field: String)
     }
 
     // MARK: - Collision

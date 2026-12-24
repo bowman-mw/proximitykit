@@ -177,7 +177,7 @@ final class PackageTestHost: ProximityHost {
     /// Fernlet's rows take, and the caps they computed to at plan step A1.1 (9 065, 553 and 10 551 337
     /// bytes) as literals.
     var meshRoutedTypeEntries: [MeshRoutedTypeEntry] {
-        Self.routedTypeEntries(proximityNamespace.family.vocabulary.routedTypes)
+        proximityNamespace.family.vocabulary.routedTypes.map(Self.routedTypeEntries) ?? []
     }
 
     /// The temporary-message, heart and photo rows on `types`: the rows ``meshRoutedTypeEntries`` answers

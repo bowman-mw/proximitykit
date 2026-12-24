@@ -518,7 +518,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         let namespace = store.proximityNamespace
         self.namespace = namespace
         let hostRoutedTypeRegistry = MeshRoutedTypeRegistry(entries: store.meshRoutedTypeEntries,
-                                                            reserved: namespace.family.vocabulary.routedTypes.reserved)
+                                                            reserved: namespace.family.vocabulary.routedTypes?.reserved ?? [])
         self.hostRoutedTypeRegistry = hostRoutedTypeRegistry
         self.routedResidentBlobBound = Int(clamping: hostRoutedTypeRegistry.maxItemByteCount)
         self.transport = transport ?? NetworkMeshSession(namespace: namespace)
@@ -1469,12 +1469,22 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         return String(ProximityDisplayName.sanitized(settings.newMeshName(), maxLength: cap).prefix(Self.maxMeshNameLength))
     }
 
+    /// Whether this manager may found, join or search: its namespace runs a mesh, and its identity is that
+    /// namespace's. A refusal writes its line; the first is also ``meshProblem``.
+    private func mayStartMesh() -> Bool {
+        guard namespace.family.hasMesh else {
+            ProximityAudit.log("mesh.namespace.hasNoMesh", context: ["at": ProximityNamespaceGate.Site.start.rawValue])
+            meshProblem = .namespaceHasNoMesh
+            return false
+        }
+        return ProximityNamespaceGate.mayStart(
+            identityIsOfNamespace: identityIsOfNamespace, event: "mesh.identity.namespaceMismatch")
+    }
+
     public func startNewMesh(name: String? = nil) {
         // One namespace per manager: an identity of another namespace founds nothing, so it signs no
         // admission or key advertisement and seals no context before `startSearching()` could refuse.
-        guard ProximityNamespaceGate.mayStart(
-            identityIsOfNamespace: identityIsOfNamespace, event: "mesh.identity.namespaceMismatch"
-        ) else { return }
+        guard mayStartMesh() else { return }
         resetSessionRosterForNewSession()   // live roster only — pendingFriendReview survives
         let meshName = name ?? unnamedMeshName()
         let now = Date()
@@ -1651,7 +1661,10 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// Entry point for the Connect-tab proximity-join flow.
     /// Advertises + browses `fernlet-friend`, auto-invites every discovered peer,
     /// and lets each peer in as the host's policy says (``ProximityMeshSettings/policy``).
+    ///
+    /// On a namespace that runs no mesh it changes nothing but ``meshProblem``.
     public func startJoin() {
+        guard namespace.family.hasMesh || mayStartMesh() else { return }
         isProximityJoin = true
         sessionEnteredByProximityJoin = true
         isSessionOpen = true
@@ -9830,6 +9843,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             ProximityAudit.log("mesh.sessionRestore.launchMountRepeated")
             return false
         }
+        guard namespace.family.hasMesh || mayStartMesh() else { return false }
         ProximityAudit.log("mesh.sessionRestore.launchMount")
         restoreSessionContextAtLaunch(now: now)
         return true
@@ -10876,9 +10890,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
 
     private func startSearching() {
         // One namespace per manager: an identity of another namespace starts no radio, on any path.
-        guard ProximityNamespaceGate.mayStart(
-            identityIsOfNamespace: identityIsOfNamespace, event: "mesh.identity.namespaceMismatch"
-        ) else { return }
+        guard mayStartMesh() else { return }
         // The hold's inverse, said once for every re-arm path: `startJoin()`, the founding resume
         // and ``resumeSearchingForPartitionedMesh()`` all end here, so the door cannot be left shut
         // by one of them. The audit line fires only when a hold is actually being undone.
@@ -12883,6 +12895,11 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         let outgoing: any Encodable = committed
             ? encodable
             : ((encodable as? any MeshPeerNameRedactable)?.withNamesWithheld() ?? encodable)
+        // A role of a namespace that runs no mesh has no token, and nothing is signed under none.
+        guard !token.isEmpty else {
+            logSendFailure(token, stage: "token")
+            return false
+        }
         // Every failing stage is NAMED (R7) — an encode/seal/sign failure used to return `false`
         // with no trace at ~30 call sites that ignore the result.
         guard let payloadData = try? JSONEncoder().encode(outgoing) else {
@@ -14975,9 +14992,7 @@ extension MeshNetworkManager {
     ///   a ledger already exists, the founder admission could not be signed, or the context could not
     ///   be sealed — each of which leaves the device exactly where it was.
     public func armFounderLedgerForHarness() -> Bool {
-        guard ProximityNamespaceGate.mayStart(
-            identityIsOfNamespace: identityIsOfNamespace, event: "mesh.identity.namespaceMismatch"
-        ), let mesh = currentMesh, membershipVerifier == nil else { return false }
+        guard mayStartMesh(), let mesh = currentMesh, membershipVerifier == nil else { return false }
         let founder = MeshMember(
             fingerprint: identity.localFingerprint,
             displayName: displayName,

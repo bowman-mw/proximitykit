@@ -16,4 +16,7 @@ public nonisolated enum MeshSessionProblem: CaseIterable, Equatable, Sendable {
     case leftOutOfNewKey
     /// The session's next key arrived and could not be opened. It is asking to join again.
     case newKeyNotOpened
+    /// The app's namespace runs no mesh (``ProximityNamespace/Family/hasMesh``), so none can be started or
+    /// joined. A mistake in the app, not in the room: the app shows no mesh screen.
+    case namespaceHasNoMesh
 }

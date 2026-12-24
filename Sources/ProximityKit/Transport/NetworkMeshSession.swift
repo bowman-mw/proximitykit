@@ -610,14 +610,17 @@ final class NetworkMeshSession: NetworkChannelHost {
     ///
     /// - Parameter namespace: The host's protocol identity, as its manager holds it.
     init(namespace: ProximityNamespace) {
-        serviceType = namespace.family.radios.mesh.serviceType
-        alpn = namespace.family.radios.mesh.alpn
-        heartbeatDatagram = namespace.family.radios.meshHeartbeat
+        // Empty without a mesh, and `start` then refuses before it reads one.
+        serviceType = namespace.family.radios.mesh?.serviceType ?? ""
+        alpn = namespace.family.radios.mesh?.alpn ?? ""
+        heartbeatDatagram = namespace.family.radios.meshHeartbeat ?? Data()
         tlsExporterLabel = namespace.family.purposes.keyDerivation.meshTLSExporterV1
         purposes = namespace.family.purposes
         instanceNamePrefix = namespace.family.radios.meshInstanceNamePrefix
         tlsCommonName = namespace.family.radios.tlsCommonName
-        namespaceSoundness = namespace.soundness
+        // A sound namespace that runs no mesh is still nothing this radio may start under.
+        namespaceSoundness = namespace.family.hasMesh || namespace.soundness != .sound
+            ? namespace.soundness : .unsound([.incompleteMesh(field: "family.radios.mesh")])
         instanceName = MeshLinkAdvertisement.randomInstanceName(prefix: instanceNamePrefix)
         logger = Logger(subsystem: namespace.installation.logSubsystem, category: "proximity.transport.quic")
     }
@@ -648,7 +651,8 @@ final class NetworkMeshSession: NetworkChannelHost {
     ///
     /// Refuses first, under an unsound namespace (``namespaceSoundness``): it throws
     /// ``ProximityNamespaceError`` and audits `mesh.quic.namespaceUnsound` (at `start`) before it
-    /// mints, listens or advertises anything.
+    /// mints, listens or advertises anything. So does a namespace that runs no mesh, which its manager
+    /// has refused already.
     func start(discoveryInfo: [String: String]) throws {
         try ProximityNamespaceGate.refuseUnsound(
             namespaceSoundness, event: "mesh.quic.namespaceUnsound", at: .start)

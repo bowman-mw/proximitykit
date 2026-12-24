@@ -123,10 +123,8 @@ payloads before sealing, not bytes on the wire. The log's `pair.quic.connected` 
 kind of interface the connection runs over (`interface=wifi`, `loopback` and so on). The
 heartbeat's own round trip and each envelope's encoded size reach a host that binds a
 `ProximityPairSession.inspector` (`init(host:profile:inspector:)`), which every pairing's coordinator
-reports to; this app binds none yet, so its screen does not show them. A candidate for a later
-release, an addition to the API: public spelling helpers for `ProximityNamespace.MeshMessages`, so
-that a host that runs only the pair session can declare the twenty-nine mesh tokens its family still needs
-in a few lines.
+reports to; this app binds none yet, so its screen does not show them. It runs
+only the pair session, so its namespace states no mesh: no mesh radio, label or message.
 
 To run it, open `Examples/ProximityPing/ProximityPing.xcodeproj` with Xcode 26 or newer. It uses
 this package from the repository (`../..`), so nothing is downloaded. From the command line:

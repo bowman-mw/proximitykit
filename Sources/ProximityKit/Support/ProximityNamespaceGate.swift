@@ -165,6 +165,7 @@ public nonisolated enum ProximityNamespaceGate {
         case .malformedInstanceNamePrefix: return "malformedInstanceNamePrefix"
         case .malformedCommonName: return "malformedCommonName"
         case .malformedPeerNames: return "malformedPeerNames"
+        case .incompleteMesh: return "incompleteMesh"
         }
     }
 }

@@ -37,13 +37,13 @@ nonisolated extension ProximityNamespace {
         public let payloads: PayloadRules
         /// The capability tokens a device advertises in its introduction.
         public let capabilities: Capabilities
-        /// The four membership record kinds the signed inventory digest hashes.
-        public let membershipRecordKinds: MembershipRecordKinds
-        /// The routed engine's type tokens.
-        public let routedTypes: RoutedTypes
+        /// The four membership record kinds the signed inventory digest hashes; nil without a mesh.
+        public let membershipRecordKinds: MembershipRecordKinds?
+        /// The routed engine's type tokens; nil without a mesh.
+        public let routedTypes: RoutedTypes?
         /// The mesh engine's own messages: the tokens its membership, admission, routed, group-key and
-        /// verify frames travel under.
-        public let mesh: MeshMessages
+        /// verify frames travel under. Nil for a family that runs no mesh (``Family/hasMesh``).
+        public let mesh: MeshMessages?
 
         /// Assembles a vocabulary.
         ///
@@ -64,6 +64,21 @@ nonisolated extension ProximityNamespace {
             self.membershipRecordKinds = membershipRecordKinds
             self.routedTypes = routedTypes
             self.mesh = mesh
+        }
+
+        /// Assembles the vocabulary of a family that runs no mesh.
+        ///
+        /// - Parameters:
+        ///   - session: The coordinator's session messages.
+        ///   - payloads: The payload tokens and the sealing rule.
+        ///   - capabilities: The capability tokens.
+        public init(session: SessionMessages, payloads: PayloadRules, capabilities: Capabilities) {
+            self.session = session
+            self.payloads = payloads
+            self.capabilities = capabilities
+            self.membershipRecordKinds = nil
+            self.routedTypes = nil
+            self.mesh = nil
         }
     }
 
@@ -194,6 +209,9 @@ nonisolated extension ProximityNamespace {
     /// digest, and the digest lists a ledger's records by their kind tokens' bytes. ProximityKit's
     /// `MeshMembershipRecordKind` names the four roles and reads each one's token here.
     public nonisolated struct MembershipRecordKinds: Hashable, Sendable {
+        /// What a family that runs no mesh has in place of kinds: no ledger of its own is ever hashed under them.
+        static let unstated = MembershipRecordKinds(admission: "", departure: "", removal: "", termination: "")
+
         /// A member admitted to the mesh.
         public let admission: String
         /// A member who left of their own accord.
