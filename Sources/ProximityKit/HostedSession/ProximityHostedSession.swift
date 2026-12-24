@@ -140,6 +140,10 @@ public final class ProximityHostedSession {
 
     /// Ends the pair, if there is one, and lists the session again under the same name and number, so
     /// someone else can join. Does nothing unless the session is locked.
+    ///
+    /// A person should ask for this, never the app by itself each time a guest leaves: every join is one
+    /// more try at a matching number for a device in the middle. ProximityKit counts a guest that leaves
+    /// without a word as an unfinished join, but one that says a word first looks like any other guest.
     public func admitAnother() {
         guard case .locked = phase else { return }
         ProximityAudit.log("hosted.host.admitAnother")
@@ -332,6 +336,8 @@ extension ProximityHostedSession {
         arrivals.removeValue(forKey: id)?.cancel()
         guard case .lost(let reason) = end else {
             ProximityAudit.log("hosted.host.guestLeft")
+            // One that came only to leave has had another guess at the number.
+            if !link.hasHeardFrame, pair.route?.isReturn == false { unfinishedJoins += 1 }
             pair.finish(goodbye: false)
             phase = .locked(guest: guest, isConnected: false)
             return

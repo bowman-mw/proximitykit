@@ -15,6 +15,8 @@ import Testing
 final class LockingDisk: Sendable {
     /// What the disk does.
     struct State {
+        /// Whether the device is locked.
+        var isLocked = false
         /// The steps that fail now.
         var failing: Set<HostedDisk.Step> = []
         /// What they fail with.
@@ -38,16 +40,23 @@ final class LockingDisk: Sendable {
         ])
     }
 
-    /// Locks the device for `steps`, or makes the disk fail with `error`.
-    func lock(_ steps: Set<HostedDisk.Step> = Set(HostedDisk.Step.allCases), error: NSError? = nil) {
+    /// Locks the device for `steps`, or makes the disk fail with `error`. Not `asDevice`, the steps are
+    /// refused in the same way on a device that is not locked.
+    func lock(_ steps: Set<HostedDisk.Step> = Set(HostedDisk.Step.allCases), error: NSError? = nil, asDevice: Bool = true) {
         state.withLock { state in
+            state.isLocked = asDevice
             state.failing = steps
             if let error { state.error = error }
         }
     }
 
     /// Unlocks it.
-    func unlock() { state.withLock { $0.failing = [] } }
+    func unlock() {
+        state.withLock { state in
+            state.isLocked = false
+            state.failing = []
+        }
+    }
 
     /// How many steps have failed.
     var failures: Int { state.withLock { $0.failures } }
@@ -60,11 +69,11 @@ final class LockingDisk: Sendable {
                 state.failures += 1
                 throw state.error
             }
-        }, protection: { [protection] _ in protection })
+        }, protection: { [protection] _ in protection }, isLocked: { [self] _ in state.withLock { $0.isLocked } })
     }
 }
 
-/// A device that locks a file holds its transfer and never ends it, whichever side it is; a disk that fails ends it: eight cells.
+/// A device that locks a file holds its transfer and never ends it, whichever side it is; a disk that fails ends it: thirteen cells.
 @Suite @MainActor struct HostedLockedFileTests {
 
     /// A sender and a receiver in one room, one of them on a disk that locks.
@@ -101,6 +110,7 @@ final class LockingDisk: Sendable {
                 sender.files.last?.state.isOver == true && receiver.files.last?.state.isOver == true
             }
             #expect(sender.files.last?.state == .finished && receiver.files.last?.state == .finished, "\(what)")
+            #expect(sender.files.last?.waitingFor == nil && receiver.files.last?.waitingFor == nil)
             #expect(try Data(contentsOf: destination) == Data(contentsOf: source))
             #expect(try HostedTestSupport.contents(of: folder).count == 2, "nothing else is left")
         }
@@ -128,12 +138,12 @@ final class LockingDisk: Sendable {
     }
 
     /// Locks `scene`'s device once two pieces have moved.
-    static func lockMidway(_ scene: Scene, error: NSError? = nil) {
+    static func lockMidway(_ scene: Scene, error: NSError? = nil, asDevice: Bool = true) {
         var isDone = false
         scene.receiver.onFileChange = { [disk = scene.disk] transfer in
             guard !isDone, transfer.state == .moving, transfer.bytesMoved >= 2 * HostedFilePieces.pieceBytes else { return }
             isDone = true
-            disk.lock(error: error)
+            disk.lock(error: error, asDevice: asDevice)
         }
     }
 
@@ -147,6 +157,8 @@ final class LockingDisk: Sendable {
             let failures = scene.disk.failures
             try await Task.sleep(for: .milliseconds(200))
             #expect(scene.disk.failures == failures, "it is not tried for ever")
+            #expect(scene.sender.files.last?.waitingFor == (scene.isReceiverLocking ? .lockedThere : .lockedHere))
+            #expect(scene.receiver.files.last?.waitingFor == (scene.isReceiverLocking ? .lockedHere : .lockedThere))
             #expect(scene.sender.files.last?.state == .waiting && scene.receiver.files.last?.state.isOver == false)
             #expect(try HostedTestSupport.contents(of: scene.folder).contains { $0.hasSuffix(HostedPartialFile.suffix) })
             #expect(scene.room.air.cables.count == 1 && scene.sender.isConnected)
@@ -184,6 +196,8 @@ final class LockingDisk: Sendable {
                 scene.room.guest.returnsByItself = false
                 scene.room.air.cables.last?.cut()
                 try await HostedTestSupport.until("both know") { !scene.sender.isConnected && !scene.receiver.isConnected }
+                let (here, there) = scene.isReceiverLocking ? (scene.receiver, scene.sender) : (scene.sender, scene.receiver)
+                #expect(here.files.last?.waitingFor == .lockedHere && there.files.last?.waitingFor == .connection)
                 scene.room.guest.returnsByItself = true
                 try await scene.room.bothIn("the guest is back")
                 guard isLocked else { continue }
@@ -306,12 +320,130 @@ final class LockingDisk: Sendable {
             disk.lock()
             #expect(throws: HostedFileError.notStored) { try HostedPartialFile(for: destination, byteCount: 3, on: disk.disk) }
             // One that would get less protection than asked for, as under a lock, is not made at all.
-            let less = LockingDisk(.completeUntilFirstUserAuthentication).disk
+            // Only a locked device is a reason to wait for more.
+            let less = LockingDisk(.completeUntilFirstUserAuthentication)
             let other = ProximityFileDestination(url: folder.appendingPathComponent("other"), protection: .complete)
-            #expect(throws: HostedFileError.locked) { try HostedPartialFile(for: other, byteCount: 3, on: less) }
+            #expect(throws: HostedFileError.notPermitted) { try HostedPartialFile(for: other, byteCount: 3, on: less.disk) }
+            less.lock([])
+            #expect(throws: HostedFileError.locked) { try HostedPartialFile(for: other, byteCount: 3, on: less.disk) }
             #expect(try HostedTestSupport.contents(of: folder) == ["clip"])
             // Where files have no protection at all there is no less: it is made.
             #expect(throws: Never.self) { try HostedPartialFile(for: other, byteCount: 3, on: LockingDisk(nil).disk) }
+        }
+    }
+
+    /// A file is refused as a locked one is, though the device is not locked, as a Mac may do for good: it
+    /// is tried a few times, then it ends with that reason, on the side it happened on.
+    @Test func aRefusalThatUnlockingCannotCureEnds() async throws {
+        try await Self.eachWay { scene in
+            Self.lockMidway(scene, asDevice: false)
+            try scene.sender.sendFile(at: scene.source, named: "clip")
+            try await HostedTestSupport.until("both are over, receiver \(scene.isReceiverLocking)") {
+                scene.sender.files.last?.state.isOver == true && scene.receiver.files.last?.state.isOver == true
+            }
+            // A try is refused once or twice: when the file is opened, and through a handle still open.
+            #expect(scene.disk.failures <= 2 * (ProximityHostedPair.maximumLockedTries + 1), "it ends after a few tries")
+            #expect(scene.sender.files.last?.state == .failed(scene.isReceiverLocking ? .notStored : .notPermitted))
+            #expect(scene.receiver.files.last?.state == .failed(scene.isReceiverLocking ? .notPermitted : .unreadable))
+            #expect(try HostedTestSupport.contents(of: scene.folder) == [scene.source.lastPathComponent])
+        }
+    }
+
+    /// The app is active again while so many frames wait that not one more fits. The word that the file
+    /// can go on is said once there is room, so the sender does not wait for ever.
+    @Test func theWordToGoOnIsNotLostInAFullQueue() async throws {
+        try await HostedPairTransferTests.joined { room, folder in
+            let disk = LockingDisk()
+            let scene = Scene(
+                room: room, folder: folder, source: try HostedTestSupport.makeFile(in: folder, byteCount: HostedFilePieces.pieceBytes * 8 + 100),
+                destination: folder.appendingPathComponent("incoming"), disk: disk, isReceiverLocking: true
+            )
+            scene.receiver.disk = disk.disk
+            scene.receiver.onFileOffer = { _ in .accept(ProximityFileDestination(url: scene.destination, protection: nil)) }
+            Self.lockMidway(scene)
+            try scene.sender.sendFile(at: scene.source, named: "clip")
+            try await scene.held()
+            let cable = try #require(room.air.cables.last), link = try #require(scene.receiver.link)
+            cable.held = [.guest]
+            let word = HostedFileStop(id: UUID(), reason: .ready).bytes
+            #expect(throws: ProximityHostedError.tooManyWaiting) {
+                for _ in 0...(HostedLink.maximumWaitingFrames + HostedLink.fileWordReserve + 1) { try link.enqueue(.fileStop, word) }
+            }
+            disk.unlock()
+            scene.becomeActive()
+            #expect(scene.receiver.incoming.values.first?.isHeld == true)
+            cable.held = []
+            try await scene.whole("after the queue moved")
+        }
+    }
+
+    /// The session is stopped while a file is held, on either side: the file ends, what was here of it is
+    /// deleted, and nothing tries it again.
+    @Test func stoppingWhileAFileIsHeldEndsIt() async throws {
+        try await Self.eachWay { scene in
+            Self.lockMidway(scene)
+            try scene.sender.sendFile(at: scene.source, named: "clip")
+            try await HostedTestSupport.until("it was found locked") { scene.tries > 0 }
+            scene.room.host.stop()
+            #expect(scene.sender.files.last?.state == .failed(.sessionEnded) && scene.sender.outgoing.isEmpty)
+            try await HostedTestSupport.until("the guest knows") { scene.receiver.files.last?.state == .failed(.sessionEnded) }
+            #expect(scene.receiver.incoming.isEmpty)
+            let failures = scene.disk.failures
+            scene.disk.unlock()
+            scene.becomeActive()
+            try await Task.sleep(for: .milliseconds(100))
+            #expect(scene.disk.failures == failures)
+            #expect(try HostedTestSupport.contents(of: scene.folder) == [scene.source.lastPathComponent])
+        }
+    }
+
+    /// Whatever this device is while the test runs, locked or not: a file it will not open again is found
+    /// locked, and one it opens is not. The log holds exactly what the disk said.
+    @Test func theRealDiskAndTheLogTellALockApart() async throws {
+        try await HostedFilePiecesTests.inFolder { folder in
+            let place = HostedFilePlace(
+                folder.appendingPathComponent("clip"), on: .system, isArriving: true, protection: .completeUnlessOpen
+            )
+            try place.create(protection: .completeUnlessOpen)
+            let isLocked = HostedDisk.system.isLocked(place.url)
+            #expect(try HostedTestSupport.contents(of: folder) == ["clip"])
+            if isLocked {
+                #expect(throws: HostedFileError.locked) { try place.reader().close() }
+            } else {
+                #expect(throws: Never.self) { try place.reader().close() }
+            }
+            let disk = LockingDisk()
+            disk.lock([.read])
+            let capture = PackageAuditCapture(markedOnly: true)
+            let sent = HostedFilePlace(place.url, on: disk.disk, isArriving: false)
+            #expect(throws: HostedFileError.locked) { try capture.marking { try sent.perform(.read, or: .unreadable) {} } }
+            let line = try #require(capture.lines(named: "hosted.file.stepFailed").first)
+            #expect(line.context == [
+                "side": "sending", "step": "read", "domain": "NSCocoaErrorDomain", "code": "513",
+                "causeDomain": "NSPOSIXErrorDomain", "causeCode": "1", "held": "true", "deviceLocked": "true"
+            ])
+        }
+    }
+
+    /// The device locks between the opening of a file for its next turn and the first use of it. The open
+    /// handle is the one that is kept, so the turn after goes on through it, and no older turn writes.
+    @Test func aLockWhileATurnBeginsKeepsAnOpenHandle() async throws {
+        try await HostedFilePiecesTests.inFolder { folder in
+            let piece = Data(repeating: 1, count: HostedFilePieces.pieceBytes)
+            let destination = ProximityFileDestination(url: folder.appendingPathComponent("clip"), protection: nil)
+            let disk = LockingDisk(.completeUnlessOpen)
+            let file = try HostedPartialFile(for: destination, byteCount: piece.count * 2, on: disk.disk)
+            let first = try file.takeTurn()
+            try file.append(piece, turn: first)
+            disk.lock([.write])
+            #expect(throws: HostedFileError.locked) { try file.takeTurn() }
+            disk.lock([.open])
+            #expect(throws: HostedFileError.overtaken) { try file.append(piece, turn: first) }
+            let next = try file.takeTurn()
+            #expect(next.offset == piece.count)
+            try file.append(piece, turn: next)
+            disk.unlock()
+            #expect(try await file.finish(sha256: Data(SHA256.hash(data: piece + piece)), turn: next))
         }
     }
 }

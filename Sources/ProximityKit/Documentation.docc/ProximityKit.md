@@ -2101,9 +2101,11 @@ off. So each side counts the joins that were answered and not finished, those un
 at ten: the host leaves the air as ``ProximityHostedError/tooManyUnfinishedJoins`` until its app starts it
 again, and the guest refuses to dial until its app stops browsing and starts again. Against one dial that
 is a chance of one in 100,000; against a person who dials ten times over, all broken off, one in 10,000. A
-stranger can use the ten up to end an open session, which is the price of the count. Until two people have
-compared them, an app does not know whom it joined. ``ProximityHostedPair/binding`` is 32 bytes from the
-same secret for a later pairing step to sign.
+stranger can use the ten up to end an open session, which is the price of the count. A guest that leaves
+without a word is counted too, but one that says a word first is not, so a person, never the app by itself,
+should call ``ProximityHostedSession/admitAnother()``. Until two people have compared them, an app does not
+know whom it joined. ``ProximityHostedPair/binding`` is 32 bytes from the same secret for a later pairing
+step to sign.
 
 **Everything after the join is sealed** by `HostedSeal`. TLS here accepts any certificate and protects
 nothing by itself. There is one key a direction, fresh for each connection; the nonce is the stream and a
@@ -2137,13 +2139,22 @@ and a wrong one is deleted. A send that waits when its connection drops never re
 it: each try has a number, and a late one is ignored. A stream that arrives before a side takes streams is
 lost, so the guest takes them from the start of a connection and holds them until its join is done.
 
-**A device that locks** makes files under complete protection unreadable and unwritable until it is unlocked.
-Either side then holds the transfer and tells the other, which holds it too; both show
-``ProximityFileTransfer/State/waiting``, and nothing that is here is deleted. The side that held it tries again
-three times, a second apart, and starts over with each piece that moves, each return after a drop and each
-`appBecameActive()`. It is told apart by the error, not permitted, on a file whose protection locks: a full
-disk, a missing folder, a taken destination or a file with other permissions still ends the transfer. This has
-been tested with a made-up file system only: a locked device of each kind still has to confirm it.
+**A device that locks** makes files under complete protection unreadable and unwritable until it is
+unlocked. Either side then holds the transfer and tells the other, which holds it too; both show
+``ProximityFileTransfer/State/waiting``, with ``ProximityFileTransfer/waitingFor`` saying which device it
+is, and nothing that is here is deleted. The side that held it tries again three times, a second apart, and
+starts over with each piece that moves, each return after a drop and each `appBecameActive()`. A locked
+file is told apart by the error, not permitted, on a file whose protection locks, while an empty file made
+to find out cannot be opened again either. Refused with the device unlocked, it ends after those three
+tries as ``ProximityFileTransfer/Failure/notPermitted``: a Mac may never grant complete protection, and
+less than the app asked for is never taken in its place. A full disk, a missing folder, a taken destination
+or a file with other permissions ends the transfer at once. Every refusal is logged as
+`hosted.file.stepFailed`, with its error's domain and code. A made-up file system has shown all this, and a
+Mac with its screen locked the error; a locked iPhone still has to confirm it.
+
+**An app that is ended while it receives** leaves the unfinished file behind. ProximityKit cannot remove it
+safely, since it knows neither the folder nor whether another process is receiving there, so the app does,
+before it starts a session: ``ProximityFileDestination/isPartialFile(_:)`` tells which files.
 
 **Limits.** ``ProximityHostedLimits`` and ``ProximityGuestPatience`` are the app's, under ceilings it cannot
 raise (256 KiB a message, 4 GiB a file). All wording is the app's: states and errors carry no text for a

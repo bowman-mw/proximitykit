@@ -9,7 +9,7 @@ import Foundation
 @testable import ProximityKit
 import Testing
 
-/// A file carries on from whole pieces only, one writer at a time, and nothing a device says becomes a path: six cells.
+/// A file carries on from whole pieces only, one writer at a time, and nothing a device says becomes a path: seven cells.
 @Suite struct HostedFilePiecesTests {
 
     /// Runs `body` with a folder that is gone afterwards.
@@ -83,6 +83,24 @@ import Testing
             #expect(throws: HostedFileError.notStored) {
                 try HostedPartialFile(for: ProximityFileDestination(url: nowhere, protection: nil), byteCount: 3)
             }
+        }
+    }
+
+    /// What a killed app finds beside its files: the package's own unfinished ones are told apart by name,
+    /// and nothing else is.
+    @Test func anUnfinishedFileIsKnownByItsName() async throws {
+        try await Self.inFolder { folder in
+            for name in ["clip", "clip.mov", ".hidden"] {
+                let destination = ProximityFileDestination(url: folder.appendingPathComponent(name), protection: nil)
+                _ = try HostedPartialFile(for: destination, byteCount: 3)
+                #expect(!ProximityFileDestination.isPartialFile(destination.url))
+            }
+            let left = try await HostedTestSupport.contents(of: folder)
+            #expect(left.count == 3 && left.allSatisfy { ProximityFileDestination.isPartialFile(folder.appendingPathComponent($0)) })
+        }
+        let id = UUID().uuidString
+        for name in ["clip.part", "\(id).part", "clip.\(id)", "clip.\(id).mov", "clip.\(id).part.zip", "clip.1234.part", "part"] {
+            #expect(!ProximityFileDestination.isPartialFile(URL(fileURLWithPath: "/tmp/" + name)), "\(name)")
         }
     }
 

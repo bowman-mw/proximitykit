@@ -20,8 +20,14 @@ nonisolated enum HostedFileError: Error, Equatable {
     case unexpected
     /// The device has locked the file. It can be carried on once the device is unlocked.
     case locked
+    /// The device refuses the file as if it were locked, but is not. Tried again a few times, because the
+    /// device may have been unlocked a moment ago, then the end.
+    case notPermitted
     /// A newer connection took the transfer over.
     case overtaken
+
+    /// Whether the transfer is held for it.
+    var isHeld: Bool { self == .locked || self == .notPermitted }
 }
 
 // MARK: - HostedFilePieces
@@ -167,7 +173,7 @@ nonisolated final class HostedPartialFile: Sendable {
         }
         // Without a protection of its own the file gets its folder's.
         let protection = destination.protection ?? disk.protection(folder)
-        partial = HostedFilePlace(url, on: disk, protection: protection)
+        partial = HostedFilePlace(url, on: disk, isArriving: true, protection: protection)
         self.destination = destination
         self.byteCount = byteCount
         try partial.create(protection: destination.protection)
@@ -178,27 +184,37 @@ nonisolated final class HostedPartialFile: Sendable {
     func takeTurn() throws -> Turn {
         try state.withLock { state in
             guard !state.isMoved else { return Turn(number: state.turn, offset: byteCount) }
-            let handle = try writer(after: state.handle)
+            // From here on no older turn writes, whatever fails below.
+            state.turn += 1
+            let handle = try openWriter(in: &state.handle)
             let whole = try partial.perform(.write, or: .notStored) {
                 let length = Int(clamping: try handle.seekToEnd())
                 let whole = HostedFilePieces.wholeLength(of: length, byteCount: byteCount)
                 try handle.truncate(atOffset: UInt64(whole))
                 return whole
             }
-            state = (turn: state.turn + 1, handle: handle, isMoved: false)
             return Turn(number: state.turn, offset: whole)
         }
     }
 
     /// Opens the file to write it. One that is protected unless it is open cannot be opened while the
     /// device is locked, but the handle that is open still works, so that one is kept.
-    private func writer(after last: FileHandle?) throws -> FileHandle {
+    ///
+    /// - Parameter handle: The handle that is kept, set the moment there is a new one, so that whatever
+    ///   fails next finds an open one there.
+    private func openWriter(in handle: inout FileHandle?) throws -> FileHandle {
+        let last = handle
         do {
-            let handle = try partial.perform(.open, or: .notStored) { try FileHandle(forWritingTo: partial.url) }
-            try last?.close()
-            return handle
-        } catch HostedFileError.locked {
-            guard let last else { throw HostedFileError.locked }
+            let new = try partial.perform(.open, or: .notStored) { try FileHandle(forWritingTo: partial.url) }
+            handle = new
+            do {
+                try last?.close()
+            } catch {
+                ProximityAudit.log("hosted.file.handleNotClosed", context: ["error": "\(error)"])
+            }
+            return new
+        } catch let error as HostedFileError where error.isHeld {
+            guard let last else { throw error }
             return last
         }
     }

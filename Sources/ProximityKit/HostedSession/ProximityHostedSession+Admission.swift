@@ -54,6 +54,8 @@ struct HostedArrival {
     var control: (any HostedByteStream)?
     /// Whether its commitment was answered, from which on it can tell what the number would be.
     var wasAnswered = false
+    /// Whether it says it is the guest coming back. Anyone can say so; the proof lets it in.
+    var claimsReturn = false
 
     /// Lets the connection go.
     func cancel() {
@@ -105,23 +107,31 @@ extension ProximityHostedSession {
             return
         }
         let id = UUID()
-        let deadline = Task { [weak self, timing] in
-            guard await HostedTiming.pause(timing.joinDeadline), let self, admitted != id else { return }
-            ProximityAudit.log("hosted.host.arrivalTimedOut")
-            drop(id)
-        }
         arrivals[id] = HostedArrival(
-            sessionID: listing.sessionID, connection: connection, serving: serve(connection, id: id), deadline: deadline
+            sessionID: listing.sessionID, connection: connection, serving: serve(connection, id: id),
+            deadline: deadline(for: id, after: timing.joinDeadline)
         )
         connection.watch { [weak self] in self?.connectionEnded(id, reason: $0) }
     }
 
-    /// With every place taken, frees the one held longest by a connection that has not said a word.
+    /// Frees an arrival's place after `wait`, unless it is in by then.
+    @discardableResult
+    private func deadline(for id: UUID, after wait: Duration) -> Task<Void, Never> {
+        Task { [weak self] in
+            guard await HostedTiming.pause(wait), let self, admitted != id else { return }
+            ProximityAudit.log("hosted.host.arrivalTimedOut")
+            drop(id)
+        }
+    }
+
+    /// With every place taken, frees the one held longest by a connection that has not said a word, or
+    /// that says it is the guest coming back and has not proved it. The guest itself comes last, so it is
+    /// the last to go.
     private func makeRoom() {
         guard arrivals.count >= Self.maximumArrivals else { return }
-        let silent = arrivals.filter { $0.value.control == nil }
-        guard let oldest = silent.min(by: { $0.value.arrivedAt < $1.value.arrivedAt }) else { return }
-        ProximityAudit.log("hosted.host.silentArrivalEvicted")
+        let unproven = arrivals.filter { $0.value.control == nil || $0.value.claimsReturn }
+        guard let oldest = unproven.min(by: { $0.value.arrivedAt < $1.value.arrivedAt }) else { return }
+        ProximityAudit.log("hosted.host.arrivalEvicted")
         drop(oldest.key)
     }
 
@@ -215,6 +225,8 @@ extension ProximityHostedSession {
             arrivals[id]?.wasAnswered = true
             return .join(greeting, HostedHostJoin(through: listing, commitment: commitment, labels: hosted))
         case (.returning(let random), .returning, let secret?):
+            arrivals[id]?.claimsReturn = true
+            deadline(for: id, after: timing.returnProof)
             return .back(greeting, random: random, secret: secret, sessionID: listing.sessionID)
         default:
             refuse(id)

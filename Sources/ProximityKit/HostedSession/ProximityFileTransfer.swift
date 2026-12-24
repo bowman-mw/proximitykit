@@ -62,7 +62,8 @@ public nonisolated enum ProximityFileAnswer: Equatable, Sendable {
 public nonisolated struct ProximityFileDestination: Equatable, Sendable {
     /// The file to make. Its folder must exist and it must not: nothing is ever written over. Until the
     /// whole file is checked, its bytes sit beside it, under this name with a random id and `.part` at
-    /// the end; an app that was ended in the middle of a transfer may find one left, and may delete it.
+    /// the end. An app that was ended in the middle of a transfer leaves one there, and removes it when it
+    /// starts next: see ``isPartialFile(_:)``.
     public let url: URL
     /// The file protection both are made with; nil for the folder's own.
     public let protection: FileProtectionType?
@@ -75,6 +76,16 @@ public nonisolated struct ProximityFileDestination: Equatable, Sendable {
     public init(url: URL, protection: FileProtectionType?) {
         self.url = url
         self.protection = protection
+    }
+
+    /// Whether `url` is named as the unfinished part of a received file. ProximityKit deletes its own ones
+    /// when a transfer ends, but cannot after its app was ended, and does not look for them: it knows
+    /// neither the app's folders nor whether another process is receiving into one. So an app deletes what
+    /// this is true for in the folders it receives into, before it starts any session there.
+    public static func isPartialFile(_ url: URL) -> Bool {
+        let parts = url.lastPathComponent.split(separator: ".", omittingEmptySubsequences: false)
+        guard url.isFileURL, parts.count >= 3, parts.last == "part" else { return false }
+        return UUID(uuidString: String(parts[parts.count - 2])) != nil
     }
 }
 
@@ -99,9 +110,7 @@ public nonisolated struct ProximityFileTransfer: Identifiable, Equatable, Sendab
         case asking
         /// Bytes are moving.
         case moving
-        /// It carries on later: the connection dropped, and it waits for the other device; or one of the
-        /// devices is locked and keeps the file locked too, and it waits for that device's app to call its
-        /// session's `appBecameActive()`.
+        /// It carries on later: ``ProximityFileTransfer/waitingFor`` says after what.
         case waiting
         /// Every byte is here and the whole file is being checked.
         case checking
@@ -119,6 +128,18 @@ public nonisolated struct ProximityFileTransfer: Identifiable, Equatable, Sendab
         }
     }
 
+    /// What a transfer that is ``State/waiting`` waits for.
+    public nonisolated enum WaitReason: Equatable, Sendable {
+        /// The other device: the connection dropped, or the file's stream broke and is about to be tried
+        /// again.
+        case connection
+        /// This device keeps the file locked. It goes on once the device is unlocked and the app calls its
+        /// session's `appBecameActive()`.
+        case lockedHere
+        /// The other device keeps its copy locked, and its app has to do the same there.
+        case lockedThere
+    }
+
     /// Why a transfer is over without a file.
     public nonisolated enum Failure: Equatable, Sendable {
         /// The receiving app said no, or takes no file this large.
@@ -133,6 +154,9 @@ public nonisolated struct ProximityFileTransfer: Identifiable, Equatable, Sendab
         case unreadable
         /// The receiving device could not write the file.
         case notStored
+        /// This device does not permit the file with the protection it has or was to get, though the device
+        /// is not locked: unlocking cannot help. The other device sees ``unreadable`` or ``notStored``.
+        case notPermitted
         /// The session ended first.
         case sessionEnded
         /// Its stream kept breaking while the connection held.
@@ -149,6 +173,8 @@ public nonisolated struct ProximityFileTransfer: Identifiable, Equatable, Sendab
     public let direction: Direction
     /// Where it is.
     public internal(set) var state: State
+    /// What it waits for; nil unless ``state`` is ``State/waiting``.
+    public internal(set) var waitingFor: WaitReason?
     /// The bytes that have moved: written to disk here, or handed to the connection.
     public internal(set) var bytesMoved = 0
     /// Where it carried on from after each drop, in bytes.
