@@ -334,8 +334,10 @@ jobs:
     # MeshSessionFollowupsTests (7 -> 8).
     # MOVED at 0.5.0's app-named meshes (2026-12-24): tests 1105 -> 1106, suites 155 -> 155, for
     # MeshSessionFollowupsTests (8 -> 9).
+    # MOVED at 0.5.0's files that left for their app (2026-12-24): tests 1106 -> 1105, suites 155 -> 155, for
+    # CrossVersionFixtureTests (33 -> 32).
     env:
-      MIN_TESTS: 1106
+      MIN_TESTS: 1105
       MIN_SUITES: 155
     steps:
       - uses: actions/checkout@v4

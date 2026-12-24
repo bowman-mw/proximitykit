@@ -943,18 +943,6 @@ import Testing
         }
     }
 
-    /// **The protected sidecar reads its value.** An unsealed sidecar file 0.1.0 wrote (its value's JSON)
-    /// loads ready, with no data loss, to the value written.
-    @Test func theProtectedSidecarReadsItsValue() throws {
-        defer { removeScratch() }
-        let url = try copiedFolder(nil).appendingPathComponent("protected-sidecar.json")
-        try fixture("0.1.0/protected-sidecar.json").write(to: url)
-        let sidecar = ProtectedSidecar<[String: Int]>(
-            fileURL: url, empty: [:], auditPrefix: "pktest.fixture.sidecar", observeProtectedData: false)
-        #expect(sidecar.state == .ready && !sidecar.dataLossOccurred)
-        #expect(sidecar.read() == ["alpha": 1, "beta": 2, "gamma": 3])
-    }
-
     // MARK: - Reading the folder
 
     /// The bundle's `Fixtures` folder, which the manifest copies whole into the test bundle.

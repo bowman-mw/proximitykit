@@ -518,7 +518,6 @@ import Testing
             "public typealias Role = ProximityRole",
             "public typealias RangingMode = ProximityRangingMode",
             "func beginSession(role: ProximityCoordinator.Role, policy: ProximityConnectionPolicy, localFingerprint: String)",
-            "var proximityTrustStore: any ProximityTrustStore { get }",
             "let eligible = Self.eligibleFriends(in: store.trustedProximityPeers)",
             "func recordSessionAudit(_ audit: ProximitySessionAudit)",
             "let name = ProximityDisplayName.peerDisplayName(raw, in: namespace)",
@@ -992,7 +991,7 @@ import Testing
     /// Types that stay in ProximityKit, each declared or extended there, which rule 6's matcher must
     /// find: its floor against a blind matcher.
     static let declarationFloorNames = [
-        "IdentityService", "ProximityHost", "ProximityPrekeyBundle", "PresenceAdvertisement", "ProtectedSidecar"
+        "IdentityService", "ProximityHost", "ProximityPrekeyBundle", "PresenceAdvertisement"
     ]
 
     /// Rule 6's matcher over lexed code, for `names`: a type keyword (`class`, `struct`, `enum`, `actor`,

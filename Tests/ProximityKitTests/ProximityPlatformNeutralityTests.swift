@@ -55,8 +55,7 @@
 //      door in FernletSocial, which Fernlet's `ProximityPlatformBoundaryTests` holds to the same rule.
 //
 // The first three rules are exact both ways: a new use fails, and a use that goes away fails too,
-// until its row is deleted. Every row is permanent: `ProtectedSidecar.swift`'s guarded UIKit import
-// (the protected-data retry, compiled only where UIKit is) and the NearbyInteraction provider's file,
+// until its row is deleted. One row is left, permanent: the NearbyInteraction provider's file,
 // guarded whole by `#if os(iOS)`. There is no device-name row, no directory row and no host-fact
 // default. The wall landed at plan step A0.6.0 as a ratchet over the tree before anything moved, with
 // seven seam rows, a device-name row, a directory row and a host-fact default, and each transient row
@@ -192,9 +191,9 @@ import Testing
         "Dispatch", "Compression", "simd"
     ]
 
-    /// Every platform module a ProximityKit file imports, exactly, and both rows are permanent:
-    /// `ProtectedSidecar`'s protected-data retry, which observes UIKit's protected-data notification and
-    /// compiles out without it; and the NearbyInteraction provider, `NIRangingSession`, its whole file
+    /// Every platform module a ProximityKit file imports, exactly, and the one row is permanent (the
+    /// second, a file store's UIKit import, left for Fernlet with its file at 0.5.0):
+    /// the NearbyInteraction provider, `NIRangingSession`, its whole file
     /// under `#if os(iOS)` since A0.6.3 (NearbyInteraction's module ships in the macOS SDK with every
     /// type it declares unavailable there, so `canImport` would not keep it out of a macOS build). No
     /// transient row is left: the coordinator's, the mesh manager's and the recipe-share manager's
@@ -202,8 +201,6 @@ import Testing
     /// `UIDevice`, at A0.6.2, and the Live Activity reaper's ActivityKit, with the reaper, which is the
     /// app's, at A0.6.4.
     static let seamRows: [SeamRow] = [
-        SeamRow(path: "HeartSharing/ProtectedSidecar.swift", module: "UIKit",
-                guarded: .partial("canImport(UIKit)"), exit: nil),
         SeamRow(path: "Ranging/NIRangingSession.swift", module: "NearbyInteraction",
                 guarded: .wholeFile("os(iOS)"), exit: nil)
     ]

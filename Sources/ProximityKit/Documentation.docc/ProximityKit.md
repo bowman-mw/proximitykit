@@ -136,11 +136,11 @@ authorization; only blocked keys ban) and `CoachSessionTrustPolicy` for the futu
 (only a remembered `.trainer` pairing auto-confirms), and `ProximityTrustVault`, Fernlet's too and in
 `FernletConnections`, is the persistent record store behind both, holding the
 friend/removed/blocked/reported lifecycle and the audit trail. What the device remembers about a
-peer, whichever session is running, Fernlet's features ask the host's ``ProximityTrustStore``
+peer, whichever session is running, Fernlet's features ask the host's `ProximityTrustStore`
 (the `proximityTrustStore` requirement of `FernletSocial`'s host refinement, `FernletSocialHost`):
 whether a key is a remembered, unrevoked peer and whether it is blocked, before a friend-state
-payload, a moderation report or a heart crosses; this module declares the protocol and asks it
-nothing itself, and Fernlet's app answers with that vault. The coordinator records its audit events through the same policy, in this
+payload, a moderation report or a heart crosses; the protocol is Fernlet's too since
+0.5.0, and Fernlet's app answers with that vault. The coordinator records its audit events through the same policy, in this
 module's own ``ProximitySessionAudit``, and names no host's record: Fernlet's policies convert each
 into the persisted `TrainerAuditEvent` the vault keeps.
 
@@ -404,10 +404,10 @@ cross-platform stable; the legacy JSON encoder is retained verify-only). Persist
 stance throughout: small device-local files under the root the host states (Fernlet's
 `Application Support/Fernlet`), with `.completeFileProtection` on iOS,
 never synced. This module's own two durable surfaces, the mesh session context and the routed store,
-are sealed (see "Two durable surfaces" below); data of record a host's feature keeps loads through
-``ProtectedSidecar``, which classifies read failures so a locked-device read can never be mistaken
+are sealed (see "Two durable surfaces" below); data of record Fernlet's features keep loads through
+`FernletSocial`'s `ProtectedSidecar` (this module's until 0.5.0), which classifies read failures so a locked-device read can never be mistaken
 for "empty" and overwrite real data — `FernletSocial`'s heart ledger and its three heart-drop
-sidecars, the last sealed at rest through the ``SidecarSeal`` hooks by that module's
+sidecars, the last sealed at rest through its `SidecarSeal` hooks by that module's
 `HeartDropSidecarSeal` — while `FernletSocial`'s best-effort stores share that module's own naive
 JSON sidecar, `JSONSidecarFile`. Key
 material lives in the keychain, ThisDeviceOnly. Keys a host keeps beside the identity's rows, under
@@ -445,11 +445,7 @@ The heart-drop sidecars sit on the same root and need one thing more, which `Fer
 `HeartDropStorageScope` carries: they are SEALED, and their key lives under the heart-drop keychain
 service, so isolating them means a (directory, keychain service) pair, always both (that module's
 landing page says why, and how the format's retired `FSC1` generation is refused by name yet still
-classified). The mechanism stays here: ``SidecarSeal``'s `isSealed` predicate is what splits a file
-into "sealed" and "legacy plaintext v0 — read it as JSON and re-seal it", and bytes whose open
-throws ``SidecarSeal/SealError/legacyFormatRetired`` meet ``ProtectedSidecar``'s unopenable-sealed
-policy (quarantined or deleted, as the store chose, the loss latched), never the corrupt-plaintext
-path.
+classified).
 
 Before changing anything here, read the wire-compatibility notes on the type you are touching:
 canonical signing bytes, sealed-payload framing (``SealedPayloadFraming``), the freeze/park
@@ -938,8 +934,6 @@ where its framework is usable:
   only: its whole file is under `#if os(iOS)`. NearbyInteraction's module ships in the macOS SDK with
   every type it declares unavailable there, so `canImport` would not keep it out of a Mac build. A host
   without ranging answers ``NoopRangingProvider``.
-- ``ProtectedSidecar``'s protected-data retry observes UIKit's protected-data notification under
-  `#if canImport(UIKit)` and compiles out without it, so on a Mac a read retries on access only.
 
 **The gate.** `Scripts/macos-build-check.sh` builds the package's `MacReady` product, which names the
 Mac-ready set: this module, and `FernletFoundation`, `FernletCrypto` and `FernletDomainModel`, which a
@@ -975,7 +969,7 @@ checks them; plan step P0.2 and A1's device lanes prove them on hardware.
 | Local network | `NSLocalNetworkUsageDescription`, and `NSBonjourServices` listing its namespace's service types (Fernlet's are in `App/Fernlet/Info.plist`); when sandboxed, `com.apple.security.network.client` and `com.apple.security.network.server`, because the radios both listen and dial. |
 | Routed access gate | ``MeshNetworkManager``'s gate starts ``MeshRoutedAccessGate/closed``, and its three facts are iOS-shaped. A Mac host answers each in the same meaning, `protectedDataAvailable` (the user's session is unlocked and the host's keys are readable), `appIsForeground` (the app is active) and `duressActive` (its own lock's duress session, or `false`), and pushes them through ``MeshNetworkManager/applyRoutedAccessGate(_:now:)`` on every change; otherwise nothing routed is ever decrypted. |
 | Lifecycle | macOS never suspends a process, while Fernlet's run policy (the app's) leans on iOS suspension, so a Mac host stops or holds the radios itself. App Nap can stretch the mesh radio's 1 s poll and its 30 s heartbeat past the 90 s QUIC idle reap, so a Mac host holds a user-initiated `ProcessInfo` activity while a session is live. |
-| Protected data | ``ProtectedSidecar``'s retry observer compiles out without UIKit, so its reads retry on access only. Data protection's file-protection classes are iOS's; on a Mac, the sealed stores carry the at-rest guarantee. |
+| Protected data | Data protection's file-protection classes are iOS's; on a Mac, the sealed stores carry the at-rest guarantee. |
 | Peer-to-peer | The mesh radio asks for peer-to-peer Wi-Fi everywhere but the simulator, macOS included, so a Mac uses AWDL beside its other interfaces; the cellular ban is moot there. Untested on a Mac until plan step P0.2. |
 | Ranging | Answer ``NoopRangingProvider`` from ``ProximityHost/makeProximityRangingProvider()``, so every session commits by hand or by the QR ceremony. An iOS host that answers ``NIRangingSession`` must declare `NSNearbyInteractionUsageDescription`. |
 | Name | ``ProximityHost/proximityFallbackDisplayName`` is a generic word, a token that is never localized, and never the Computer Name (`Host.current().localizedName`, `SCDynamicStoreCopyComputerName`, `ProcessInfo.processInfo.hostName`), because it rides the recipe radio's unauthenticated TXT record. |
@@ -2105,8 +2099,7 @@ Each connection's provider is its host's (``ProximityHost/makeProximityRangingPr
 
 The session trust policies, the coach session contract, the keep-as-friend review and the trainer
 export body are Fernlet's rules, and the trust vault holds Fernlet's records, so they live in
-`FernletConnections`. The managers ask the host's records their two trust questions through
-``ProximityTrustStore``, which Fernlet's vault answers; a manager gets each
+`FernletConnections`. A manager gets each
 connection's policy from ``ProximityHost/makeProximityTrustPolicy()``, and a
 coordinator refuses any inbound message over its policy's
 ``ProximityConnectionPolicy/maximumInboundBytes`` before decoding it. A coordinator records its audit events through its policy as ``ProximitySessionAudit``
@@ -2116,9 +2109,7 @@ into the `TrainerAuditEvent` the vault keeps). The vault is not itself a policy.
 
 - ``ProximityTrustPolicy``
 - ``ProximitySessionAudit``
-- ``ProximityTrustStore``
 - ``CoachVerificationCeremony``
-- ``FriendsDiscoveryEntry``
 - ``ProximityVerifyQR``
 - ``ProximityVerifySignature``
 - ``VerifyChallengePayload``
@@ -3665,11 +3656,6 @@ records and its durability proof, and the mesh's session hearts are `FernletSoci
 bundle the signed identity introduction carries is this module's wire type.
 
 - ``ProximityPrekeyBundle``
-
-### Protected sidecar persistence
-
-- ``ProtectedSidecar``
-- ``SidecarSeal``
 
 ### Tap rendezvous
 

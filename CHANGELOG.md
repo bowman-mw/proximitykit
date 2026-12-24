@@ -61,6 +61,8 @@ change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, s
 
 ### Removed
 
+- **What only one app used**: `ProtectedSidecar` with `SidecarSeal`, `ProximityTrustStore` and `FriendsDiscoveryEntry`
+  are that app's files now. ProximityKit asked none of them anything. The 0.1.0 fixture of a sidecar stays in the folder.
 - `ProximityCommitDetector.commitDistanceMeters` and `.commitDwellSeconds`. An app that draws "close enough" asks its
   own hold: `hold.contains(meters)`.
 - `ProximityCoordinator.maxTrainerModeInboundBytes`: the size is the policy's.

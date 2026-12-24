@@ -12,7 +12,7 @@
 suite	file	cells
 ClockDifferenceTests	ClockDifferenceTests.swift	5
 ConnectionPolicyTests	ConnectionPolicyTests.swift	9
-CrossVersionFixtureTests	CrossVersionFixtureTests.swift	33
+CrossVersionFixtureTests	CrossVersionFixtureTests.swift	32
 EphemeralMeshTLSIdentityTests	NetworkMeshTransportTests.swift	5
 ExampleNamespaceTests	ExampleNamespaceTests.swift	5
 FakePeerTransportTests	PeerTransportNeutralityTests.swift	10

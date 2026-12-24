@@ -225,7 +225,7 @@ import Testing
     /// known to call one directly, and the types whose construction or statics reach one.
     static let packageKeychainNeedles = [
         "SecItem", "KeychainItem", "ensureProvisioned(", "IdentityService", "DeviceBindingID", "StoragePreferences",
-        "ColumnCrypto", "ProtectedSidecar", ".forSeal(", ".forOpen(", "wipeForDeleteAll(", "MeshSessionSealKey",
+        "ColumnCrypto", ".forSeal(", ".forOpen(", "wipeForDeleteAll(", "MeshSessionSealKey",
         "MeshRoutedSealKey", "MeshNetworkManager", "ProximityPairSession", "ProximityCoordinator"
     ]
 
@@ -563,7 +563,7 @@ import Testing
     static let packageNamespaceWallLines = [
         #""func beginSession(role: ProximityCoordinator.Role, policy: ProximityConnectionPolicy, localFingerprint: String)","#,
         #""public final class ProximityCoordinator {","#,
-        #""IdentityService", "ProximityHost", "ProximityPrekeyBundle", "PresenceAdvertisement", "ProtectedSidecar""#
+        #""IdentityService", "ProximityHost", "ProximityPrekeyBundle", "PresenceAdvertisement""#
     ]
 
     /// The package's platform wall (rule I9), whose lines that spell a keychain or location needle as data
@@ -584,7 +584,6 @@ import Testing
     /// The platform wall's lines that spell a keychain or location needle inside a literal, each exact
     /// as trimmed (rule I9).
     static let packagePlatformWallLines = [
-        #"SeamRow(path: "HeartSharing/ProtectedSidecar.swift", module: "UIKit","#,
         #".identifier("applicationSupportDirectory"), .identifier("documentDirectory"),"#,
         #".identifier("documentsDirectory"), .identifier("cachesDirectory"), .identifier("libraryDirectory"),"#,
         #".identifier("temporaryDirectory"), .identifier("NSTemporaryDirectory"), .identifier("NSHomeDirectory"),"#,
@@ -2182,8 +2181,10 @@ import Testing
     /// MeshSessionFollowupsTests (7 -> 8).
     /// MOVED at 0.5.0's app-named meshes (2026-12-24): tests 1105 -> 1106, suites 155 -> 155, for
     /// MeshSessionFollowupsTests (8 -> 9).
+    /// MOVED at 0.5.0's files that left for their app (2026-12-24): tests 1106 -> 1105, suites 155 -> 155, for
+    /// CrossVersionFixtureTests (33 -> 32).
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1106
+    static let measuredDeclaredTests = 1105
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three
