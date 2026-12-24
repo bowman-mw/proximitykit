@@ -88,6 +88,25 @@ struct MeshSessionFollowupsTests {
         manager.leaveMesh()
     }
 
+    // MARK: 2b. A problem is a reason
+
+    /// A joiner whose admission does not stand is not let in, and the app is handed the reason to word.
+    @Test func aGrantThatCannotBeKeptIsAReasonTheAppDismisses() async throws {
+        let manager = MeshNetworkManager(store: store, transport: FakeMeshTransportSession())
+        let mesh = makeMesh(manager, others: [])
+        manager.currentMesh = mesh
+        // Another device founded it and never admitted this one, so no admission of this one's stands.
+        manager.seedMembershipLedgerForTesting(
+            meshID: mesh.meshID, founderSigningPublicKey: Data(repeating: 9, count: 32), ledger: MeshMembershipLedger())
+        #expect(manager.meshProblem == nil)
+        manager.allowAdmission(request(meshID: mesh.meshID, key: 0x01))
+        // R2: two seconds at most.
+        for _ in 0..<400 where manager.meshProblem == nil { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(manager.meshProblem == .joinerNotLetIn, "an admission that does not stand was granted")
+        manager.clearMeshProblem()
+        #expect(manager.meshProblem == nil)
+    }
+
     // MARK: 3. Join requests expire
 
     /// A request is stamped when it appears, survives just short of its lifetime, and is declined at

@@ -500,7 +500,7 @@ in this module's own tests `PackageTestTreeWallTests` holds the same rule over i
 
 ### Localization: nothing on the wire is display copy
 
-The module ships no string catalog and no copy vault: nothing it hands out is resolved display text. The one resolved line the mesh carries, the camera's hold-failure line that `FernletSocial`'s session photos publish on the engine's `meshError`, is that module's (`FernletSocialCopy.Camera`, over `FernletSocial`'s own catalog). The name placeholders a person reads when ``PeerNameDisplay`` refuses a name are the host's, not this module's: Fernlet's two ("Someone nearby", "Someone you met") are `FernletConnections`' extension of the type and resolve against that module's catalog (`FernletConnectionsCopy.Peer`, keys `proximity.peer.someoneNearby` and `proximity.peer.someoneYouMet`). A placeholder is resolved display text and never a token: it must not be persisted, put in a roster or vault row, or sent. The three SwiftUI surfaces the review needs — the friend-photo review sheet, the keep-friends prompt, and the photo-save failure alert — and their 28 keys are `FernletProximityUI`'s (`FernletProximityUICopy` and that module's own catalog). Those strings were bare literals once, and a `LocalizedStringKey` literal inside an SPM module resolves against `Bundle.main`, which never consults the module's catalog: untranslatable English with a clean build. Six of them were hiding inside ternaries (`Button(isKept ? "Keeping" : "Keep")`) or in `LocalizedStringKey`-typed properties, where no call-site scan could see them; `LocalizationBoundaryTests.packageDisplayLiteralsPassModuleBundle()` now catches both shapes. **A copy vault is display copy only.** Nothing below may go in one.
+The module ships no string catalog and no copy vault: nothing it hands out is resolved display text. What goes wrong inside a session is a typed ``MeshSessionProblem`` on ``MeshNetworkManager/meshProblem``, for the app to word. The name placeholders a person reads when ``PeerNameDisplay`` refuses a name are the host's, not this module's: Fernlet's two ("Someone nearby", "Someone you met") are `FernletConnections`' extension of the type and resolve against that module's catalog (`FernletConnectionsCopy.Peer`, keys `proximity.peer.someoneNearby` and `proximity.peer.someoneYouMet`). A placeholder is resolved display text and never a token: it must not be persisted, put in a roster or vault row, or sent. The three SwiftUI surfaces the review needs — the friend-photo review sheet, the keep-friends prompt, and the photo-save failure alert — and their 28 keys are `FernletProximityUI`'s (`FernletProximityUICopy` and that module's own catalog). Those strings were bare literals once, and a `LocalizedStringKey` literal inside an SPM module resolves against `Bundle.main`, which never consults the module's catalog: untranslatable English with a clean build. Six of them were hiding inside ternaries (`Button(isKept ? "Keeping" : "Keep")`) or in `LocalizedStringKey`-typed properties, where no call-site scan could see them; `LocalizationBoundaryTests.packageDisplayLiteralsPassModuleBundle()` now catches both shapes. **A copy vault is display copy only.** Nothing below may go in one.
 
 This module, and the host's namespace and features over it, ship English sentences that a bulk
 localization pass will read as UI strings and that must never become `String(localized:)`. Every
@@ -3262,7 +3262,7 @@ only the transport is conditional, so a solo member's capture is silent rather t
 ``MeshRoutedShareRefusal`` names what a failed mint failed at, published as a frozen token on the
 manager's observed `routedShareRefusal` (a sender reports one through
 ``MeshNetworkManager/noteRoutedShareRefusal(_:error:)``) for the app to fork into localized copy (the P5 review's
-finding 5 retired the in-package `meshError` sentence). Wrap keys come from **handshake-verified** sources only — a live slot's verified key, or the
+finding 5 retired the in-package sentence). Wrap keys come from **handshake-verified** sources only — a live slot's verified key, or the
 session-roster entry written from that same value — so a destination with neither refuses the whole
 mint by name: the stated outage covers a star topology, a roster above the slot cap and any
 resumption, and the real fix is a signed key-advertisement frame, handed forward.
@@ -3512,6 +3512,7 @@ back out of the ledger**. A developed, departed or terminated mesh is barred fro
 - ``MeshRoutedItemBodyFormat``
 - ``MeshRoutedShareSkip``
 - ``MeshRoutedShareRefusal``
+- ``MeshSessionProblem``
 - ``MeshRoutedOriginationOutcome``
 - ``MeshRoutedDeliveryError``
 - ``MeshRoutedOriginQuotaKey``

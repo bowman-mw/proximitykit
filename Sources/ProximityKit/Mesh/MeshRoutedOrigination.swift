@@ -15,8 +15,8 @@
 //
 // Not here: any user copy. Every case below is a frozen English token for an audit line and a
 // switch; the manager publishes the refusal on `routedShareRefusal` and the APP forks the sentence
-// per case (`RoutedShareRefusalCopy`), so it localizes — the `meshError` `String` seam this first
-// rode rendered English in every language (D-13.15; the P5 review's finding 5).
+// per case (`RoutedShareRefusalCopy`), so it localizes; the `String` this first
+// was rendered English in every language (D-13.15; the P5 review's finding 5).
 
 import Foundation
 

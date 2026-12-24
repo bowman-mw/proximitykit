@@ -135,12 +135,17 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     /// never persisted. A live link is not cut by setting this: ``removeLocally(_:)`` does that.
     @ObservationIgnored public var barredSigningPublicKeys: Set<Data> = []
 
-    public var meshError: String?
+    /// The last thing that went wrong inside the session, for the app to word, or nil. Observed; a later one
+    /// replaces it, and ``clearMeshProblem()`` dismisses it. An app's own troubles are its own to publish.
+    public private(set) var meshProblem: MeshSessionProblem?
+
+    /// Dismisses the problem the app has shown.
+    public func clearMeshProblem() {
+        meshProblem = nil
+    }
 
     /// A radio start-up failure (advertising or browsing failed to begin) during discovery, kept
-    /// SEPARATE from `meshError`. `meshError` is multiplexed across in-session conditions (photo
-    /// quota, key-rotation exclusion) that are surfaced by `DisposableCameraView` — which only
-    /// exists inside a session. A discovery failure happens BEFORE any session, so it had no
+    /// SEPARATE from ``meshProblem``, whose conditions a host shows inside a session. A discovery failure happens BEFORE any session, so it had no
     /// reachable UI and the search spun forever in silence. This drives the Friends-screen
     /// discovery-failure banner instead. On device the near-certain cause is a declined Local
     /// Network prompt. Set only by the transport `onTransportError`; cleared on every (re)search.
@@ -2089,8 +2094,8 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
     ///
     /// No third `MeshRoutedDeliveryHoldCause`: that observable states what this device HOLDS, not
     /// what it failed to send. No sentence is composed here: a `String` written inside the package
-    /// renders in English in every language, which is the live defect of the `meshError` seam this
-    /// refusal used to ride.
+    /// renders in English in every language, which was the defect of the `String` this
+    /// refusal, and every ``MeshSessionProblem``, used to be.
     ///
     /// Public so a host's feature that originates routed items reports a refusal through the one
     /// surface the app already shows. The contract: `refusal` becomes ``routedShareRefusal``'s value,
@@ -2158,7 +2163,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             // Recovery is "no grant" — the requester keeps waiting — so the drop is NAMED (R7);
             // without this the admitter looks like it simply ignored the request.
             ProximityAudit.log("mesh.admissionGrant.signFailed", context: ["error": String(describing: error)])
-            meshError = Self.admissionGrantFailureMessage
+            meshProblem = .joinerNotLetIn
             return
         }
         let wrapped = wrappedKeyForGrant(to: request)
@@ -2166,7 +2171,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         // grant goes out, and the record is what carries the joiner onto every member's roster.
         guard recordGrantedAdmission(token) else {
             ProximityAudit.log("mesh.admissionGrant.droppedNotDurable")
-            meshError = Self.admissionGrantFailureMessage
+            meshProblem = .joinerNotLetIn
             return
         }
         let grant = MeshAdmissionGrantPayload(
@@ -2213,10 +2218,6 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             return (nil, groupKey.epoch)
         }
     }
-
-    /// What the admitter's own screen says when a grant could not be signed or could not be made
-    /// durable. Display copy, held once so the two refusal paths cannot drift apart.
-    private static let admissionGrantFailureMessage = "Couldn't let them in just now — ask them to try again."
 
     public func declineAdmission(_ request: MeshAdmissionRequestPayload) {
         pendingAdmissionRequests.removeAll { $0.requesterSigningPublicKey == request.requesterSigningPublicKey }
@@ -10777,7 +10778,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         handlers.onTransportError = { [weak self] message in
             // Discovery failed to start (e.g. a declined Local Network prompt, or a service type
             // missing from NSBonjourServices) — surface it instead of searching forever in
-            // silence. Its own property, not `meshError`: the only `meshError` view lives inside a
+            // silence. Its own property, not `meshProblem`: a host shows that one inside a
             // session, which by definition does not exist yet at a discovery failure.
             self?.discoveryError = message
         }
@@ -13503,7 +13504,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
                 "mesh.keyRotation.selfUnwrapFailed",
                 context: ["error": String(describing: error)]
             )
-            meshError = "Couldn't start the new session key. Rejoining…"
+            meshProblem = .newKeyNotStarted
             clearEpochKeyring()
         }
     }
@@ -13600,7 +13601,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             // Excluded from this rotation — surface a non-modal warning and initiate rejoin. This
             // is the branch a removed or departed member lands in (plan §8.3), and the reason its
             // old key still opens in-flight frames for at most the predecessor grace window.
-            meshError = "You were excluded from the key rotation. Rejoining…"
+            meshProblem = .leftOutOfNewKey
             clearEpochKeyring()
             if let mesh = currentMesh {
                 sendAdmissionRequest(for: mesh)
@@ -13618,7 +13619,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
                 "mesh.keyRotation.unwrapFailed",
                 context: ["error": String(describing: error)]
             )
-            meshError = "Couldn't join the new session key. Rejoining…"
+            meshProblem = .newKeyNotOpened
             clearEpochKeyring()
             if let mesh = currentMesh {
                 sendAdmissionRequest(for: mesh)

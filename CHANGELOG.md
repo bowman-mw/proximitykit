@@ -41,6 +41,9 @@ change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, s
 - A tap rendezvous taps on the hold of its pair profile's policy, and one without a hold never starts
   (`<auditArea>.profile.hasNoHold`).
 - `ProximityCommitDetector`'s initializer is `init(hold:)`.
+- **What goes wrong inside a mesh is a reason, not an English sentence.** `MeshNetworkManager.meshProblem`, a
+  `MeshSessionProblem`, replaces `meshError`; `clearMeshProblem()` dismisses it. An app that wrote its own sentences into
+  `meshError` publishes them itself.
 
 ### Added
 
