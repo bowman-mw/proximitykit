@@ -553,7 +553,7 @@ it starts nothing (``MeshSessionProblem/namespaceHasNoMesh``). Tokens are
 plain `String`s, wire data rather than labels, and decoding never produces one. Its
 ``ProximityNamespace/Installation`` is what belongs to one app on one device: the identity's
 keychain service and its four accounts, the two seal-key rows, the default directory name and the
-three storage names, the radios' log subsystem, and how it shows a peer's name
+three storage names (an app without a mesh names neither the rows nor the three names), the radios' log subsystem, and how it shows a peer's name
 (``ProximityNamespace/PeerNames``: the most characters a peer's sanitized name keeps and the floor
 shown for one that sanitizes to nothing). Two apps that share a family speak one wire and
 still never share a key, a file or a log stream. What names a format rather than an app stays this
@@ -2067,7 +2067,7 @@ Release build the environment-reading half is compiled out entirely.
 and dials the row its person picks. Each has a ``ProximityHostedPair`` for messages and files. It is for two
 devices that have never met and share no identity: it uses no ``IdentityService``, no
 ``ProximityIdentityEnvelope`` and no trust policy, and runs on a radio and labels of its own,
-``ProximityNamespace/HostedSession``, which a family declares or leaves nil. Without that group, or on a
+``ProximityNamespace/HostedSession``, which a family declares or leaves nil, with or without a mesh. Without that group, or on a
 namespace that is not sound, a session refuses to start.
 
 **The listing** holds a version, a random id, the name and the number, and no key or fingerprint. The app

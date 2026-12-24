@@ -32,19 +32,20 @@ import Testing
     let host: ProximityHostedSession
     let guest: ProximityGuestSession
 
-    init(timing: HostedTiming = HostedFakeRoom.timing) {
+    init(timing: HostedTiming = HostedFakeRoom.timing, namespace: ProximityNamespace = .hostedTest) {
         host = ProximityHostedSession(
-            namespace: .hostedTest, limits: Self.limits, timing: timing, transport: FakeHostedRadio(air)
+            namespace: namespace, limits: Self.limits, timing: timing, transport: FakeHostedRadio(air)
         )
-        guest = Self.guest(in: air, timing: timing)
+        guest = Self.guest(in: air, timing: timing, namespace: namespace)
     }
 
     /// Another guest in the room, as patient as a person.
     static func guest(
-        in air: FakeHostedAir, timing: HostedTiming = HostedFakeRoom.timing, return: Duration = .seconds(3_600)
+        in air: FakeHostedAir, timing: HostedTiming = HostedFakeRoom.timing, return: Duration = .seconds(3_600),
+        namespace: ProximityNamespace = .hostedTest
     ) -> ProximityGuestSession {
         ProximityGuestSession(
-            namespace: .hostedTest, limits: limits,
+            namespace: namespace, limits: limits,
             patience: ProximityGuestPatience(dial: .seconds(3_600), return: `return`), timing: timing, transport: FakeHostedRadio(air)
         )
     }

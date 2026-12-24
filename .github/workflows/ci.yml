@@ -349,8 +349,10 @@ jobs:
     # (HostedFilePiecesTests 6, HostedJoinTests 7, HostedListingTests 6, HostedLockedFileTests 8, HostedPairTransferTests 9,
     # HostedSealTests 5, HostedSessionAttackTests 13, HostedSessionPublicAPITests 7, HostedSessionRuleTests 13).
     # ARITHMETIC CHECK: 1121 + 74 = 1195 and 158 + 9 = 167.
+    # MOVED at 0.5.0's optional mesh beside the hosted session (2026-12-24): tests 1195 -> 1198, suites 167 -> 167,
+    # for MeshlessNamespaceTests (3 -> 6).
     env:
-      MIN_TESTS: 1195
+      MIN_TESTS: 1198
       MIN_SUITES: 167
     steps:
       - uses: actions/checkout@v4

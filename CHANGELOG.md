@@ -94,7 +94,8 @@ no fixture folder.
   `membershipRecordKinds` are optional. A mesh is stated whole or not at all (`Violation.incompleteMesh(field:)`). A
   `MeshNetworkManager` on a namespace without one starts nothing: `meshProblem` is `namespaceHasNoMesh`, and
   `mesh.namespace.hasNoMesh` is logged. A pair session, a tap rendezvous and presence work as before. The example app's
-  namespace now states five labels where it stated thirty-seven.
+  namespace now states five labels where it stated thirty-seven. Nor does such an app name the two mesh keychain rows or
+  the three mesh file names: `Keychain(identity:)` and `Storage(directoryName:)`, which a family with a mesh is refused with.
 - **Small items are any app's**, a short message or a snippet such as JSON, sent to a mesh and delivered only when the
   app's `MeshRoutedLedgerJudge` accepts it. Its row says how large one may be, at most
   `MeshRoutedTypeEntry.smallItemCeilingBytes` (64 KiB); a larger row is cut to it. `MeshRoutedOpaqueBody` is a ready body

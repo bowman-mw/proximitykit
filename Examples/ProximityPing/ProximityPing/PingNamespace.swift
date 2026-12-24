@@ -101,14 +101,8 @@ private nonisolated enum ProximityPingLiterals {
             identity: ProximityNamespace.Keychain.IdentityRows(
                 service: "org.example.proximityping.identity", signingPrivateKey: "signing.private",
                 keyAgreementPrivateKey: "agreement.private", signingPublicKeyCache: "signing.public",
-                keyAgreementPublicKeyCache: "agreement.public"),
-            meshSessionSealKey: ProximityNamespace.Keychain.Row(
-                service: "org.example.proximityping.mesh-session", account: "session.seal"),
-            meshRoutedSealKey: ProximityNamespace.Keychain.Row(
-                service: "org.example.proximityping.mesh-routed", account: "routed.seal")),
-        storage: ProximityNamespace.Storage(
-            directoryName: "ProximityPing", meshSessionContextFileName: "Session.sealed",
-            meshRoutedIndexFileName: "Routed.sealed", meshRoutedChunkDirectoryName: "RoutedChunks"),
+                keyAgreementPublicKeyCache: "agreement.public")),
+        storage: ProximityNamespace.Storage(directoryName: "ProximityPing"),
         logSubsystem: "org.example.proximityping",
         peerNames: ProximityNamespace.PeerNames(maxLength: 24, floor: "A nearby device")
     )

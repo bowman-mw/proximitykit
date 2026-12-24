@@ -95,18 +95,21 @@ nonisolated extension ProximityNamespace {
         violations += presentationViolations(family.radios)
         violations += peerNameViolations(
             installation.peerNames, meshInstanceNamePrefix: family.radios.meshInstanceNamePrefix)
-        violations += incompleteMeshViolations(family)
+        violations += incompleteMeshViolations(family, installation)
         return violations.isEmpty ? .sound : .unsound(violations)
     }
 
     // MARK: Mesh
 
-    /// The mesh's six places, stated all or none: a family with some of them would sign, seal or listen under
-    /// a value nobody wrote.
+    /// The mesh's six places in a family, stated all or none, and with them its two in the installation: a mesh
+    /// with some of them would sign, seal, store or listen under a value nobody wrote. An installation may name
+    /// the mesh's rows and files without a mesh; nothing is kept under them.
     ///
-    /// - Parameter family: The family to judge.
-    /// - Returns: The places left out, in field order, when any other is stated.
-    private static func incompleteMeshViolations(_ family: Family) -> [Violation] {
+    /// - Parameters:
+    ///   - family: The family to judge.
+    ///   - installation: The installation to judge.
+    /// - Returns: The places left out, in field order, when the family states any.
+    private static func incompleteMeshViolations(_ family: Family, _ installation: Installation) -> [Violation] {
         let purposes = family.purposes
         let places: [(field: String, isStated: Bool)] = [
             (field: "family.purposes.signature", isStated: purposes.signature.meshAdmissionTokenV2.role != .unstated),
@@ -118,7 +121,12 @@ nonisolated extension ProximityNamespace {
         ]
         // R2: six places.
         guard places.contains(where: { $0.isStated }) else { return [] }
-        return places.filter { !$0.isStated }.map { Violation.incompleteMesh(field: $0.field) }
+        let kept: [(field: String, isStated: Bool)] = [
+            (field: "installation.keychain", isStated: installation.keychain.statesMesh),
+            (field: "installation.storage", isStated: installation.storage.statesMesh)
+        ]
+        // R2: eight places.
+        return (places + kept).filter { !$0.isStated }.map { Violation.incompleteMesh(field: $0.field) }
     }
 
     // MARK: Labels
@@ -795,10 +803,13 @@ nonisolated extension ProximityNamespace.MeshMessages {
 
 nonisolated extension ProximityNamespace.Keychain {
 
-    /// The three services with their paths from the namespace root, in declaration order.
+    /// The services the host named, with their paths from the namespace root, in declaration order: three, or the
+    /// identity's alone without a mesh.
     var serviceFields: [(field: String, value: String)] {
-        [
-            (field: "installation.keychain.identity.service", value: identity.service),
+        let own = (field: "installation.keychain.identity.service", value: identity.service)
+        guard statesMesh else { return [own] }
+        return [
+            own,
             (field: "installation.keychain.meshSessionSealKey.service", value: meshSessionSealKey.service),
             (field: "installation.keychain.meshRoutedSealKey.service", value: meshRoutedSealKey.service)
         ]
@@ -815,9 +826,10 @@ nonisolated extension ProximityNamespace.Keychain {
         ]
     }
 
-    /// The two seal-key accounts with their paths from the namespace root, in declaration order.
+    /// The two seal-key accounts with their paths from the namespace root, in declaration order; none without a mesh.
     var sealKeyAccountFields: [(field: String, value: String)] {
-        [
+        guard statesMesh else { return [] }
+        return [
             (field: "installation.keychain.meshSessionSealKey.account", value: meshSessionSealKey.account),
             (field: "installation.keychain.meshRoutedSealKey.account", value: meshRoutedSealKey.account)
         ]
@@ -832,9 +844,10 @@ nonisolated extension ProximityNamespace.Storage {
     }
 
     /// The three names inside the directory with their paths from the namespace root, in declaration
-    /// order.
+    /// order; none without a mesh.
     var entryFields: [(field: String, value: String)] {
-        [
+        guard statesMesh else { return [] }
+        return [
             (field: "installation.storage.meshSessionContextFileName", value: meshSessionContextFileName),
             (field: "installation.storage.meshRoutedIndexFileName", value: meshRoutedIndexFileName),
             (field: "installation.storage.meshRoutedChunkDirectoryName", value: meshRoutedChunkDirectoryName)

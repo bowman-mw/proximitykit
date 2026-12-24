@@ -135,7 +135,7 @@ MeshStrangerDoorTests	TapRendezvousTests.swift	2
 MeshTransferStreamTableTests	NetworkMeshTransportTests.swift	19
 MeshTunnelConvergenceTests	NetworkMeshTransportTests.swift	11
 MeshTunnelEndReasonTests	NetworkMeshTransportTests.swift	3
-MeshlessNamespaceTests	MeshlessNamespaceTests.swift	3
+MeshlessNamespaceTests	MeshlessNamespaceTests.swift	6
 NearbyRangingSessionTests	NearbyRangingSessionTests.swift	10
 NetworkMeshSessionTests	NetworkMeshTransportTests.swift	15
 NetworkMeshWireTests	NetworkMeshTransportTests.swift	6

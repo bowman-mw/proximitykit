@@ -31,7 +31,10 @@ extension ProximityNamespace {
             vocabulary: Vocabulary(
                 session: packageTest.family.vocabulary.session, payloads: packageTest.family.vocabulary.payloads,
                 capabilities: packageTest.family.vocabulary.capabilities)),
-        installation: packageTest.installation)
+        installation: Installation(
+            keychain: Keychain(identity: packageTest.installation.keychain.identity),
+            storage: Storage(directoryName: packageTest.installation.storage.directoryName),
+            logSubsystem: packageTest.installation.logSubsystem, peerNames: packageTest.installation.peerNames))
 }
 
 /// A family without a mesh: sound, small, and refused by a mesh manager; and half a mesh is no family.
@@ -77,6 +80,80 @@ struct MeshlessNamespaceTests {
             .incompleteMesh(field: "family.purposes.aead"), .incompleteMesh(field: "family.purposes.hash")
         ])
         #expect(violations(purposes: whole.purposes, radios: whole.radios).isEmpty)
+        let unkept = ProximityNamespace(family: whole, installation: ProximityNamespace.packageTestWithoutMesh.installation)
+        #expect(unkept.soundness == .unsound([
+            .incompleteMesh(field: "installation.keychain"), .incompleteMesh(field: "installation.storage")
+        ]))
+    }
+
+    /// The rows and names an app without a mesh leaves out are made up apart from its own, so nothing could ever
+    /// land on the identity's row or on the folder itself; and two such apps are not told that they share them.
+    @Test func whatAnAppWithoutAMeshLeavesOutTouchesNothingOfItsOwn() {
+        let installation = ProximityNamespace.packageTestWithoutMesh.installation
+        let keychain = installation.keychain, storage = installation.storage
+        let services = [keychain.identity.service, keychain.meshSessionSealKey.service, keychain.meshRoutedSealKey.service]
+        #expect(Set(services).count == 3 && services.allSatisfy { !$0.isEmpty })
+        let names = [
+            storage.meshSessionContextFileName, storage.meshRoutedIndexFileName, storage.meshRoutedChunkDirectoryName
+        ]
+        #expect(Set(names).count == 3 && names.allSatisfy { !$0.isEmpty && !$0.contains("/") })
+        let other = ProximityNamespace(
+            family: ProximityNamespace.packageTestWithoutMesh.family,
+            installation: ProximityNamespace.Installation(
+                keychain: ProximityNamespace.Keychain(identity: ProximityNamespace.Keychain.IdentityRows(
+                    service: "org.example.other", signingPrivateKey: "a", keyAgreementPrivateKey: "b",
+                    signingPublicKeyCache: "c", keyAgreementPublicKeyCache: "d")),
+                storage: ProximityNamespace.Storage(directoryName: "Other"), logSubsystem: "org.example.other",
+                peerNames: installation.peerNames))
+        #expect(other.soundness == .sound)
+        #expect(ProximityNamespace.packageTestWithoutMesh.installationCollisions(with: other).isEmpty)
+    }
+
+    /// A hosted session runs on a family that states no mesh: a guest joins, both see one number, and a message and
+    /// a file cross.
+    @Test func aHostedSessionRunsWithoutAMesh() async throws {
+        let namespace = ProximityNamespace.packageTestWithoutMesh.declaring(ProximityNamespace.hostedTestGroup)
+        #expect(namespace.soundness == .sound, "\(namespace.soundness)")
+        #expect(!namespace.family.hasMesh && namespace.labelRows.count == 9)
+        let room = HostedFakeRoom(namespace: namespace), folder = try HostedTestSupport.folder()
+        defer {
+            room.host.stop()
+            #expect(throws: Never.self) { try FileManager.default.removeItem(at: folder) }
+        }
+        try await room.join()
+        #expect(room.guest.pair.checkNumber != nil && room.guest.pair.checkNumber == room.host.pair.checkNumber)
+        var heard: Data?
+        room.host.pair.onMessage = { heard = $0 }
+        let destination = folder.appendingPathComponent("incoming")
+        room.host.pair.onFileOffer = { _ in .accept(ProximityFileDestination(url: destination, protection: nil)) }
+        try room.guest.pair.send(Data("hello".utf8))
+        let source = try HostedTestSupport.makeFile(in: folder, byteCount: 1_024 * 1_024 + 5)
+        try room.guest.pair.sendFile(at: source, named: "clip.mov")
+        try await HostedTestSupport.until("the message and the file are here") {
+            heard == Data("hello".utf8) && room.host.pair.files.last?.state == .finished
+        }
+        #expect(try Data(contentsOf: destination) == Data(contentsOf: source))
+    }
+
+    /// The two optional groups are judged apart, each by name: half a mesh is refused beside a whole hosted session,
+    /// and a hosted session with a malformed label or an empty radio is refused where there is no mesh.
+    @Test func halfOfEitherGroupIsRefusedByName() {
+        let whole = ProximityNamespace.packageTest.family, bare = ProximityNamespace.packageTestWithoutMesh
+        let halfMesh = ProximityNamespace(
+            family: ProximityNamespace.Family(
+                purposes: whole.purposes, radios: bare.family.radios, verifyQR: whole.verifyQR,
+                vocabulary: whole.vocabulary, hostedSession: ProximityNamespace.hostedTestGroup),
+            installation: .packageTest)
+        #expect(halfMesh.soundness == .unsound([.incompleteMesh(field: "family.radios.mesh")]))
+        let halfHosted = bare.declaring(ProximityNamespace.HostedSession(
+            radio: ProximityNamespace.Radio(serviceType: "", alpn: ""),
+            joinCommitmentV1: "pktest.hosted.é.v1", joinTranscriptV1: "pktest.hosted.b.v1", sessionKeysV1: "pktest.hosted.c.v1",
+            sealedFrameV1: "pktest.hosted.d.v1"))
+        #expect(halfHosted.soundness == .unsound([
+            .malformedLabel(field: "family.hostedSession.joinCommitmentV1"),
+            .malformedServiceType(field: "family.hostedSession.radio.serviceType"),
+            .malformedALPN(field: "family.hostedSession.radio.alpn")
+        ]))
     }
 
     /// A mesh manager without a mesh starts nothing on any of its doors, says so in a typed reason, and writes a
