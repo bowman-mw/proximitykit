@@ -398,19 +398,27 @@ final class LockingDisk: Sendable {
     }
 
     /// Whatever this device is while the test runs, locked or not: a file it will not open again is found
-    /// locked, and one it opens is not. The log holds exactly what the disk said.
+    /// locked, and one it opens is not. A disk that gives no such protection refuses. The log holds exactly
+    /// what the disk said.
     @Test func theRealDiskAndTheLogTellALockApart() async throws {
         try await HostedFilePiecesTests.inFolder { folder in
             let place = HostedFilePlace(
                 folder.appendingPathComponent("clip"), on: .system, isArriving: true, protection: .completeUnlessOpen
             )
-            try place.create(protection: .completeUnlessOpen)
-            let isLocked = HostedDisk.system.isLocked(place.url)
-            #expect(try HostedTestSupport.contents(of: folder) == ["clip"])
-            if isLocked {
-                #expect(throws: HostedFileError.locked) { try place.reader().close() }
+            if try givesProtection(in: folder) {
+                try place.create(protection: .completeUnlessOpen)
+                let isLocked = HostedDisk.system.isLocked(place.url)
+                #expect(try HostedTestSupport.contents(of: folder) == ["clip"])
+                if isLocked {
+                    #expect(throws: HostedFileError.locked) { try place.reader().close() }
+                } else {
+                    #expect(throws: Never.self) { try place.reader().close() }
+                }
             } else {
-                #expect(throws: Never.self) { try place.reader().close() }
+                // A virtual Mac's disk, say: refused for good, and nothing is kept under less protection.
+                #expect(throws: HostedFileError.notPermitted) { try place.create(protection: .completeUnlessOpen) }
+                #expect(try HostedTestSupport.contents(of: folder).isEmpty)
+                try Data().write(to: place.url)
             }
             let disk = LockingDisk()
             disk.lock([.read])
@@ -423,6 +431,19 @@ final class LockingDisk: Sendable {
                 "causeDomain": "NSPOSIXErrorDomain", "causeCode": "1", "held": "true", "deviceLocked": "true"
             ])
         }
+    }
+
+    /// Whether the disk under `folder` gives a file the protection it is asked for, found without the
+    /// package's own code. One that knows of none counts: there is none to refuse.
+    private func givesProtection(in folder: URL) throws -> Bool {
+        let url = folder.appendingPathComponent("asked")
+        let isMade = FileManager.default.createFile(
+            atPath: url.path, contents: nil, attributes: [.protectionKey: FileProtectionType.completeUnlessOpen]
+        )
+        try #require(isMade)
+        defer { #expect(throws: Never.self) { try FileManager.default.removeItem(at: url) } }
+        let got = try FileManager.default.attributesOfItem(atPath: url.path)[.protectionKey] as? FileProtectionType
+        return got == nil || got == .completeUnlessOpen
     }
 
     /// The device locks between the opening of a file for its next turn and the first use of it. The open
