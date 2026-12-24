@@ -15,7 +15,7 @@
 #     (`scheme://`), no web view or in-app browser, no pasteboard and no UserDefaults, @AppStorage
 #     or iCloud key-value store, each permit set empty (what the Fernlet repository's whole-tree
 #     scans held this code to until that repository consumed this package's tag);
-#   * local-link-scan.py: Network.framework's local-link API only in the three radio files, never in
+#   * local-link-scan.py: Network.framework's local-link API only in the four radio files, never in
 #     the example app;
 #   * manifest-scan.py: Package.swift carries no unsafe flags and no warnings setting, declares no
 #     resource but the test target's fixture folder, copied whole, and exists once the sources do;

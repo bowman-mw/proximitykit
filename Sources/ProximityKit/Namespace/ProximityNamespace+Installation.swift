@@ -23,7 +23,7 @@ nonisolated extension ProximityNamespace {
         public let keychain: Keychain
         /// The installation folder's name and the two mesh stores' on-disk names.
         public let storage: Storage
-        /// The `os.Logger` subsystem the three radios log under. Never on the wire.
+        /// The `os.Logger` subsystem the radios log under. Never on the wire.
         public let logSubsystem: String
         /// How this app shows a display name a peer supplied: the cap and the floor.
         public let peerNames: PeerNames
