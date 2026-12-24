@@ -24,7 +24,7 @@ HostedPairTransferTests	HostedSessionRuleTests.swift	9
 HostedSealTests	HostedJoinTests.swift	5
 HostedSessionAttackTests	HostedSessionAttackTests.swift	18
 HostedSessionPublicAPITests	HostedSessionPublicAPITests.swift	7
-HostedSessionRuleTests	HostedSessionRuleTests.swift	18
+HostedSessionRuleTests	HostedSessionRuleTests.swift	19
 IdentityProvisioningReadTests	IdentityProvisioningReadTests.swift	1
 IdentityServiceTests	IdentityServiceTests.swift	16
 LastMemberPhotoReviewSourceWallTests	MeshLastMemberPhotoReviewTests.swift	1

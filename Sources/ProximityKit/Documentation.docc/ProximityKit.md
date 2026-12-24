@@ -2124,13 +2124,27 @@ lost it. A goodbye ends the pair for good. Silence for ten seconds is a drop; ea
 two. Anyone can list a copy of the mark's listing, so the guest tries each in turn and never breaks a try
 off while its listing is there.
 
-**A connection that carries nothing** is given up. A radio that changes its road can finish a connection's
-handshake and then lose all of it for many seconds. So a dial the host has not answered within four seconds
-is dialed again on a fresh connection, with fresh keys and a fresh commitment, up to three times within
-``ProximityGuestPatience/dial``; a return moves on to its next try after the same wait. The app sees one
-dial. Once the host has answered, the guest stays on that connection and reveals on no other, so one dial
-is still one guess. A host whose answer was lost counts an unfinished join, because a device in the middle
-could claim the same.
+**A connection that carries nothing** is given up when the app says. A radio that changes its road can
+finish a connection's handshake and then lose all of it for many seconds, while a fresh one gets through.
+How long that is worth waiting for is a matter of the app and its people, so ``ProximityGuestPatience`` has
+no default:
+
+```swift
+// Give a silent connection up after 4 seconds, at most 3 times, within 20 seconds in all.
+let patience = ProximityGuestPatience(dial: .seconds(20), answer: .seconds(4), extraDials: 3, return: .seconds(60))
+```
+
+ProximityKit keeps the limits and the rules. ``ProximityGuestPatience/answer`` is at least two seconds and
+at most the dial's own time, and there are at most three ``ProximityGuestPatience/extraDials``; 0 stays on
+the first connection. Each one has fresh keys and a fresh commitment, and all of them are one dial to the
+app. Once the host has answered, the guest stays on that connection and reveals on no other, and the host
+lets one in, so one dial is still one guess for a device in the middle. A host whose answer was lost counts
+an unfinished join, because that device could claim the same: each extra dial can cost one of the host's
+ten.
+
+A try to return is given up after the same wait, and the next one follows.
+``ProximityGuestPatience/extraDials`` does not bound those, 0 included: ``ProximityGuestPatience/return``
+does, and since only the pair's secret gets back in, they cost the host nothing.
 
 **A listing that goes away under a dial** is replaced by the one new listing with the same name and number,
 at once, and only once it has gone; with none within two seconds the dial ends as

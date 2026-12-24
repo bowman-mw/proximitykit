@@ -21,7 +21,7 @@ import Testing
         let host = ProximityHostedSession(namespace: .hostedTest, limits: HostedSessionPublicAPITests.limits)
         let guest = ProximityGuestSession(
             namespace: .hostedTest, limits: HostedSessionPublicAPITests.limits,
-            patience: ProximityGuestPatience(dial: .seconds(30), return: .seconds(60))
+            patience: ProximityGuestPatience(dial: .seconds(30), answer: .seconds(4), extraDials: 3, return: .seconds(60))
         )
         let name = "Host \(UUID().uuidString.prefix(8))"
 
@@ -59,7 +59,7 @@ import Testing
         let host = ProximityHostedSession(namespace: .packageTest, limits: Self.limits)
         #expect(throws: ProximityHostedError.notDeclared) { try host.start(displayName: "Host", number: .given("1")) }
         #expect(host.phase == .idle)
-        let patience = ProximityGuestPatience(dial: .seconds(1), return: .seconds(1))
+        let patience = ProximityGuestPatience(dial: .seconds(1), answer: .seconds(2), extraDials: 0, return: .seconds(1))
         let guest = ProximityGuestSession(namespace: .packageTest, limits: Self.limits, patience: patience)
         #expect(throws: ProximityHostedError.notDeclared) { try guest.startBrowsing() }
 
@@ -216,7 +216,8 @@ import Testing
     @Test func aSecondGuestIsNotLetIn() async throws {
         let room = Room()
         let second = ProximityGuestSession(
-            namespace: .hostedTest, limits: Self.limits, patience: ProximityGuestPatience(dial: .seconds(5), return: .seconds(5))
+            namespace: .hostedTest, limits: Self.limits,
+            patience: ProximityGuestPatience(dial: .seconds(5), answer: .seconds(5), extraDials: 0, return: .seconds(5))
         )
         defer {
             second.leave()

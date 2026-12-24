@@ -28,8 +28,11 @@ accepts, so it adds no fixture folder.
   gives both people the same six digits to compare and both apps the same binding value to sign in a later
   pairing step; everything after it is sealed. The listing is withdrawn once someone is in. After a drop only
   the same guest gets back in, by a secret that lives in memory. A dial follows a listing that is replaced
-  under it, or takes a fresh connection when the first carries nothing, and a listener that dies
-  while the app is away is back when the app says it is active again.
+  under it, and a listener that dies while the app is away is back when the app says it is active again.
+  The app says in `ProximityGuestPatience` how long a dial and a return may take, how long to wait for the
+  host's `answer` on one connection, and how many `extraDials` to make when a connection carries nothing (0 for
+  none). ProximityKit holds them to at least two seconds and at most three, and never dials again once the host
+  has answered.
   A host answers at most ten joins that are then broken off, and a guest gives up after ten such dials
   (`ProximityHostedError.tooManyUnfinishedJoins`), so nobody can try numbers until two match.
 - **Large files over a hosted session,** disk to disk in 1 MiB pieces: the receiving app is asked first, a drop

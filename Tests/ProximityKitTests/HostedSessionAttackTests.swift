@@ -254,7 +254,7 @@ import Testing
     /// A host that answers and then says nothing is a host that answered: the guest has revealed, so it
     /// does not dial again, however long the silence. One dial, one guess.
     @Test func aDialIsNeverDialedAgainAfterAnAnswer() async throws {
-        let room = HostedFakeRoom(timing: HostedFakeRoom.impatient)
+        let room = HostedFakeRoom(answer: HostedFakeRoom.shortAnswer)
         let listing = HostedListing(for: .anyone(name: "Host", number: "42"))
         var reveals = 0
         room.air.plant(listing) { connection in
