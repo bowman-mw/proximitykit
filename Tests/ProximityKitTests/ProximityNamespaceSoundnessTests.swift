@@ -809,13 +809,13 @@ import Testing
         #expect(namespace.family.radios == radios, "the family carries other radios")
     }
 
-    /// The spelling rule the fixtures build their mesh messages with names the thirty fields once
+    /// The spelling rule the fixtures build their mesh messages with names the twenty-nine fields once
     /// each, in declaration order, and hands each field its own name's token: what reflection reads
     /// off a value it builds is exactly the field-name list and those tokens.
     @Test func theMeshGroupsFieldNamesAreItsFieldsInOrder() {
         let names = ProximityNamespace.MeshMessages.fieldNames
         let children = Mirror(reflecting: ProximityNamespace.MeshMessages.spelled { "probe.\($0)" }).children
-        #expect(names.count == 30 && Set(names).count == 30, "\(names.count) names, \(Set(names).count) distinct")
+        #expect(names.count == 29 && Set(names).count == 29, "\(names.count) names, \(Set(names).count) distinct")
         #expect(children.compactMap(\.label) == names, "the stored fields are \(children.compactMap(\.label))")
         #expect(children.map { $0.value as? String } == names.map { "probe.\($0)" },
                 "a field was handed another field's token")
@@ -1175,7 +1175,7 @@ private enum AlphaApp {
     static func meshToken(_ name: String) -> String { "alpha.mesh.\(name).v1" }
 
     /// Every payload token alpha dispatches: the session's three, three of its features' and its
-    /// thirty mesh messages.
+    /// twenty-nine mesh messages.
     static let payloadTokens = Set(sessionTokens + ["alpha.note.v1", "alpha.sketch.v1", "alpha.wave.v1"]
                                    + ProximityNamespace.MeshMessages.tokens(AlphaApp.meshToken))
 
@@ -1195,7 +1195,7 @@ private enum AlphaApp {
                                       mesh: mesh)
     }
 
-    /// Alpha's thirty mesh messages, each ``meshToken(_:)`` of its field's name, but for the fields
+    /// Alpha's twenty-nine mesh messages, each ``meshToken(_:)`` of its field's name, but for the fields
     /// `replacing` names, which carry the token it gives them.
     static func meshMessages(replacing: [String: String] = [:]) -> ProximityNamespace.MeshMessages {
         .spelled { replacing[$0] ?? meshToken($0) }

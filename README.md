@@ -125,7 +125,7 @@ heartbeat's own round trip and each envelope's encoded size reach a host that bi
 `ProximityPairSession.inspector` (`init(host:profile:inspector:)`), which every pairing's coordinator
 reports to; this app binds none yet, so its screen does not show them. A candidate for a later
 release, an addition to the API: public spelling helpers for `ProximityNamespace.MeshMessages`, so
-that a host that runs only the pair session can declare the thirty mesh tokens its family still needs
+that a host that runs only the pair session can declare the twenty-nine mesh tokens its family still needs
 in a few lines.
 
 To run it, open `Examples/ProximityPing/ProximityPing.xcodeproj` with Xcode 26 or newer. It uses

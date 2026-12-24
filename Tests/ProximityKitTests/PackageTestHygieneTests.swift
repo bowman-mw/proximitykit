@@ -439,6 +439,9 @@ import Testing
             file: "ConnectionPolicyTests.swift", kind: .suite,
             invariant: packageKeychainSuiteInvariant),
         PackageKeychainFile(
+            file: "JoinMessageTests.swift", kind: .suite,
+            invariant: packageKeychainSuiteInvariant),
+        PackageKeychainFile(
             file: "PairAdvertisedFeaturesTests.swift", kind: .suite,
             invariant: packageKeychainSuiteInvariant),
         PackageKeychainFile(
@@ -2114,7 +2117,7 @@ import Testing
     /// RAISED after 0.4.0 (2026-12-19): 153 → 154 for `ClockDifferenceTests` (envelope expiry between two clocks).
     /// A suite added, moved out or deleted changes it in the same commit,
     /// argued and measured; a deletion lowers it only with the retirement argued.
-    static let measuredInventoryRows = 156
+    static let measuredInventoryRows = 157
 
     /// The MEASURED sum of the rows' declared tests (rule I7). MEASURED at ProximityKit plan step A1.1.13
     /// (2026-10-14): 173 at A1.1.10 + this suite's 6. RAISED at A1.1.14 (2026-10-14): 179 → 185, for
@@ -2188,8 +2191,10 @@ import Testing
     /// MOVED at 0.5.0's small items (2026-12-24): tests 1105 -> 1108, suites 155 -> 156, for SmallItemTests (0 -> 3).
     /// MOVED at 0.5.0's a row under a reserved token (2026-12-24): tests 1108 -> 1109, suites 156 -> 156, for
     /// SmallItemTests (3 -> 4).
+    /// MOVED at 0.5.0's join messages (2026-12-24): tests 1109 -> 1112, suites 156 -> 157, for JoinMessageTests (0 ->
+    /// 3).
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1109
+    static let measuredDeclaredTests = 1112
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three

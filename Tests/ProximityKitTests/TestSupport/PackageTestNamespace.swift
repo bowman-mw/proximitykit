@@ -163,7 +163,7 @@ private enum PackageTestLiterals {
     static func meshToken(_ name: String) -> String { "pktest.mesh.\(name).v1" }
 
     /// The payload vocabulary: three session messages; the payload rules over those three, three
-    /// features' tokens and the thirty mesh messages, the notes, the sketches and the two verify
+    /// features' tokens and the twenty-nine mesh messages, the notes, the sketches and the two verify
     /// messages arriving sealed; three capabilities, the notes assumed for a legacy peer; the four
     /// record kinds; the four routed types; and the mesh messages.
     static let vocabulary = ProximityNamespace.Vocabulary(

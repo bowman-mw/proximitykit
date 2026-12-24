@@ -339,9 +339,11 @@ jobs:
     # MOVED at 0.5.0's small items (2026-12-24): tests 1105 -> 1108, suites 155 -> 156, for SmallItemTests (0 -> 3).
     # MOVED at 0.5.0's a row under a reserved token (2026-12-24): tests 1108 -> 1109, suites 156 -> 156, for
     # SmallItemTests (3 -> 4).
+    # MOVED at 0.5.0's join messages (2026-12-24): tests 1109 -> 1112, suites 156 -> 157, for JoinMessageTests (0 ->
+    # 3).
     env:
-      MIN_TESTS: 1109
-      MIN_SUITES: 156
+      MIN_TESTS: 1112
+      MIN_SUITES: 157
     steps:
       - uses: actions/checkout@v4
 

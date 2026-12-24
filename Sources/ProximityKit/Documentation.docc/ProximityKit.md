@@ -202,7 +202,7 @@ friend" into the descriptor, whose merge keeps the first entry.
 routed items through the origination door (``MeshNetworkManager/originateRoutedItem(body:typeToken:itemID:audience:now:)``)
 — and calls what they register: a projection handler (``MeshRoutedProjectionHandler``) or a ledger
 judge (``MeshRoutedLedgerJudge``) for each routed type's token, one ``MeshSessionObserver``, the
-capability-list provider and the ``MeshVouchListExchange``. Fernlet's are `FernletSocial`'s, built
+capability-list provider and the join messages (``MeshNetworkManager/registerJoinMessage(forToken:content:handler:)``). Fernlet's are `FernletSocial`'s, built
 and registered by its `FernletMeshFeatures` composition over the identity the mesh holds: disposable
 camera photos (`MeshSessionPhotos`: quota-capped, HELD in the sealed pending corpus until the person
 chooses, then cached metadata-only on the `PrivateMediaStore` wall), the in-person clothing shop
@@ -547,7 +547,7 @@ certificates' common name), the verify QR's URL scheme, and the payload vocabula
 (``ProximityNamespace/Vocabulary``: the coordinator's three session messages with their signed
 summary titles, every payload token the host dispatches and those that must arrive sealed, the
 capability tokens with the wire2 token and what a peer that lists none is taken to support, the four
-membership record kinds, the routed-type tokens and the mesh engine's thirty messages). Tokens are
+membership record kinds, the routed-type tokens and the mesh engine's twenty-nine messages). Tokens are
 plain `String`s, wire data rather than labels, and decoding never produces one. Its
 ``ProximityNamespace/Installation`` is what belongs to one app on one device: the identity's
 keychain service and its four accounts, the two seal-key rows, the default directory name and the
@@ -854,8 +854,8 @@ mesh features its `FernletMeshFeatures` composes over this module's engine — t
 chat with the content layer's first half, the session hearts with the heart ledger, and the session
 photos with their review — each through the engine's public seams (the payload token door and
 captured-slot send, the host's routed-type rows, the origination door, a projection handler or a
-ledger judge per routed type, the session observer, the capability-list provider and the vouch-list
-exchange); the sealed-backup escrow is the app's (`SealedBackupEscrowKey`, the provisioning
+ledger judge per routed type, the session observer, the capability-list provider and the join
+messages); the sealed-backup escrow is the app's (`SealedBackupEscrowKey`, the provisioning
 participant every identity the app builds carries, with the escrow's two feature labels); and so,
 since plan step A0.6, is the Live Activity reaper (`ProximityLiveActivityReaper`, with the attributes
 type it enumerates), which only cleans up after Fernlet's own earlier builds.
@@ -1435,7 +1435,7 @@ A host's features ride the engine through these public seams rather than living 
 observer and the moments it is told, the projection handler or ledger judge a routed type's token
 registers and what the engine hands it (the opened body, the delivery, the author, the verdicts and
 the judgement), the content-scope column of a host's routed-type row, the origination door's
-audience, the vouch-list exchange, the canonical byte writer a feature's signed transcript is built
+audience, the join messages, the canonical byte writer a feature's signed transcript is built
 with, and the generic content set a feature's merged records union through. Fernlet's mesh features
 are `FernletSocial`'s, composed by its `FernletMeshFeatures`: the session photos and their review,
 chat with its transcript store, the session hearts with the heart ledger, the clothing shop,
@@ -1454,7 +1454,6 @@ activities, the moderation report relay and friend state.
 - ``MeshRoutedJudgement``
 - ``MeshRoutedContentScope``
 - ``MeshRoutedAudience``
-- ``MeshVouchListExchange``
 - ``CanonicalByteWriter``
 - ``MeshContentSet``
 - ``MeshContentOrder``
@@ -3588,7 +3587,6 @@ back out of the ledger**. A developed, departed or terminated mesh is barred fro
 - ``MeshAdmissionToken``
 - ``MeshRemovalProposalPayload``
 - ``MeshRemovalSecondPayload``
-- ``MeshFriendVouchListPayload``
 - ``MeshKeyRotationPayload``
 - ``MeshKeyAckPayload``
 - ``MeshRotationSyncPayload``

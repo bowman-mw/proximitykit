@@ -119,9 +119,9 @@ private nonisolated enum ProximityPingLiterals {
         tlsCommonName: "proxping"
     )
 
-    /// The thirty mesh messages' field names, in the order `MeshMessages` declares them.
+    /// The twenty-nine mesh messages' field names, in the order `MeshMessages` declares them.
     static let meshNames = [
-        "descriptor", "admissionGrant", "admissionRequest", "stateChange", "friendVouchList",
+        "descriptor", "admissionGrant", "admissionRequest", "stateChange",
         "removalProposal", "removalSecond", "memberDeparture", "memberAdmission", "memberRemoval", "terminated",
         "inventoryDigest", "epochHeads", "keyAgreement", "removalProposalSigned", "removalVote",
         "routedManifest", "routedChunk", "custodyReceipt", "recipientReceipt", "routedInventoryDigest",
@@ -132,11 +132,11 @@ private nonisolated enum ProximityPingLiterals {
     /// The token of the mesh message named `name`.
     static func meshToken(_ name: String) -> String { "proximityping.mesh.\(name).v1" }
 
-    /// The mesh engine's thirty messages. The example runs no mesh, but a family names them all.
+    /// The mesh engine's twenty-nine messages. The example runs no mesh, but a family names them all.
     static let mesh = ProximityNamespace.MeshMessages(
         descriptor: meshToken("descriptor"), admissionGrant: meshToken("admissionGrant"),
         admissionRequest: meshToken("admissionRequest"), stateChange: meshToken("stateChange"),
-        friendVouchList: meshToken("friendVouchList"), removalProposal: meshToken("removalProposal"),
+        removalProposal: meshToken("removalProposal"),
         removalSecond: meshToken("removalSecond"), memberDeparture: meshToken("memberDeparture"),
         memberAdmission: meshToken("memberAdmission"), memberRemoval: meshToken("memberRemoval"),
         terminated: meshToken("terminated"), inventoryDigest: meshToken("inventoryDigest"),

@@ -57,6 +57,11 @@ change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, s
   fields `photo`, `tempMessage`, `heart` and `control`. The list may be empty; every token on it is held to the same
   rules, and a violation names it by place (`family.vocabulary.routedTypes.tokens[0]`). A row under a reserved token is
   now refused by the mesh, not only by custom. An app that keeps its spellings keeps its bytes.
+- **What a host says to a person who joins is the host's message.** `MeshNetworkManager.registerJoinMessage(forToken:content:handler:)`
+  replaces `vouchListExchange` and the `MeshVouchListExchange` protocol, `MeshFriendVouchListPayload` and the mesh
+  message `friendVouchList`. ProximityKit still says when it goes out (after each verified commit, and to everyone when a
+  mesh is founded), signs it, and reads one from committed members only, under the audit line it had
+  (`mesh.vouchList.droppedUncommittedSlot`). An app that registers the same token over the same fields sends the same bytes.
 - `ProximityCommitDetector`'s initializer is `init(hold:)`.
 - **What goes wrong inside a mesh is a reason, not an English sentence.** `MeshNetworkManager.meshProblem`, a
   `MeshSessionProblem`, replaces `meshError`; `clearMeshProblem()` dismisses it. An app that wrote its own sentences into

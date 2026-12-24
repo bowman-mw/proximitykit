@@ -20,7 +20,7 @@ import CryptoKit
 /// (``originateRoutedItem(body:typeToken:itemID:audience:now:)``), one projection handler or ledger
 /// judge per routed row (``registerRoutedProjectionHandler(_:forToken:)``,
 /// ``registerRoutedLedgerJudge(_:forToken:)``), the capability-list provider
-/// (``localCapabilitiesProvider``), the vouch-list exchange (``vouchListExchange``) and the session
+/// (``localCapabilitiesProvider``), the join messages (``registerJoinMessage(forToken:content:handler:)``) and the session
 /// observer (``sessionObserver``).
 ///
 /// Structure: one shared radio — held through `MeshTransportSession`; `NetworkMeshSession` since
@@ -2429,25 +2429,6 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         // declarations, frozen `rawValue`s and payload structs stay so an older peer's frame is
         // parked by name rather than mis-dispatched, but the transport they named retired with the
         // three `keyEpoch` gates. Photo content now rides the routed store.
-        case .meshFriendVouchList:
-            // COMMITTED SLOTS ONLY since D-4.3's Option 1b half. A vouch list names the sender's
-            // whole trusted-peer graph, and it was the one frame in this switch that a
-            // merely-linked peer could push into the vouch cache — where it composes "Friend of …"
-            // labels for people it has never been introduced to. Its own two senders have always
-            // been commit-side (`onSlotConnected`, `announcePromotedMesh`), so nothing honest
-            // targets an uncommitted slot; the gate only closes the receive half of that asymmetry.
-            // The cache and its hygiene are the host's (`vouchListExchange`, plan step A0.5.5);
-            // the gate, its line and the decode stay here.
-            guard slot.fingerprint != nil else {
-                ProximityAudit.log(
-                    "mesh.vouchList.droppedUncommittedSlot",
-                    context: heldMeshAuditContext(["type": token])
-                )
-                return
-            }
-            if let payload = try? decoder.decode(MeshFriendVouchListPayload.self, from: plaintext) {
-                vouchListExchange?.receiveVouchList(payload, senderFingerprint: peer?.fingerprint)
-            }
         case .meshRemovalProposal, .meshRemovalSecond:
             dispatchRemovalPayload(payloadType, plaintext: plaintext, decoder: decoder, peer: peer, slot: slot)
         case .meshRemovalProposalSigned, .meshRemovalVote:
@@ -10643,25 +10624,69 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         slot: PeerSlot?
     ) {
         guard slot?.fingerprint != nil else {
-            ProximityAudit.log(
-                "mesh.registryPayload.droppedUncommittedSlot",
-                context: ["type": token]
-            )
+            // A join message keeps the line its first use, a vouch list, was dropped with.
+            if joinMessages.contains(where: { $0.token == token }) {
+                ProximityAudit.log("mesh.vouchList.droppedUncommittedSlot",
+                                   context: heldMeshAuditContext(["type": token]))
+            } else {
+                ProximityAudit.log("mesh.registryPayload.droppedUncommittedSlot", context: ["type": token])
+            }
             return
         }
         registeredPayloadHandlers[token]?(envelope, plaintext, peer)
     }
 
-    // MARK: - Friend-of-friend labels
+    // MARK: - Join messages
 
-    /// The host's vouch-list content (plan step A0.5.5, S14): the list ``sendVouchList(to:)`` sends a
-    /// just-committed peer, and the keeper of every list the vouch arm decodes from a committed slot.
+    /// The host's join messages, in the order they were registered and are sent.
+    @ObservationIgnored private var joinMessages: [MeshJoinMessage] = []
+
+    /// Registers a message this host sends each person let into the mesh, and reads from each person who is in.
     ///
-    /// nil, the default, sends no vouch list and drops every decoded one; a host installs its exchange
-    /// while it builds the manager, before any slot can commit. Held strongly for the manager's
-    /// lifetime. The frame stays the engine's: the vouch role and token, the committed-slot gate and
-    /// its `mesh.vouchList.droppedUncommittedSlot` line, the decode and both commit-time sends.
-    @ObservationIgnored public var vouchListExchange: (any MeshVouchListExchange)?
+    /// The engine's half, which a host cannot change:
+    /// - **When it goes out**: to one committed slot after each verified commit, and to every committed slot
+    ///   when a mesh is promoted at a first commit. `content` is asked then, once per slot, on the main actor;
+    ///   nil sends nothing.
+    /// - **How it goes out**: JSON-encoded and signed under `token`, which is also its title, by this device's
+    ///   identity, unsealed and best effort (``sendFeatureEnvelope(_:encodable:via:sealed:)``).
+    /// - **Whose copy is read**: a committed slot's. One from an uncommitted slot is dropped with one
+    ///   `mesh.vouchList.droppedUncommittedSlot` line and never reaches `handler`.
+    ///
+    /// What `handler` is handed is a peer's: it decodes the plaintext itself, and binds, bounds and cleans
+    /// every field before it keeps or shows one. A token registered again replaces its content and handler.
+    ///
+    /// - Parameters:
+    ///   - token: A payload token on the namespace's `payloads.known` that is none of the mesh's own messages.
+    ///   - content: The payload to send now, or nil.
+    ///   - handler: The host's inbound handler, as ``registerPayloadHandler(forToken:handler:)`` takes it.
+    /// - Returns: Whether it was registered: `false`, with one `mesh.joinMessage.refused` line, for another
+    ///   token or past eight messages.
+    public func registerJoinMessage(
+        forToken token: String,
+        content: @escaping @MainActor () -> (any Encodable)?,
+        handler: @escaping MeshPayloadHandler
+    ) -> Bool {
+        let vocabulary = namespace.family.vocabulary
+        let others = joinMessages.filter { $0.token != token }
+        guard vocabulary.payloads.known.contains(token),
+              MeshPayloadRole.role(for: token, in: vocabulary.mesh) == nil,
+              others.count < MeshJoinMessage.maximumCount else {
+            ProximityAudit.log("mesh.joinMessage.refused", context: ["type": token])
+            return false
+        }
+        joinMessages = others + [MeshJoinMessage(token: token, content: content)]
+        registerPayloadHandler(forToken: token, handler: handler)
+        return true
+    }
+
+    /// Sends `slot` every join message that has something to say now.
+    private func sendJoinMessages(to slot: PeerSlot) async {
+        // R2: at most `MeshJoinMessage.maximumCount`; a copy, since each send suspends.
+        for message in joinMessages {
+            guard let payload = message.content() else { continue }
+            await sendFeatureEnvelope(message.token, encodable: payload, via: slot)
+        }
+    }
 
     public func block(_ participant: MeshSessionParticipant) {
         let signingPublicKey = currentMesh?.members
@@ -10671,13 +10696,6 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             .verifiedSigningPublicKey
         guard let signingPublicKey else { return }
         store.blockProximityPeer(signingPublicKey: signingPublicKey)
-    }
-
-    /// Sends `slot` the vouch list ``vouchListExchange`` builds for it now, signed under the vouch
-    /// token, or nothing when there is no exchange or it answers nil.
-    private func sendVouchList(to slot: PeerSlot) async {
-        guard let payload = vouchListExchange?.vouchListForBroadcast() else { return }
-        await sendEnvelope(.meshFriendVouchList, encodable: payload, via: slot)
     }
 
     // MARK: - Private helpers
@@ -11352,20 +11370,19 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         // first never gets a mesh at all. The double mint is repaired instead, at
         // ``yieldsNewbornMesh(_:to:from:)``, where the same order decides which one survives.
         if isProximityJoin, currentMesh == nil, promoteToMesh() {
-            announcePromotedMesh()   // descriptor + vouch list, to every committed slot
+            announcePromotedMesh()   // descriptor + join messages, to every committed slot
             noteCommitIntoMesh(peer: peerIdentity.fingerprint)
             return
         }
         // Falling through with no mesh is either a non-join commit or a founding the store refused:
-        // no descriptor to send and no session event to raise, but the vouch exchange is owed.
+        // no descriptor to send and no session event to raise, but the host's join messages are owed.
         if currentMesh != nil {
             spawnHostPinned { [weak self] in
                 guard let self else { return }
                 await self.sendMeshDescriptor(to: slot)
             }
         }
-        // Exchange vouch lists after every successful identity verification
-        spawnHostPinned { [weak self] in await self?.sendVouchList(to: slot) }
+        spawnHostPinned { [weak self] in await self?.sendJoinMessages(to: slot) }
         noteCommitIntoMesh(peer: peerIdentity.fingerprint)
     }
 
@@ -11522,7 +11539,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             guard let self else { return }
             for slot in committed {
                 await self.sendMeshDescriptor(to: slot)
-                await self.sendVouchList(to: slot)
+                await self.sendJoinMessages(to: slot)
             }
         }
     }

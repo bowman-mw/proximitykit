@@ -37,8 +37,6 @@ nonisolated enum MeshPayloadRole: CaseIterable, Sendable {
     case meshAdmissionRequest
     /// A mesh state change, opened only inside closed-mode group metadata.
     case meshStateChange
-    /// A member's vouch list.
-    case meshFriendVouchList
     /// The legacy unsigned two-party removal's proposal.
     case meshRemovalProposal
     /// The legacy unsigned two-party removal's second.
@@ -101,7 +99,6 @@ nonisolated enum MeshPayloadRole: CaseIterable, Sendable {
         case .meshAdmissionGrant: return mesh.admissionGrant
         case .meshAdmissionRequest: return mesh.admissionRequest
         case .meshStateChange: return mesh.stateChange
-        case .meshFriendVouchList: return mesh.friendVouchList
         case .meshRemovalProposal: return mesh.removalProposal
         case .meshRemovalSecond: return mesh.removalSecond
         case .meshMemberDeparture: return mesh.memberDeparture
@@ -134,7 +131,7 @@ nonisolated enum MeshPayloadRole: CaseIterable, Sendable {
     /// of the mesh's own messages: a feature's payload, which goes to the handler registry, or a token
     /// the host does not know.
     ///
-    /// The namespace's soundness holds the thirty tokens distinct, so at most one role matches; in an
+    /// The namespace's soundness holds the twenty-nine tokens distinct, so at most one role matches; in an
     /// unsound namespace the earliest declared role wins.
     ///
     /// - Parameters:
@@ -142,7 +139,7 @@ nonisolated enum MeshPayloadRole: CaseIterable, Sendable {
     ///   - mesh: The mesh messages of the namespace the caller holds.
     /// - Returns: The role, or nil.
     static func role(for token: String, in mesh: ProximityNamespace.MeshMessages) -> MeshPayloadRole? {
-        // R2: bounded by the thirty roles.
+        // R2: bounded by the twenty-nine roles.
         allCases.first { $0.token(in: mesh) == token }
     }
 }

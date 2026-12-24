@@ -4,7 +4,7 @@
 // The rules a namespace is judged by: alone, once, when it is built (`soundness`), and against
 // another app's namespace (`familyCollisions(with:)`, `installationCollisions(with:)`). Every loop runs
 // over the namespace's fixed shape — at most 39 protocol labels, three radios, three keychain
-// services, four storage names, forty-two vocabulary fields and the routed types the host listed — or over one value whose length a guard
+// services, four storage names, forty-one vocabulary fields and the routed types the host listed — or over one value whose length a guard
 // has already bounded, or a string, token list or feature group the host wrote (its declared feature
 // labels are judged beside the protocol's).
 
@@ -278,7 +278,7 @@ nonisolated extension ProximityNamespace {
     /// - Returns: Malformed tokens, then duplicate tokens, then unknown tokens, then malformed summary
     ///   titles, each in declaration order.
     private static func vocabularyViolations(_ vocabulary: Vocabulary) -> [Violation] {
-        // R2: forty-two token fields and the routed types, a set's or list's members bounded by the tokens the host listed.
+        // R2: forty-one token fields and the routed types, a set's or list's members bounded by the tokens the host listed.
         var violations = vocabulary.tokenFields
             .filter { field in
                 !field.tokens.allSatisfy { isWellFormedToken($0, maximumBytes: field.maximumBytes) }
@@ -294,7 +294,7 @@ nonisolated extension ProximityNamespace {
     }
 
     /// Tokens repeated within a group: the three session payload tokens, the capability tokens, the
-    /// four record kinds, the routed types with the reserved ones, the thirty mesh messages, and the session and mesh
+    /// four record kinds, the routed types with the reserved ones, the twenty-nine mesh messages, and the session and mesh
     /// messages together, which the coordinator and the mesh manager dispatch on one after the other.
     /// Other groups may share a token, as a record kind may spell the payload token of the message
     /// that carries its record.
@@ -309,7 +309,7 @@ nonisolated extension ProximityNamespace {
         violations += duplicatePairs(vocabulary.membershipRecordKinds.fields, duplicate)
         violations += duplicatePairs(vocabulary.routedTypes.fields, duplicate)
         violations += duplicatePairs(vocabulary.mesh.fields, duplicate)
-        // R2: three session tokens by thirty mesh messages.
+        // R2: three session tokens by twenty-nine mesh messages.
         for session in vocabulary.session.payloadTypeFields {
             for mesh in vocabulary.mesh.fields where mesh.value == session.value {
                 violations.append(duplicate(session.field, mesh.field))
@@ -342,7 +342,7 @@ nonisolated extension ProximityNamespace {
         if !knownCapabilities.isSuperset(of: capabilities.assumedForLegacyPeers) {
             violations.append(.unknownToken(field: Capabilities.assumedForLegacyPeersField))
         }
-        // R2: thirty mesh messages.
+        // R2: twenty-nine mesh messages.
         violations += vocabulary.mesh.fields
             .filter { !payloads.known.contains($0.value) }
             .map { Violation.unknownToken(field: $0.field) }
@@ -442,7 +442,7 @@ nonisolated extension ProximityNamespace {
     /// One violation per unordered pair of equal values, the earlier field first.
     ///
     /// - Parameters:
-    ///   - named: Fields and their values, in declaration order (at most thirty, or the capability
+    ///   - named: Fields and their values, in declaration order (at most twenty-nine, or the capability
     ///     tokens or routed types the host listed).
     ///   - violation: Builds the violation from the earlier and the later field.
     /// - Returns: The violations, in pair order.
@@ -451,7 +451,7 @@ nonisolated extension ProximityNamespace {
         _ violation: (String, String) -> Violation
     ) -> [Violation] {
         var violations: [Violation] = []
-        // R2: every unordered pair once, over at most thirty values (435 comparisons) or the
+        // R2: every unordered pair once, over at most twenty-nine values (406 comparisons) or the
         // capability tokens or routed types the host listed.
         for (index, first) in named.enumerated() {
             for second in named.dropFirst(index + 1) where first.value == second.value {
@@ -615,7 +615,7 @@ nonisolated extension ProximityNamespace.Radios {
 
 nonisolated extension ProximityNamespace.Vocabulary {
 
-    /// The forty-two fixed token fields and each routed type, with their paths from the namespace root, in declaration order:
+    /// The forty-one fixed token fields and each routed type, with their paths from the namespace root, in declaration order:
     /// each with its token or, for a set or list, every member, and the most bytes its group's
     /// receivers accept. A mesh message is a payload token that the mesh also signs as its frame's
     /// summary title, so it takes the shorter of the two bounds; a well-formed token is printable
@@ -647,7 +647,7 @@ nonisolated extension ProximityNamespace.Vocabulary {
         _ named: [(field: String, value: String)],
         maximumBytes: Int
     ) -> [(field: String, tokens: [String], maximumBytes: Int)] {
-        // R2: at most thirty fields, or the routed types the host listed.
+        // R2: at most twenty-nine fields, or the routed types the host listed.
         named.map { (field: $0.field, tokens: [$0.value], maximumBytes: maximumBytes) }
     }
 }
@@ -731,7 +731,7 @@ nonisolated extension ProximityNamespace.RoutedTypes {
 
 nonisolated extension ProximityNamespace.MeshMessages {
 
-    /// The thirty mesh messages with their paths from the namespace root, in declaration order.
+    /// The twenty-nine mesh messages with their paths from the namespace root, in declaration order.
     var fields: [(field: String, value: String)] {
         let path = "family.vocabulary.mesh."
         return [
@@ -739,7 +739,6 @@ nonisolated extension ProximityNamespace.MeshMessages {
             (field: path + "admissionGrant", value: admissionGrant),
             (field: path + "admissionRequest", value: admissionRequest),
             (field: path + "stateChange", value: stateChange),
-            (field: path + "friendVouchList", value: friendVouchList),
             (field: path + "removalProposal", value: removalProposal),
             (field: path + "removalSecond", value: removalSecond),
             (field: path + "memberDeparture", value: memberDeparture),

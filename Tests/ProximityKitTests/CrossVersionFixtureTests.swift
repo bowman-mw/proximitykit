@@ -1232,3 +1232,13 @@ import Testing
         return MeshSessionStore(scope: scope).load()
     }
 }
+
+/// The vouch list 0.1.0 to 0.4.1 sent as a message of the mesh's own, field for field: an app's join message
+/// since 0.5.0 (``MeshNetworkManager/registerJoinMessage(forToken:content:handler:)``), so its type is that
+/// app's. Kept here so the fixture is still read.
+private nonisolated struct MeshFriendVouchListPayload: Codable, Equatable, Sendable {
+    let voucherFingerprint: String
+    let voucherDisplayName: String
+    let trustedFingerprints: [String]
+    let expiresAt: Date
+}

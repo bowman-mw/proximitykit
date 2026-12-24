@@ -19,6 +19,7 @@ FakePeerTransportTests	PeerTransportNeutralityTests.swift	10
 FernletFeatureGoldenTests	FernletFeatureGoldenTests.swift	2
 IdentityProvisioningReadTests	IdentityProvisioningReadTests.swift	1
 IdentityServiceTests	IdentityServiceTests.swift	16
+JoinMessageTests	JoinMessageTests.swift	3
 LastMemberPhotoReviewSourceWallTests	MeshLastMemberPhotoReviewTests.swift	1
 LocalizationBoundaryTests	LocalizationBoundaryTests.swift	16
 MeshChannelIntroductionTests	NetworkMeshTransportTests.swift	22

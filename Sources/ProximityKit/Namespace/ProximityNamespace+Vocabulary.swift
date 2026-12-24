@@ -268,8 +268,6 @@ nonisolated extension ProximityNamespace {
         public let admissionRequest: String
         /// A mesh state change, which the mesh opens only inside closed-mode group metadata.
         public let stateChange: String
-        /// A member's vouch list, the source of friend-of-friend labels.
-        public let friendVouchList: String
         /// The legacy unsigned two-party removal's proposal.
         public let removalProposal: String
         /// The legacy unsigned two-party removal's second.
@@ -328,7 +326,6 @@ nonisolated extension ProximityNamespace {
         ///   - admissionGrant: The admission grant's token.
         ///   - admissionRequest: The admission request's token.
         ///   - stateChange: The state change's token.
-        ///   - friendVouchList: The vouch list's token.
         ///   - removalProposal: The legacy removal proposal's token.
         ///   - removalSecond: The legacy removal second's token.
         ///   - memberDeparture: The departure record's token.
@@ -356,7 +353,7 @@ nonisolated extension ProximityNamespace {
         ///   - sessionGoodbye: The legacy goodbye's token.
         public init(
             descriptor: String, admissionGrant: String, admissionRequest: String, stateChange: String,
-            friendVouchList: String, removalProposal: String, removalSecond: String,
+            removalProposal: String, removalSecond: String,
             memberDeparture: String, memberAdmission: String, memberRemoval: String, terminated: String,
             inventoryDigest: String, epochHeads: String, keyAgreement: String,
             removalProposalSigned: String, removalVote: String,
@@ -369,7 +366,6 @@ nonisolated extension ProximityNamespace {
             self.admissionGrant = admissionGrant
             self.admissionRequest = admissionRequest
             self.stateChange = stateChange
-            self.friendVouchList = friendVouchList
             self.removalProposal = removalProposal
             self.removalSecond = removalSecond
             self.memberDeparture = memberDeparture
