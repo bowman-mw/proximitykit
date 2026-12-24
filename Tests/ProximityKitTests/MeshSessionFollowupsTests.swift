@@ -91,12 +91,14 @@ struct MeshSessionFollowupsTests {
     /// The two waits are the app's, inside half a minute to an hour, and the manager keeps to them.
     @Test func theAppSetsHowLongASessionAndARequestWait() throws {
         func waits(_ search: TimeInterval, _ join: TimeInterval) -> [TimeInterval] {
-            let settings = ProximityMeshSettings(policy: .packageMesh, searchGiveUpSeconds: search, joinRequestSeconds: join)
+            let settings = ProximityMeshSettings(policy: .packageMesh, searchGiveUpSeconds: search, joinRequestSeconds: join,
+                                                 newMeshName: { "" })
             return [settings.searchGiveUpSeconds, settings.joinRequestSeconds]
         }
         #expect(waits(29, 3_601) == [30, 3_600] && waits(.nan, .infinity) == [30, 3_600] && waits(-1, 45) == [30, 45])
 
-        store.proximityMesh = ProximityMeshSettings(policy: .packageMesh, searchGiveUpSeconds: 60, joinRequestSeconds: 40)
+        store.proximityMesh = ProximityMeshSettings(policy: .packageMesh, searchGiveUpSeconds: 60, joinRequestSeconds: 40,
+                                                    newMeshName: { "" })
         let manager = MeshNetworkManager(store: store, transport: FakeMeshTransportSession())
         let mesh = makeMesh(manager, others: [])
         manager.currentMesh = mesh
@@ -106,6 +108,23 @@ struct MeshSessionFollowupsTests {
         #expect(manager.pendingAdmissionRequests.count == 1)
         manager.expireAdmissionRequests(now: queued.addingTimeInterval(40))
         #expect(manager.pendingAdmissionRequests.isEmpty, "the app's own 40 seconds were not kept")
+    }
+
+    /// A mesh nobody named has the app's name, asked for each and kept to one short line; a name given stands.
+    @Test func theAppNamesAMeshNobodyNamed() {
+        var asked = 0
+        store.proximityMesh = ProximityMeshSettings(
+            policy: .packageMesh, searchGiveUpSeconds: 300, joinRequestSeconds: 300,
+            newMeshName: { asked += 1; return "a\nb " + String(repeating: "c", count: 60) })
+        let manager = MeshNetworkManager(store: store, transport: FakeMeshTransportSession())
+        manager.startNewMesh()
+        let name = manager.currentMesh?.name ?? ""
+        #expect(asked == 1 && name.hasPrefix("a") && !name.contains("\n"), "the app's name was not used: \(name)")
+        #expect(name.count == min(manager.namespace.installation.peerNames.maxLength, MeshNetworkManager.maxMeshNameLength))
+        manager.leaveMesh()
+        manager.startNewMesh(name: "ours")
+        #expect(manager.currentMesh?.name == "ours" && asked == 1)
+        manager.leaveMesh()
     }
 
     // MARK: 2b. A problem is a reason

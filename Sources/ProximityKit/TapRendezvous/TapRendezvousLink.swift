@@ -42,9 +42,9 @@ enum TapRendezvousLinkOutput: Equatable {
     case send(Data)
     /// Start ranging with the peer's token.
     case startRanging(peerToken: Data)
-    /// The peer is within 3 m, at this strength (0 far … 1 touching).
+    /// The peer is within the app's near distance, at this strength (0 far … 1 touching).
     case close(strength: Double)
-    /// The peer is no longer within 3 m, or ranging said nothing.
+    /// The peer is no longer within it, or ranging said nothing.
     case notClose
     /// This phone measured the tap.
     case tapped

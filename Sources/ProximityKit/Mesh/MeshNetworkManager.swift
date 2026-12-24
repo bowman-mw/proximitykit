@@ -1462,6 +1462,12 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
 
     // MARK: - Public API
 
+    /// The app's name for a mesh nobody named, as a peer's own coercion would keep it.
+    private func unnamedMeshName() -> String {
+        let cap = namespace.installation.peerNames.maxLength
+        return String(ProximityDisplayName.sanitized(settings.newMeshName(), maxLength: cap).prefix(Self.maxMeshNameLength))
+    }
+
     public func startNewMesh(name: String? = nil) {
         // One namespace per manager: an identity of another namespace founds nothing, so it signs no
         // admission or key advertisement and seals no context before `startSearching()` could refuse.
@@ -1469,7 +1475,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
             identityIsOfNamespace: identityIsOfNamespace, event: "mesh.identity.namespaceMismatch"
         ) else { return }
         resetSessionRosterForNewSession()   // live roster only — pendingFriendReview survives
-        let meshName = name ?? MeshNameGenerator.generate()
+        let meshName = name ?? unnamedMeshName()
         let now = Date()
         let localFP = identity.localFingerprint
         let member = MeshMember(
@@ -11481,7 +11487,7 @@ public final class MeshNetworkManager: ProximityPayloadHandling {
         )
         let created = MeshDescriptor(
             meshID: UUID(),
-            name: MeshNameGenerator.generate(),
+            name: unnamedMeshName(),
             mode: isSessionOpen ? .open : .closed,
             members: [localMember],
             nameSetAt: now,

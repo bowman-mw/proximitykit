@@ -3700,11 +3700,11 @@ system's error text.
 | `ranging.didNotStart` | the provider threw | `error` |
 | `ranging.unsupported` | the provider reports no ranging hardware, once a link | none |
 | `ranging.noDistanceYet` | the first reading with no distance, before any distance | `seconds` since the link opened |
-| `ranging.firstDistance` | the first distance read on the link | `close` (within 3 m), `seconds` |
+| `ranging.firstDistance` | the first distance read on the link | `close` (within the profile's near distance), `seconds` |
 | `ranging.suspended`, `ranging.resumed` | the provider's session was suspended, and ran again | none |
 | `ranging.peerRemoved` | the provider dropped the other phone; a timeout is measured again, on the same link | `reason`: `timedOut`, `peerEnded`, `unknown`; `measured`, `seconds` |
 | `ranging.invalidated` | the provider's session was invalidated; nothing restarts it on this link | `error`, the framework's code and text |
-| `link.ended` | the link ended | `reason`: `idle` (no reading within 3 m for 30 s), `measuringEnded` (the provider's session was invalidated), `peerStoppedMeasuring`, `silent` (within 3 m, then no reading for 8 s), `disconnected`, `leftTheAir`, `sendFailed`, `declinedHere`, `declinedThere`, `questionTimedOut`, `peerAnswerTimedOut`, `withdrawn`, `refused` (with `detail`, the rule that broke), `matched`, `rotated`, `stopped`; `measured`, `close`, `tapped`; `seconds` |
+| `link.ended` | the link ended | `reason`: `idle` (no near reading for 30 s), `measuringEnded` (the provider's session was invalidated), `peerStoppedMeasuring`, `silent` (near, then no reading for 8 s), `disconnected`, `leftTheAir`, `sendFailed`, `declinedHere`, `declinedThere`, `questionTimedOut`, `peerAnswerTimedOut`, `withdrawn`, `refused` (with `detail`, the rule that broke), `matched`, `rotated`, `stopped`; `measured`, `close`, `tapped`; `seconds` |
 
 - ``ProximityTapRendezvous``
 - ``ProximityTapRendezvousProfile``

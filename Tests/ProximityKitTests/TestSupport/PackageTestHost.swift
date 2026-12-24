@@ -87,7 +87,8 @@ final class PackageTestHost: ProximityHost {
 
     /// What this host decides about its mesh: 0.4.x's policy and its two five-minute waits, unless a cell sets
     /// another before it builds a manager.
-    var proximityMesh = ProximityMeshSettings(policy: .packageMesh, searchGiveUpSeconds: 300, joinRequestSeconds: 300)
+    var proximityMesh = ProximityMeshSettings(policy: .packageMesh, searchGiveUpSeconds: 300, joinRequestSeconds: 300,
+                                              newMeshName: { "test-mesh" })
 
     /// The fingerprints this host has blocked.
     var blockedFingerprints: Set<String> = []

@@ -71,7 +71,7 @@ final class PingHost: ProximityHost {
     let proximityMesh = ProximityMeshSettings(
         policy: ProximityConnectionPolicy(
             label: "mesh", confirmation: .byPerson(rememberedPeersSkip: false), reconnects: false, maximumInboundBytes: 0),
-        searchGiveUpSeconds: 300, joinRequestSeconds: 300)
+        searchGiveUpSeconds: 300, joinRequestSeconds: 300, newMeshName: { "Mesh" })
 
     /// This device's identity under the example's namespace, on the namespace's own keychain rows.
     func makeProximityIdentity() -> IdentityService {

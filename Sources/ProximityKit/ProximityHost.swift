@@ -205,7 +205,7 @@ public protocol ProximityHost: AnyObject {
     func makeProximityRangingProvider() -> any RangingProvider
 
     /// What the app decides about its mesh: how its connections behave (how near two phones must come, and for how
-    /// long, among it) and how long it waits for people.
+    /// long, among it) how long it waits for people, and what a mesh nobody named is called.
     ///
     /// **No default, because it is consent** and belongs to the app: a host that supplies none fails to compile. Read
     /// once, as a ``MeshNetworkManager`` is built, and never sent. ProximityKit only bounds it

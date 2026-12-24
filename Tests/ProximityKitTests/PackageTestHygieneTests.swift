@@ -2180,8 +2180,10 @@ import Testing
     /// MeshSessionFollowupsTests (6 -> 7).
     /// MOVED at 0.5.0's app-set waits (2026-12-24): tests 1104 -> 1105, suites 155 -> 155, for
     /// MeshSessionFollowupsTests (7 -> 8).
+    /// MOVED at 0.5.0's app-named meshes (2026-12-24): tests 1105 -> 1106, suites 155 -> 155, for
+    /// MeshSessionFollowupsTests (8 -> 9).
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1105
+    static let measuredDeclaredTests = 1106
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three

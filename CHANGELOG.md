@@ -44,6 +44,8 @@ change; 0.4.x and 0.5.0 phones meet on every radio.** It writes no new format, s
   `.joinRequestSeconds`, each kept between half a minute and an hour, replace
   `MeshNetworkManager.discoveryGiveUpInterval` and `.admissionRequestLifetime` (five minutes each). A manager reads them
   once, when it is built, and shows them as `settings`.
+- **A mesh nobody named is called what the app says** (`ProximityMeshSettings.newMeshName`), kept to 40 characters on one
+  line. ProximityKit's own list of word pairs is gone.
 - **How long a tap's question waits and how near shows are the app's, within limits**: `ProximityTapRendezvousProfile`
   gains `questionSeconds` (15 to 300; it was 120) and `closeDistanceMeters` (1 to 10; it was 3).
 - `ProximityCommitDetector`'s initializer is `init(hold:)`.
