@@ -35,24 +35,56 @@ public nonisolated struct ProximityHostedLimits: Equatable, Sendable {
 
 // MARK: - ProximityGuestPatience
 
-/// How long a guest waits, which the person holding the device feels, so the app says.
+/// How long a guest waits and how often it tries, which the person holding the device feels, so the app says.
+///
+/// **A connection may carry nothing.** A radio that changes its road can finish a connection's handshake and
+/// then lose all of it for many seconds, while a fresh one gets through. ``answer`` and ``extraDials`` say when
+/// a dial gives such a connection up and how often. How it is done is not the app's: each fresh connection has
+/// fresh keys and a fresh commitment, all of them count as one dial and end with ``dial``, and none is made
+/// once the host has answered. A device in the middle could otherwise have the numbers drawn again until two
+/// match.
 public nonisolated struct ProximityGuestPatience: Equatable, Sendable {
 
-    /// The longest either wait may be: one hour.
+    /// The longest ``dial`` or ``return`` may be: one hour.
     public static let ceiling: Duration = .seconds(3_600)
+    /// The shortest ``answer`` may be: two seconds. Peer-to-peer Wi-Fi may need that long to connect at all.
+    public static let answerFloor: Duration = .seconds(2)
+    /// The most ``extraDials`` may be. A host answers ten unfinished joins and then leaves the air, so one dial
+    /// must not be able to use many of them up.
+    public static let extraDialsCeiling = 3
 
-    /// How long a dial may take, any replacement listing it follows included.
+    /// How long a dial may take, any extra dial and any replacement listing it follows included.
     public let dial: Duration
+    /// How long to wait for the host's first answer, from the start of each connection, before giving that
+    /// connection up. It holds for each try to return too, which also ends after ProximityKit's own eight
+    /// seconds.
+    public let answer: Duration
+    /// How many fresh connections a dial may make after its first when the host does not answer; with 0 it
+    /// stays on the one it has. Each one whose answer was sent but lost on the way costs the host one of the
+    /// ten unfinished joins it allows. Tries to return are not counted here: they go on until ``return`` ends,
+    /// and cost the host none.
+    public let extraDials: Int
     /// How long to look for the host after a drop before the session ends.
     public let `return`: Duration
 
-    /// Sets both waits, each brought into one second to ``ceiling``.
+    /// Sets every value, each brought into its range: ``dial`` and ``return`` into one second to ``ceiling``,
+    /// ``answer`` into ``answerFloor`` to ``dial``, and ``extraDials`` into 0 to ``extraDialsCeiling``. When
+    /// ``dial`` is shorter than ``answerFloor``, ``answer`` is the floor.
     ///
     /// - Parameters:
     ///   - dial: How long a dial may take.
+    ///   - answer: How long to wait for the host's first answer on one connection.
+    ///   - extraDials: How many fresh connections a dial may make after its first; 0 for none.
     ///   - return: How long to look for the host after a drop.
-    public init(dial: Duration, return: Duration) {
+    public init(dial: Duration, answer: Duration, extraDials: Int, return: Duration) {
+        self.init(dial: dial, answer: answer, extraDials: extraDials, return: `return`, answerFloor: Self.answerFloor)
+    }
+
+    /// The same with a floor of the caller's choosing, for a test that cannot wait seconds.
+    init(dial: Duration, answer: Duration, extraDials: Int, return: Duration, answerFloor: Duration) {
         self.dial = min(max(dial, .seconds(1)), Self.ceiling)
+        self.answer = max(min(answer, self.dial), answerFloor)
+        self.extraDials = min(max(extraDials, 0), Self.extraDialsCeiling)
         self.return = min(max(`return`, .seconds(1)), Self.ceiling)
     }
 }
@@ -169,8 +201,6 @@ nonisolated struct HostedTiming: Sendable {
     var returnProof: Duration = .seconds(2)
     /// How long to wait for the replacement of a listing that went away while it was dialed.
     var replacementGrace: Duration = .seconds(2)
-    /// How long a guest waits for a host's first answer before it dials again on a fresh connection.
-    var answerWait: Duration = .seconds(4)
     /// How long one attempt to return may take.
     var returnAttempt: Duration = .seconds(8)
     /// The pause before a listener, a browse, a return or a file that broke is tried again.

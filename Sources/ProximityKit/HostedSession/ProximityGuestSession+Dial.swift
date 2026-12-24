@@ -15,10 +15,6 @@ final class HostedAttempt {
     let id = UUID()
     /// The listing being dialed, and what was listed when the dial began.
     let pursuit: HostedPursuit
-    /// The most fresh connections one dial tries after its first. Each one whose answer was lost on the way
-    /// counts against the host's `HostedJoinLimit`, so there are few.
-    static let maximumRedials = 3
-
     /// How many replacements this dial already followed.
     let follows: Int
     /// How many connections of this dial were given up before this one.
@@ -111,11 +107,12 @@ extension ProximityGuestSession {
         ])
     }
 
-    /// Gives `next` a while to be answered. A first dial's last connection has as long as the app says.
+    /// Gives `next` the app's wait to be answered. A first dial's last connection has all that is left of
+    /// the dial. Tries to return are not counted: the app's patience for the return bounds them.
     private func waitForAnswer(to next: HostedAttempt) {
-        if case .dialing = phase, next.redials >= HostedAttempt.maximumRedials { return }
-        next.answerLimit = Task { [weak self, timing, id = next.id] in
-            guard await HostedTiming.pause(timing.answerWait) else { return }
+        if case .dialing = phase, next.redials >= patience.extraDials { return }
+        next.answerLimit = Task { [weak self, patience, id = next.id] in
+            guard await HostedTiming.pause(patience.answer) else { return }
             self?.notAnswered(id)
         }
     }
@@ -236,7 +233,7 @@ extension ProximityGuestSession {
         guard !failed.hasAnswer else { return end(.failed("\(error)")) }
         failed.exchange?.cancel()
         // The road may still be down when a fresh connection is tried: the next one is, in its turn.
-        guard failed.redials == 0 || failed.redials >= HostedAttempt.maximumRedials else { return followListing() }
+        guard failed.redials == 0 || failed.redials >= patience.extraDials else { return followListing() }
         waitForReplacement(of: id, orEnd: .failed("\(error)"))
         followListing()
     }

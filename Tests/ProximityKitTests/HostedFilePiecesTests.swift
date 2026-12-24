@@ -150,7 +150,12 @@ import Testing
         #expect(greedy.messageBytes == ProximityHostedLimits.messageBytesCeiling)
         #expect(greedy.fileBytes == ProximityHostedLimits.fileBytesCeiling)
         #expect(ProximityHostedLimits(messageBytes: -1, fileBytes: -1) == ProximityHostedLimits(messageBytes: 0, fileBytes: 0))
-        let patience = ProximityGuestPatience(dial: .zero, return: .seconds(100_000))
-        #expect(patience.dial == .seconds(1) && patience.return == ProximityGuestPatience.ceiling)
+        let short = ProximityGuestPatience(dial: .zero, answer: .zero, extraDials: -1, return: .seconds(100_000))
+        #expect(short.dial == .seconds(1) && short.return == ProximityGuestPatience.ceiling)
+        #expect(short.answer == .seconds(2) && short.extraDials == 0)
+        let long = ProximityGuestPatience(dial: .seconds(20), answer: .seconds(21), extraDials: .max, return: .zero)
+        #expect(long.answer == .seconds(20) && long.extraDials == 3)
+        let fitting = ProximityGuestPatience(dial: .seconds(20), answer: .seconds(4), extraDials: 2, return: .seconds(60))
+        #expect(fitting.answer == .seconds(4) && fitting.extraDials == 2)
     }
 }

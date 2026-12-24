@@ -356,8 +356,10 @@ jobs:
     # ARITHMETIC CHECK: 1198 + 1 + 5 + 3 = 1207.
     # RAISED 1207 -> 1214 at the hosted session's redial (2026-12-24), for HostedSessionAttackTests (16 -> 18) and
     # HostedSessionRuleTests (13 -> 18); no new suite. ARITHMETIC CHECK: 1207 + 2 + 5 = 1214.
+    # RAISED 1214 -> 1215 at the guest's app-set redials (2026-12-24), for HostedSessionRuleTests (18 -> 19); no new
+    # suite. ARITHMETIC CHECK: 1214 + 1 = 1215.
     env:
-      MIN_TESTS: 1214
+      MIN_TESTS: 1215
       MIN_SUITES: 167
     steps:
       - uses: actions/checkout@v4

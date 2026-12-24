@@ -2208,8 +2208,9 @@ import Testing
     /// for MeshlessNamespaceTests (3 -> 6).
     /// RAISED at the hosted session's second review (2026-12-24): 1198 → 1207 for nine cells of three suites.
     /// RAISED at the hosted session's redial (2026-12-24): 1207 → 1214 for seven cells of two suites.
+    /// RAISED at the guest's app-set redials (2026-12-24): 1214 → 1215 for `HostedSessionRuleTests`' nineteenth.
     /// A test added or removed changes it in the same commit.
-    static let measuredDeclaredTests = 1214
+    static let measuredDeclaredTests = 1215
 
     /// Reads the inventory's text into its rows and its format problems by line (rule I1): `#` lines are
     /// comments; the first other line is exactly ``inventoryHeader``; every data line has three

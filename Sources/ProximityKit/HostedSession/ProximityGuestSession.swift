@@ -58,7 +58,7 @@ public final class ProximityGuestSession {
 
     /// The namespace whose hosted-session radio and labels this session uses.
     @ObservationIgnored let namespace: ProximityNamespace
-    /// The waits the app set.
+    /// The waits and the extra dials the app set.
     @ObservationIgnored let patience: ProximityGuestPatience
     /// ProximityKit's own waits.
     @ObservationIgnored let timing: HostedTiming
@@ -92,7 +92,7 @@ public final class ProximityGuestSession {
     /// - Parameters:
     ///   - namespace: The guest's namespace, whose family must declare the hosts' hosted session.
     ///   - limits: The sizes the app accepts.
-    ///   - patience: How long a dial and a return may take.
+    ///   - patience: How long a dial and a return may take, and when a silent connection is given up.
     public convenience init(
         namespace: ProximityNamespace, limits: ProximityHostedLimits, patience: ProximityGuestPatience
     ) {

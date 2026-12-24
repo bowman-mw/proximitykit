@@ -16,7 +16,7 @@ import Testing
     /// suites may hold the main actor for seconds. A cell about one of those waits shortens that one.
     static let timing = HostedTiming(
         beat: .milliseconds(20), silence: .seconds(600), joinDeadline: .seconds(600), returnProof: .seconds(600),
-        replacementGrace: .seconds(600), answerWait: .seconds(600), returnAttempt: .seconds(600), retryPause: .milliseconds(20),
+        replacementGrace: .seconds(600), returnAttempt: .seconds(600), retryPause: .milliseconds(20),
         goodbyeWait: .seconds(600), flush: .milliseconds(10)
     )
 
@@ -32,27 +32,34 @@ import Testing
     let host: ProximityHostedSession
     let guest: ProximityGuestSession
 
-    init(timing: HostedTiming = HostedFakeRoom.timing, namespace: ProximityNamespace = .hostedTest) {
+    /// A room whose guest gives a connection up after `answer`, up to `extraDials` times.
+    init(
+        timing: HostedTiming = HostedFakeRoom.timing, answer: Duration = .seconds(600), extraDials: Int = 3,
+        namespace: ProximityNamespace = .hostedTest
+    ) {
         host = ProximityHostedSession(
             namespace: namespace, limits: Self.limits, timing: timing, transport: FakeHostedRadio(air)
         )
-        guest = Self.guest(in: air, timing: timing, namespace: namespace)
+        guest = Self.guest(in: air, timing: timing, answer: answer, extraDials: extraDials, namespace: namespace)
     }
 
     /// Another guest in the room, as patient as a person.
     static func guest(
-        in air: FakeHostedAir, timing: HostedTiming = HostedFakeRoom.timing, return: Duration = .seconds(3_600),
+        in air: FakeHostedAir, timing: HostedTiming = HostedFakeRoom.timing, answer: Duration = .seconds(600),
+        extraDials: Int = 3, return: Duration = .seconds(3_600),
         namespace: ProximityNamespace = .hostedTest
     ) -> ProximityGuestSession {
-        ProximityGuestSession(
-            namespace: namespace, limits: limits,
-            patience: ProximityGuestPatience(dial: .seconds(3_600), return: `return`), timing: timing, transport: FakeHostedRadio(air)
+        let patience = ProximityGuestPatience(
+            dial: .seconds(3_600), answer: answer, extraDials: extraDials, return: `return`, answerFloor: .zero
+        )
+        return ProximityGuestSession(
+            namespace: namespace, limits: limits, patience: patience, timing: timing, transport: FakeHostedRadio(air)
         )
     }
 
-    /// ``timing`` with a short wait for the host's answer. A busy machine may use it up on a good
-    /// connection too, so a cell must not count on exactly one more dial.
-    static let impatient = timing { $0.answerWait = .milliseconds(150) }
+    /// A short wait for the host's answer. A busy machine may use it up on a good connection too, so a
+    /// cell must not count on exactly one more dial.
+    static let shortAnswer: Duration = .milliseconds(150)
 
     /// Lists the host and lets the guest see it.
     func open() async throws -> ProximityHostedListing {
@@ -77,7 +84,7 @@ import Testing
     }
 }
 
-/// Who gets in, who gets back in, and what a dead listener or a listing that goes away does: eighteen cells.
+/// Who gets in, who gets back in, and what a dead listener or a listing that goes away does: nineteen cells.
 @Suite @MainActor struct HostedSessionRuleTests {
 
     /// The host lists under its number until someone is in, and is then off the air. Its app opens it again
@@ -331,7 +338,7 @@ import Testing
     /// The connection is made and then nothing crosses it. The guest dials again by itself: the person sees
     /// one dial, the log one line for each connection, and both sides end up on the same one.
     @Test func aDialThatFallsSilentIsDialedAgain() async throws {
-        let room = HostedFakeRoom(timing: HostedFakeRoom.impatient)
+        let room = HostedFakeRoom(answer: HostedFakeRoom.shortAnswer)
         let row = try await room.open()
         room.air.onDial = { cable, before in cable.isQuiet = before == 0 }
         let capture = PackageAuditCapture(markedOnly: true)
@@ -342,21 +349,22 @@ import Testing
             return room.guest.pair.isConnected && room.host.pair.link?.hasHeardFrame == true
         }
         #expect(others.isEmpty && room.air.cables.count > 1)
-        #expect(room.air.cables.count <= 1 + HostedAttempt.maximumRedials)
+        #expect(room.air.cables.count <= 1 + room.guest.patience.extraDials)
         #expect(capture.lines(named: "hosted.guest.dialing").count == room.air.cables.count)
         #expect(room.guest.pair.binding == room.host.pair.binding && room.host.pair.binding != nil)
     }
 
-    /// Nothing ever crosses. The dial stops at its last connection and waits there for the app's patience,
-    /// and the host has a place for the next guest at once, with not one guess counted.
-    @Test func aSilentRoadIsNotDialedForEver() async throws {
-        let room = HostedFakeRoom(timing: HostedFakeRoom.impatient)
+    /// Nothing ever crosses. The dial makes the extra dials its app asked for and no more, none for 0, and
+    /// waits on the last for the app's patience. The host has a place for the next guest at once, with not
+    /// one guess counted.
+    @Test(arguments: [0, 1, 3]) func aSilentRoadIsDialedAsOftenAsTheAppSays(extraDials: Int) async throws {
+        let room = HostedFakeRoom(answer: HostedFakeRoom.shortAnswer, extraDials: extraDials)
         let row = try await room.open()
         room.air.onDial = { cable, _ in cable.isQuiet = true }
         try room.guest.dial(row, as: "Guest")
-        try await HostedTestSupport.until("every connection is tried") { room.air.cables.count == 1 + HostedAttempt.maximumRedials }
+        try await HostedTestSupport.until("every connection is tried") { room.air.cables.count == 1 + extraDials }
         try await Task.sleep(for: .milliseconds(500))
-        #expect(room.air.cables.count == 1 + HostedAttempt.maximumRedials && room.guest.phase == .dialing(host: "Host"))
+        #expect(room.air.cables.count == 1 + extraDials && room.guest.phase == .dialing(host: "Host"))
         // The road is back: the host hears that every connection but the last was let go.
         for cable in room.air.cables.dropLast() { cable.isQuiet = false }
         try await HostedTestSupport.until("those that were given up hold no place") { room.host.arrivals.count == 1 }
@@ -373,7 +381,7 @@ import Testing
     /// The host's answer is held up on the way. The guest dials again, and gets in on that connection; the
     /// late answer changes nothing. The host counts the join it answered, because it cannot know better.
     @Test func aLateAnswerDoesNotSplitTheTwoSides() async throws {
-        let room = HostedFakeRoom(timing: HostedFakeRoom.impatient)
+        let room = HostedFakeRoom(answer: HostedFakeRoom.shortAnswer)
         let row = try await room.open()
         room.air.onDial = { cable, before in cable.held = before == 0 ? [.host] : [.guest] }
         try room.guest.dial(row, as: "Guest")
@@ -384,7 +392,7 @@ import Testing
         for cable in room.air.cables { cable.held = [] }
         try await room.bothIn("the guest is in")
         #expect(room.guest.pair.binding == room.host.pair.binding && room.guest.pair.checkNumber == room.host.pair.checkNumber)
-        #expect((1...HostedAttempt.maximumRedials).contains(room.host.unfinishedJoins))
+        #expect((1...room.guest.patience.extraDials).contains(room.host.unfinishedJoins))
         try room.guest.pair.send(Data([1]))
         try await Task.sleep(for: .milliseconds(200))
         #expect(room.guest.pair.isConnected && room.host.phase == .locked(guest: "Guest", isConnected: true))
@@ -393,10 +401,7 @@ import Testing
     /// The road is still down when the guest dials again, so that connection breaks at once. The dial is
     /// not over: the next one gets through.
     @Test func aBrokenRedialDoesNotEndTheDial() async throws {
-        let room = HostedFakeRoom(timing: HostedFakeRoom.timing { timing in
-            timing.answerWait = .milliseconds(300)
-            timing.replacementGrace = .milliseconds(10)
-        })
+        let room = HostedFakeRoom(timing: HostedFakeRoom.timing { $0.replacementGrace = .milliseconds(10) }, answer: .milliseconds(300))
         let row = try await room.open()
         room.air.onDial = { cable, before in
             cable.isQuiet = before < 2
@@ -411,14 +416,27 @@ import Testing
         #expect(room.air.cables.count > 2)
     }
 
-    /// The same silence on the way back: the guest does not sit out a whole try on it.
-    @Test func aReturnThatFallsSilentIsTriedAgain() async throws {
-        let room = HostedFakeRoom(timing: HostedFakeRoom.impatient)
+    /// The wait is the app's: one that is long is not cut short, however silent the connection.
+    @Test func aLongWaitForAnAnswerIsKept() async throws {
+        let room = HostedFakeRoom(answer: .seconds(600))
+        let row = try await room.open()
+        room.air.onDial = { cable, _ in cable.isQuiet = true }
+        try room.guest.dial(row, as: "Guest")
+        // Longer than the wait ProximityKit once chose by itself.
+        try await Task.sleep(for: .milliseconds(4_500))
+        #expect(room.air.cables.count == 1 && room.guest.phase == .dialing(host: "Host"))
+        room.guest.leave()
+    }
+
+    /// The same silence on the way back: the guest does not sit out a whole try on it. It tries as often as
+    /// it takes, whatever its app said of extra dials.
+    @Test(arguments: [0, 3]) func aReturnThatFallsSilentIsTriedAgain(extraDials: Int) async throws {
+        let room = HostedFakeRoom(answer: HostedFakeRoom.shortAnswer, extraDials: extraDials)
         try await room.join()
-        let before = room.air.cables.count
-        room.air.onDial = { cable, count in cable.isQuiet = count == before }
+        let before = room.air.cables.count, silent = ProximityGuestPatience.extraDialsCeiling + 2
+        room.air.onDial = { cable, count in cable.isQuiet = count < before + silent }
         room.air.cables.last?.cut()
-        try await HostedTestSupport.until("it is tried again") { room.air.cables.count > before + 1 }
+        try await HostedTestSupport.until("it is tried again and again") { room.air.cables.count > before + silent }
         try await room.bothIn("the guest is back")
         #expect(room.guest.pair.binding == room.host.pair.binding && room.guest.pair.route?.isReturn == true)
     }
